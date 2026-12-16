@@ -502,18 +502,18 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         opp_ft = ghost.finish_time
         opp_tel = ghost.telemetry_data
     else:
-        # 1) Ищем реального соперника (если есть), берём его САМУЮ БЫСТРУЮ машину и АКТУАЛЬНЫЙ тюнинг!
+        # 1) Ищем реального соперника (даже если он ещё не ездил на новом сервере после переноса!)
         opp = None
         ghost = None
         opp_car = None
-        has_ghost = select(RaceGhost.id).where(RaceGhost.user_id == User.telegram_id).exists()
+        has_car = select(UserCar.id).where(UserCar.user_id == User.telegram_id).exists()
         real_users = (await s.scalars(
             select(User)
-            .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_ghost)
+            .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_car)
         )).all()
         if real_users:
             # Предпочитаем близких по рейтингу, но допускаем любого реального игрока
-            close = [u for u in real_users if abs((u.rating or 1000) - (user.rating or 1000)) <= 500]
+            close = [u for u in real_users if abs((u.rating or 1000) - (user.rating or 1000)) <= 600]
             opp = random.choice(close or real_users)
             # Самая быстрая машина соперника (где время на этой дистанции минимально; иначе на любой дистанции)
             best_row = (await s.execute(
@@ -533,8 +533,22 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
                 )).first()
             if best_row:
                 ghost, opp_car = best_row
-        # 2) Если реальных соперников ещё нет — подбираем бота
-        if not opp or not ghost or not opp_car:
+            else:
+                # У игрока есть машины в гараже, но ещё нет призраков в Neon — берём его самую мощную машину!
+                opp_ucs = (await s.execute(
+                    select(UserCar, Car)
+                    .join(Car, Car.id == UserCar.car_id)
+                    .where(UserCar.user_id == opp.telegram_id)
+                )).all()
+                if opp_ucs:
+                    best_pwr, best_c = -1, None
+                    for uc_row, c_row in opp_ucs:
+                        ct = await apply_tuning_db(s, c_row, uc_row.tuning)
+                        if ct["power"] > best_pwr:
+                            best_pwr, best_c = ct["power"], c_row
+                    opp_car = best_c
+        # 2) Если реальных соперников вообще нет — подбираем бота
+        if not opp or not opp_car:
             row = (await s.execute(
                 select(RaceGhost, User, Car)
                 .join(User, User.telegram_id == RaceGhost.user_id)
@@ -550,17 +564,31 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
         if uc_opp:
             opp_tuning = normalize_tuning(uc_opp.tuning)
-        else:
+        elif ghost:
             latest_g = await s.scalar(
                 select(RaceGhost).where(RaceGhost.user_id == opp.telegram_id, RaceGhost.car_id == opp_car.id)
                 .order_by(RaceGhost.id.desc()).limit(1)
             )
             opp_tuning = normalize_tuning(latest_g.tuning if latest_g else ghost.tuning)
+        else:
+            opp_tuning = normalize_tuning(None)
         opp_car_tuned = await apply_tuning_db(s, opp_car, opp_tuning)
-        # Адаптивный бот садится за быструю прокачанную машину соперника и даёт честный шанс победить
+        # Адаптивный бот садится за быструю прокачанную машину соперника
         opp_ft, opp_tel = adaptive_bot_run(opp_car_tuned, my_car_tuned, distance=req_dist, weather=weather)
         if not opp_ft or not opp_tel:
-            opp_ft, opp_tel = ghost.finish_time, ghost.telemetry_data
+            if ghost:
+                opp_ft, opp_tel = ghost.finish_time, ghost.telemetry_data
+            else:
+                raise HTTPException(500, "Не удалось рассчитать заезд соперника")
+        if ghost is None:
+            # Создаём стартовый призрак перенесённого игрока, чтобы Match и рейтинг работали штатно
+            ghost = RaceGhost(
+                user_id=opp.telegram_id, car_id=opp_car.id, distance=req_dist,
+                finish_time=opp_ft, telemetry_data=opp_tel,
+                tuning=opp_tuning, rating_snapshot=opp.rating,
+            )
+            s.add(ghost)
+            await s.flush()
 
     match = Match(user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
                   distance=req_dist, weather=weather, ghost_id=ghost.id, opp_finish_time=opp_ft)
