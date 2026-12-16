@@ -1,0 +1,32 @@
+"""Конфигурация приложения (читается из .env)."""
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+BOT_TOKEN: str = os.getenv("BOT_TOKEN", "").strip()
+BOT_USERNAME: str = os.getenv("BOT_USERNAME", "ColodkaProductionRacebot").strip().lstrip("@")
+WEBAPP_URL: str = os.getenv("WEBAPP_URL", "").strip()          # https://xxxx.ngrok-free.app
+DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{BASE_DIR / 'drag.db'}")
+DEV_MODE: bool = os.getenv("DEV_MODE", "true").lower() in ("1", "true", "yes")
+RUN_BOT: bool = os.getenv("RUN_BOT", "true").lower() in ("1", "true", "yes")
+DEV_SECRET_CODE: str = os.getenv("DEV_SECRET_CODE", "колодка777").strip()
+INITDATA_MAX_AGE: int = int(os.getenv("INITDATA_MAX_AGE", "86400"))  # сек
+HOST: str = os.getenv("HOST", "0.0.0.0")
+PORT: int = int(os.getenv("PORT", "8000"))
+
+FRONTEND_DIR = BASE_DIR / "frontend"
+
+# Игровой баланс
+START_BALANCE = 3000
+START_RATING = 1000
+PLATE_BOX_PRICE = 10
+PLATE_SELL_PRICE = 200
+MAX_OWNED_PLATES = 3
+MAX_LEVEL = 30
+REF_BONUS_CRYSTALS = 20
+DEV_USER_ID = 1  # пользователь для теста в обычном браузере (DEV_MODE)
+MATCH_TTL_SEC = 600

@@ -1,0 +1,1633 @@
+/* Экран заезда: игровой цикл, рендер сцены (параллакс, машины, частицы) и HUD. */
+'use strict';
+const RaceScene = (() => {
+  const TAU = Math.PI * 2;
+  const COL = { me: '#ff6a3d', ghost: '#3d9bff' };
+
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function makeCanvas(w, h, dpr) {
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr);
+    const x = c.getContext('2d'); x.scale(dpr, dpr);
+    return [c, x];
+  }
+  function rr(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  }
+
+  // ---------- Параллакс-слои (3 окружения × 3 времени суток) ----------
+  const TIME_PAL = {
+    day: {
+      sky: ['#5fb4f5', '#a6d8ff', '#dff1ff'],
+      cloud: 'rgba(255,255,255,0.9)',
+      farSil: '#a9bccf',
+      bld: ['#d9d2c3', '#c8c1b3', '#bfc6cc', '#e0d6c2', '#b9b2a6', '#cfc7d6', '#d8c9b0'],
+      winOn: '#ffe7a0', winOff: '#5d6f82', winChance: 0.16,
+      bush1: '#4f8a36', bush2: '#5f9c40', tree1: '#4c8f2f', tree2: '#6fb24a',
+      sidewalk: '#a9a49b', roadTop: '#4b4b54', roadBot: '#2d2d34', line: '#f2f2f2',
+      lights: 0, lampGlow: 0,
+    },
+    sunset: {
+      sky: ['#240e4a', '#7c2b88', '#e65c9c', '#ff9e68'],
+      cloud: 'rgba(255,170,210,0.55)',
+      farSil: '#4a2468',
+      bld: ['#47285c', '#572d66', '#3d2252', '#61336d', '#4f2c63', '#3b244e'],
+      winOn: '#ffd27d', winOff: '#2a183b', winChance: 0.45,
+      bush1: '#2d2444', bush2: '#3a2952', tree1: '#2b2042', tree2: '#442b5e',
+      sidewalk: '#523b59', roadTop: '#31233a', roadBot: '#1b1424', line: '#e8c4df',
+      lights: 0.65, lampGlow: 0.45,
+    },
+    night: {
+      sky: ['#050816', '#0d1530', '#18244a'],
+      cloud: 'rgba(130,150,200,0.16)',
+      farSil: '#0e1428',
+      bld: ['#181e30', '#1d2438', '#141a2b', '#22283d', '#192033'],
+      winOn: '#ffe082', winOff: '#0d1220', winChance: 0.58,
+      bush1: '#12211b', bush2: '#172b22', tree1: '#102019', tree2: '#1a3327',
+      sidewalk: '#292d38', roadTop: '#1d1f29', roadBot: '#10121a', line: '#9aa4b8',
+      lights: 1.0, lampGlow: 0.9,
+    },
+  };
+
+  function drawLamp(x, px, H, pal) {
+    x.fillStyle = pal.lights > 0.5 ? '#353a46' : '#6b6f76';
+    x.fillRect(px, H - 120, 4, 120); x.fillRect(px, H - 120, 26, 3);
+    x.fillStyle = pal.lampGlow > 0 ? '#fff3c4' : '#d6cfa8';
+    x.fillRect(px + 20, H - 117, 10, 4);
+    if (pal.lampGlow > 0) {
+      x.save();
+      const lg = x.createLinearGradient(px + 25, H - 114, px + 25, H);
+      lg.addColorStop(0, `rgba(255, 224, 140, ${0.42 * pal.lampGlow})`);
+      lg.addColorStop(1, 'rgba(255, 224, 140, 0)');
+      x.fillStyle = lg;
+      x.beginPath();
+      x.moveTo(px + 20, H - 114); x.lineTo(px + 30, H - 114);
+      x.lineTo(px + 58, H); x.lineTo(px - 8, H); x.closePath(); x.fill();
+      x.restore();
+    }
+  }
+
+  function buildFar(H, dpr, env, tod) {
+    const PW = 1400;
+    const [c, x] = makeCanvas(PW, H, dpr);
+    const seedMap = { industrial: 31, highway: 53, bridge: 71, airport: 89, village: 103, moscow: 127 };
+    const r = rng(seedMap[env] || 7);
+    const pal = TIME_PAL[tod] || TIME_PAL.day;
+
+    if (env === 'bridge') {
+      // далёкий берег + водная гладь с бликами + вантовые пилоны и тросы
+      x.fillStyle = pal.farSil;
+      x.beginPath(); x.moveTo(0, H);
+      for (let px = 0; px <= PW; px += 50) x.lineTo(px, H - H * (0.20 + 0.10 * Math.sin(px * 0.009) + 0.05 * Math.cos(px * 0.025)));
+      x.lineTo(PW, H); x.closePath(); x.fill();
+      // река у горизонта
+      const waterY = Math.round(H * 0.72);
+      const wg = x.createLinearGradient(0, waterY, 0, H);
+      wg.addColorStop(0, tod === 'day' ? '#3d79a8' : tod === 'sunset' ? '#6b3b6e' : '#0d1a33');
+      wg.addColorStop(1, tod === 'day' ? '#24527a' : tod === 'sunset' ? '#351f4d' : '#070f20');
+      x.fillStyle = wg; x.fillRect(0, waterY, PW, H - waterY);
+      // блики на воде
+      x.fillStyle = tod === 'day' ? 'rgba(255,255,255,0.22)' : tod === 'sunset' ? 'rgba(255,175,115,0.32)' : 'rgba(120,190,255,0.20)';
+      for (let i = 0; i < 65; i++) {
+        const rx = r() * PW, ry = waterY + 3 + r() * (H - waterY - 6);
+        x.fillRect(rx, ry, 16 + r() * 34, 2);
+      }
+      // 2 гигантских вантовых пилона + веер тросов
+      const pylonCol = tod === 'day' ? '#dde3ea' : tod === 'sunset' ? '#58446e' : '#283148';
+      const cableCol = tod === 'day' ? 'rgba(225,232,240,0.65)' : tod === 'sunset' ? 'rgba(255,190,150,0.45)' : 'rgba(130,195,255,0.42)';
+      for (const px of [350, 1050]) {
+        const topY = Math.round(H * 0.06);
+        // веер вантов
+        x.strokeStyle = cableCol; x.lineWidth = 1.4;
+        for (let k = 1; k <= 9; k++) {
+          const span = k * 34;
+          const anchorY = topY + 12 + k * 7;
+          x.beginPath();
+          x.moveTo(px - 4, anchorY); x.lineTo(px - span, H);
+          x.moveTo(px + 4, anchorY); x.lineTo(px + span, H);
+          x.stroke();
+        }
+        // А-образный пилон
+        x.fillStyle = pylonCol;
+        x.beginPath();
+        x.moveTo(px - 28, H); x.lineTo(px - 8, topY); x.lineTo(px + 8, topY); x.lineTo(px + 28, H);
+        x.lineTo(px + 16, H); x.lineTo(px + 3, topY + 26); x.lineTo(px - 3, topY + 26); x.lineTo(px - 16, H);
+        x.closePath(); x.fill();
+        // перемычка
+        x.fillRect(px - 17, H * 0.48, 34, 7);
+        x.fillRect(px - 11, H * 0.28, 22, 5);
+        // сигнальный маячок и подсветка ночью
+        if (pal.lights > 0) {
+          x.fillStyle = '#ff2a3a';
+          x.beginPath(); x.arc(px, topY - 3, 3.5, 0, TAU); x.fill();
+          x.fillStyle = 'rgba(255,42,58,0.28)';
+          x.beginPath(); x.arc(px, topY - 3, 10, 0, TAU); x.fill();
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'airport') {
+      // аэродром: далекая полоса леса + диспетчерская вышка + ангары + силуэты самолётов
+      x.fillStyle = pal.farSil;
+      x.fillRect(0, H - H * 0.16, PW, H * 0.16);
+      for (let px = 20; px < PW - 100;) {
+        const t = r();
+        if (t < 0.36) { // арочный ангар
+          const w = 150 + r() * 80, h = H * (0.34 + r() * 0.14);
+          x.fillStyle = tod === 'day' ? '#9aa4b0' : tod === 'sunset' ? '#48385c' : '#222a3d';
+          x.beginPath();
+          x.moveTo(px, H); x.lineTo(px, H - h * 0.55);
+          x.quadraticCurveTo(px + w / 2, H - h * 1.15, px + w, H - h * 0.55);
+          x.lineTo(px + w, H); x.closePath(); x.fill();
+          // ворота ангара
+          x.fillStyle = 'rgba(0,0,0,0.28)';
+          x.fillRect(px + 22, H - h * 0.52, w - 44, h * 0.52);
+          x.fillStyle = 'rgba(255,255,255,0.08)';
+          for (let gx = px + 28; gx < px + w - 26; gx += 12) x.fillRect(gx, H - h * 0.52, 2, h * 0.52);
+          px += w + 35 + r() * 35;
+        } else if (t < 0.62) { // диспетчерская вышка КДП с радаром
+          const h = H * 0.78, cx = px + 26;
+          x.fillStyle = tod === 'day' ? '#c5ccd4' : tod === 'sunset' ? '#523d66' : '#262f46';
+          x.fillRect(cx - 10, H - h * 0.78, 20, h * 0.78);
+          // кабина трапецией
+          x.beginPath();
+          x.moveTo(cx - 24, H - h); x.lineTo(cx + 24, H - h);
+          x.lineTo(cx + 16, H - h * 0.76); x.lineTo(cx - 16, H - h * 0.76); x.closePath(); x.fill();
+          // панорамное остекление
+          x.fillStyle = pal.lights > 0 ? '#6ce5ff' : '#355c7d';
+          x.fillRect(cx - 19, H - h + 6, 38, 12);
+          // радарная тарелка
+          x.strokeStyle = tod === 'day' ? '#667' : '#8aa2c8'; x.lineWidth = 2;
+          x.beginPath(); x.moveTo(cx, H - h); x.lineTo(cx, H - h - 14);
+          x.arc(cx, H - h - 16, 10, Math.PI * 0.15, Math.PI * 0.85); x.stroke();
+          if (pal.lights > 0) {
+            x.fillStyle = '#ff3030'; x.beginPath(); x.arc(cx + 18, H - h - 3, 3, 0, TAU); x.fill();
+          }
+          px += 95 + r() * 55;
+        } else { // припаркованный авиалайнер
+          const sy = H - 22, len = 115;
+          x.fillStyle = tod === 'day' ? '#dce2e8' : tod === 'sunset' ? '#6a557c' : '#323d56';
+          // фюзеляж
+          rr(x, px, sy - 10, len, 15, 7); x.fill();
+          // киль (хвост)
+          x.beginPath();
+          x.moveTo(px + 6, sy - 8); x.lineTo(px - 6, sy - 34); x.lineTo(px + 12, sy - 34); x.lineTo(px + 26, sy - 8);
+          x.closePath(); x.fill();
+          // полоса авиакомпании + иллюминаторы
+          x.fillStyle = '#c62828'; x.fillRect(px + 10, sy - 3, len - 22, 3);
+          x.fillStyle = pal.lights > 0 ? '#ffe599' : '#263849';
+          for (let wx = px + 26; wx < px + len - 20; wx += 7) x.fillRect(wx, sy - 7, 3, 3);
+          // шасси
+          x.fillStyle = '#1b1d24';
+          x.fillRect(px + 54, sy + 5, 4, 15); x.fillRect(px + len - 22, sy + 5, 3, 15);
+          if (pal.lights > 0) {
+            x.fillStyle = '#38ff7a'; x.beginPath(); x.arc(px + len - 3, sy - 3, 2.5, 0, TAU); x.fill();
+          }
+          px += len + 50 + r() * 45;
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'village') {
+      // деревня: мягкие поля/холмы, далёкий лес, водонапорная башня, ЛЭП и купола
+      x.fillStyle = tod === 'day' ? '#6e9c58' : tod === 'sunset' ? '#493554' : '#131d24';
+      x.beginPath(); x.moveTo(0, H);
+      for (let px = 0; px <= PW; px += 40) x.lineTo(px, H - H * (0.24 + 0.11 * Math.sin(px * 0.007) + 0.05 * Math.cos(px * 0.019)));
+      x.lineTo(PW, H); x.closePath(); x.fill();
+      // дальняя полоса леса
+      x.fillStyle = pal.tree1;
+      for (let px = 0; px < PW; px += 22) {
+        const th = H * (0.18 + r() * 0.16);
+        x.beginPath(); x.arc(px + 10, H - th * 0.55, th * 0.55, 0, TAU); x.fill();
+      }
+      // водонапорная башня Рожновского + силосные башни
+      for (let px = 160; px < PW - 80; px += 430) {
+        const th = H * 0.72;
+        x.fillStyle = tod === 'day' ? '#7b8794' : '#352b44';
+        x.fillRect(px - 6, H - th * 0.7, 12, th * 0.7);
+        x.fillRect(px - 14, H - th, 28, th * 0.34);
+        x.beginPath(); x.moveTo(px - 17, H - th); x.lineTo(px, H - th - 14); x.lineTo(px + 17, H - th); x.closePath(); x.fill();
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'moscow') {
+      // мегаполис «Сити»: высокие стеклянные небоскрёбы, шпили и неоновые линии
+      x.fillStyle = pal.farSil;
+      for (let px = 0; px < PW;) { const w = 50 + r() * 65, h = H * (0.35 + r() * 0.35); x.fillRect(px, H - h, w + 1, h); px += w; }
+      const glassCols = tod === 'day'
+        ? ['#4b7096', '#3d5e80', '#5f84a8', '#445973']
+        : tod === 'sunset'
+          ? ['#342552', '#472a5c', '#2b244a', '#522f59']
+          : ['#121d38', '#162447', '#1c1840', '#10243d'];
+      const neonCols = ['#00e5ff', '#ff2e93', '#ffb800', '#7c4dff'];
+      for (let px = 8; px < PW - 50;) {
+        const w = 52 + Math.floor(r() * 48);
+        const h = Math.floor(H * (0.55 + r() * 0.42)), y = H - h;
+        if (px + w > PW - 6) break;
+        const style = r();
+        x.fillStyle = glassCols[Math.floor(r() * glassCols.length)];
+        if (style < 0.35) { // скошенная вершина
+          x.beginPath(); x.moveTo(px, H); x.lineTo(px, y + 18); x.lineTo(px + w, y); x.lineTo(px + w, H); x.closePath(); x.fill();
+        } else if (style < 0.65) { // ступенчатая башня
+          x.fillRect(px, y + 22, w, h - 22);
+          x.fillRect(px + 8, y + 8, w - 16, 16);
+          x.fillRect(px + w * 0.3, y - 6, w * 0.4, 16);
+        } else {
+          x.fillRect(px, y, w, h);
+        }
+        // сетка стеклянных окон
+        const stepX = 9, stepY = 10;
+        for (let yy = y + 20; yy < H - 8; yy += stepY) {
+          for (let xx = px + 5; xx < px + w - 6; xx += stepX) {
+            x.fillStyle = r() < pal.winChance + 0.12 ? (r() < 0.3 ? '#8be9ff' : pal.winOn) : 'rgba(255,255,255,0.06)';
+            x.fillRect(xx, yy, 5, 5);
+          }
+        }
+        // неоновая полоса на крыше / ребре в закат и ночь
+        if (pal.lights > 0) {
+          const nc = neonCols[Math.floor(r() * neonCols.length)];
+          x.fillStyle = nc;
+          x.fillRect(px + 2, y + 18, w - 4, 2.5);
+          if (r() < 0.5) x.fillRect(px + 2, y + 18, 2, h * 0.6);
+        }
+        // шпиль с маячком
+        if (r() < 0.55) {
+          const sx = px + w * 0.5;
+          x.strokeStyle = tod === 'day' ? '#9cb2c9' : '#50648a'; x.lineWidth = 1.6;
+          x.beginPath(); x.moveTo(sx, y); x.lineTo(sx, Math.max(4, y - 24)); x.stroke();
+          if (pal.lights > 0) {
+            x.fillStyle = '#ff2a4b'; x.beginPath(); x.arc(sx, Math.max(4, y - 24), 2.8, 0, TAU); x.fill();
+          }
+        }
+        px += w + 6 + Math.floor(r() * 18);
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'highway') {
+      // далёкие холмы и ЛЭП
+      x.fillStyle = pal.farSil;
+      x.beginPath(); x.moveTo(0, H);
+      for (let px = 0; px <= PW; px += 40) x.lineTo(px, H - H * (0.28 + 0.18 * Math.sin(px * 0.008) + 0.08 * Math.cos(px * 0.02)));
+      x.lineTo(PW, H); x.closePath(); x.fill();
+      // дальний лес
+      x.fillStyle = pal.tree1;
+      for (let px = 0; px < PW; px += 18) {
+        const th = H * (0.22 + r() * 0.16);
+        x.beginPath(); x.moveTo(px, H); x.lineTo(px + 10, H - th); x.lineTo(px + 20, H); x.closePath(); x.fill();
+      }
+      // опоры ЛЭП
+      x.strokeStyle = tod === 'day' ? '#606d7a' : '#261e38'; x.lineWidth = 1.6;
+      for (let px = 120; px < PW; px += 350) {
+        const th = H * 0.78;
+        x.beginPath();
+        x.moveTo(px - 14, H); x.lineTo(px - 4, H - th); x.lineTo(px + 4, H - th); x.lineTo(px + 14, H);
+        x.moveTo(px - 26, H - th * 0.82); x.lineTo(px + 26, H - th * 0.82);
+        x.moveTo(px - 20, H - th * 0.62); x.lineTo(px + 20, H - th * 0.62);
+        x.stroke();
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'industrial') {
+      // силуэт заводов + трубы ТЭЦ + краны
+      x.fillStyle = pal.farSil;
+      for (let px = 0; px < PW;) { const w = 60 + r() * 100, h = H * (0.24 + r() * 0.25); x.fillRect(px, H - h, w + 1, h); px += w; }
+      for (let px = 10; px < PW - 80;) {
+        const t = r();
+        if (t < 0.45) { // цех / ангар
+          const w = 110 + r() * 80, h = H * (0.35 + r() * 0.22);
+          x.fillStyle = pal.bld[Math.floor(r() * pal.bld.length)];
+          x.fillRect(px, H - h, w, h);
+          x.fillStyle = pal.winOn;
+          for (let wx = px + 10; wx < px + w - 16; wx += 18) if (r() < pal.winChance + 0.2) x.fillRect(wx, H - h + 10, 11, 16);
+          px += w + 16;
+        } else if (t < 0.78) { // труба ТЭЦ
+          const h = H * (0.75 + r() * 0.22);
+          x.fillStyle = tod === 'day' ? '#b8bcc2' : '#3a2d4a';
+          x.beginPath(); x.moveTo(px, H); x.lineTo(px + 6, H - h); x.lineTo(px + 16, H - h); x.lineTo(px + 22, H); x.closePath(); x.fill();
+          // красно-белые полосы
+          x.fillStyle = '#c62828';
+          x.fillRect(px + 5, H - h + 6, 12, 8); x.fillRect(px + 4, H - h + 22, 14, 8);
+          if (pal.lights > 0) { // сигнальный маяк
+            x.fillStyle = '#ff2a2a'; x.beginPath(); x.arc(px + 11, H - h - 2, 3, 0, TAU); x.fill();
+          }
+          px += 52 + r() * 40;
+        } else { // башенный / портовый кран
+          const h = H * 0.85;
+          x.strokeStyle = tod === 'day' ? '#d4822a' : '#4a3358'; x.lineWidth = 2.2;
+          x.beginPath();
+          x.moveTo(px + 10, H); x.lineTo(px + 10, H - h); x.moveTo(px + 20, H); x.lineTo(px + 20, H - h);
+          x.moveTo(px - 10, H - h + 8); x.lineTo(px + 85, H - h + 8); x.moveTo(px + 15, H - h - 10); x.lineTo(px + 85, H - h + 8);
+          x.stroke();
+          px += 110 + r() * 50;
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    // city: панельки
+    x.fillStyle = pal.farSil;
+    for (let px = 0; px < PW;) { const w = 40 + r() * 80, h = H * (0.2 + r() * 0.25); x.fillRect(px, H - h, w + 1, h); px += w; }
+    for (let px = 4; px < PW - 60;) {
+      const w = 80 + Math.floor(r() * 70), h = Math.floor(H * (0.45 + r() * 0.5)), y = H - h;
+      if (px + w > PW - 4) break;
+      x.fillStyle = pal.bld[Math.floor(r() * pal.bld.length)];
+      x.fillRect(px, y, w, h);
+      x.fillStyle = 'rgba(0,0,0,0.08)';
+      for (let yy = y + 14; yy < H; yy += 14) x.fillRect(px, yy, w, 1);
+      const cols = Math.max(2, Math.floor((w - 10) / 13)), cw = (w - 10) / cols;
+      for (let yy = y + 5; yy < H - 12; yy += 14) {
+        for (let i = 0; i < cols; i++) {
+          x.fillStyle = r() < pal.winChance ? pal.winOn : pal.winOff;
+          x.fillRect(px + 6 + i * cw, yy, cw - 5, 7);
+        }
+      }
+      if (r() < 0.5) {
+        x.fillStyle = tod === 'day' ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.3)';
+        const bx = px + 6 + Math.floor(r() * (cols - 1)) * cw;
+        for (let yy = y + 12; yy < H - 12; yy += 14) x.fillRect(bx - 2, yy, cw * 2, 3);
+      }
+      x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(px - 2, y - 3, w + 4, 4);
+      x.fillStyle = 'rgba(0,0,0,0.16)'; x.fillRect(px + w - 8, y, 8, h);
+      if (r() < 0.6) {
+        x.strokeStyle = tod === 'day' ? '#555' : '#251c35'; x.lineWidth = 1.2; x.beginPath();
+        const ax = px + w * (0.2 + r() * 0.6);
+        x.moveTo(ax, y - 3); x.lineTo(ax, y - 18); x.moveTo(ax - 7, y - 13); x.lineTo(ax + 7, y - 13); x.stroke();
+      }
+      px += w + 6 + Math.floor(r() * 30);
+    }
+    return { c, w: PW, h: H };
+  }
+
+  function buildMid(H, dpr, env, tod) {
+    const PW = 1100;
+    const [c, x] = makeCanvas(PW, H, dpr);
+    const seedMap = { industrial: 41, highway: 67, bridge: 79, airport: 97, village: 109, moscow: 131 };
+    const r = rng(seedMap[env] || 13);
+    const pal = TIME_PAL[tod] || TIME_PAL.day;
+
+    if (env === 'bridge') {
+      // перила моста, стойки, мачты освещения и речные щиты
+      const railCol = tod === 'day' ? '#9fa9b5' : tod === 'sunset' ? '#4f4066' : '#2a334a';
+      x.fillStyle = railCol;
+      x.fillRect(0, H - 30, PW, 4);
+      x.fillRect(0, H - 17, PW, 4);
+      for (let px = 0; px < PW; px += 28) x.fillRect(px, H - 32, 4, 32);
+      // красно-белые маркеры безопасности
+      for (let px = 14; px < PW; px += 140) {
+        x.fillStyle = '#e53935'; x.fillRect(px, H - 24, 14, 7);
+        x.fillStyle = '#f5f5f5'; x.fillRect(px + 14, H - 24, 14, 7);
+      }
+      // мачты фонарей моста
+      for (let px = 45; px < PW - 40; px += 155) drawLamp(x, px, H, pal);
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'airport') {
+      // сетка-забор, таблички ВПП, ветроуказатель, синие/оранжевые огни ВПП и прожекторы
+      x.strokeStyle = tod === 'day' ? 'rgba(130,140,152,0.7)' : 'rgba(90,102,126,0.5)';
+      x.lineWidth = 1.4;
+      for (let px = 0; px < PW; px += 38) {
+        x.beginPath(); x.moveTo(px, H); x.lineTo(px, H - 34); x.stroke();
+      }
+      x.beginPath(); x.moveTo(0, H - 32); x.lineTo(PW, H - 32); x.moveTo(0, H - 16); x.lineTo(PW, H - 16); x.stroke();
+      const rwySigns = ['RWY 27L', 'ВПП 09', 'A3 →', 'DRAG 402', 'B1'];
+      for (let px = 25; px < PW - 90;) {
+        const t = r();
+        if (t < 0.42) { // табличка ВПП жёлто-чёрная
+          x.fillStyle = '#f5b800'; x.fillRect(px, H - 26, 68, 22);
+          x.strokeStyle = '#111'; x.lineWidth = 2; x.strokeRect(px, H - 26, 68, 22);
+          x.fillStyle = '#111'; x.font = '900 11px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+          x.fillText(rwySigns[Math.floor(r() * rwySigns.length)], px + 34, H - 15);
+          px += 115 + r() * 45;
+        } else if (t < 0.72) { // прожекторная мачта
+          drawLamp(x, px, H, pal);
+          px += 105 + r() * 45;
+        } else { // ветроуказатель-«колдун»
+          x.fillStyle = '#88929e'; x.fillRect(px + 10, H - 72, 3, 72);
+          for (let s = 0; s < 5; s++) {
+            x.fillStyle = s % 2 === 0 ? '#ff5722' : '#f5f5f5';
+            x.fillRect(px + 13 + s * 7, H - 71 + s * 1.2, 7, 13 - s * 1.3);
+          }
+          px += 120 + r() * 55;
+        }
+      }
+      // огни края рулёжки вдоль полосы
+      for (let px = 18; px < PW; px += 62) {
+        x.fillStyle = '#263238'; x.fillRect(px - 2, H - 9, 4, 9);
+        x.fillStyle = pal.lights > 0 ? '#29b6f6' : '#0277bd';
+        x.beginPath(); x.arc(px, H - 11, 3.2, 0, TAU); x.fill();
+        if (pal.lights > 0) {
+          x.fillStyle = 'rgba(41,182,246,0.32)';
+          x.beginPath(); x.arc(px, H - 11, 10, 0, TAU); x.fill();
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'village') {
+      // деревня: штакетник, деревянные избы с трубами и тёплыми окнами, стога сена, берёзы
+      for (let px = 0; px < PW; px += 18) {
+        x.fillStyle = r() < 0.5 ? pal.bush1 : pal.bush2;
+        x.beginPath(); x.arc(px, H - 5, 10 + r() * 7, 0, TAU); x.fill();
+      }
+      // деревянный забор-штакетник
+      const fCol = tod === 'day' ? '#8c6b48' : tod === 'sunset' ? '#4a323c' : '#261e26';
+      x.fillStyle = fCol;
+      x.fillRect(0, H - 18, PW, 3); x.fillRect(0, H - 8, PW, 3);
+      for (let px = 0; px < PW; px += 10) x.fillRect(px, H - 24, 4, 24);
+      const signs = ['ДУБРОВКА', 'СЕЛЬПО', 'ОСТОРОЖНО', '402 М'];
+      for (let px = 18; px < PW - 110;) {
+        const t = r();
+        if (t < 0.36) { // деревянная изба
+          const w = 78 + r() * 26, h = 44 + r() * 14, y = H - h;
+          x.fillStyle = tod === 'day' ? '#9e7043' : tod === 'sunset' ? '#52363e' : '#2b2029';
+          x.fillRect(px, y, w, h);
+          // горизонтальные брёвна
+          x.fillStyle = 'rgba(0,0,0,0.18)';
+          for (let ly = y + 6; ly < H; ly += 6) x.fillRect(px, ly, w, 1);
+          // двускатная крыша + печная труба
+          x.fillStyle = tod === 'day' ? '#6d3b2e' : tod === 'sunset' ? '#3d2236' : '#1d1624';
+          x.beginPath(); x.moveTo(px - 8, y); x.lineTo(px + w / 2, y - 28); x.lineTo(px + w + 8, y); x.closePath(); x.fill();
+          x.fillStyle = tod === 'day' ? '#8b3e30' : '#2e1d2a';
+          x.fillRect(px + w * 0.68, y - 26, 9, 18);
+          // окна с белыми наличниками
+          for (const ox of [px + 14, px + w - 28]) {
+            x.fillStyle = tod === 'day' ? '#e8e4dc' : '#6e6a78';
+            x.fillRect(ox - 2, y + 12, 16, 18);
+            x.fillStyle = r() < pal.winChance + 0.35 ? '#ffd466' : pal.winOff;
+            x.fillRect(ox, y + 14, 12, 14);
+          }
+          px += w + 28 + r() * 35;
+        } else if (t < 0.62) { // берёза
+          const h = 60 + r() * 44, tx = px + 14;
+          x.fillStyle = pal.tree1;
+          for (let i = 0; i < 6; i++) { x.beginPath(); x.arc(tx + (r() - 0.5) * 32, H - h + (r() - 0.3) * 26, 11 + r() * 9, 0, TAU); x.fill(); }
+          x.fillStyle = tod === 'day' ? '#f4f1ea' : '#7b7888'; x.fillRect(tx - 3, H - h + 10, 6, h - 10);
+          x.fillStyle = '#222';
+          for (let yy = H - h + 16; yy < H - 4; yy += 9 + r() * 5) x.fillRect(tx - 3 + (r() < 0.5 ? 0 : 2), yy, 4, 2);
+          px += 52 + r() * 28;
+        } else if (t < 0.84) { // рулоны сена
+          x.fillStyle = tod === 'day' ? '#cfa44c' : tod === 'sunset' ? '#7a5242' : '#3a3026';
+          for (let k = 0; k < 2; k++) {
+            x.beginPath(); x.arc(px + 18 + k * 28, H - 15, 14, 0, TAU); x.fill();
+            x.strokeStyle = 'rgba(0,0,0,0.22)'; x.lineWidth = 1.5;
+            x.beginPath(); x.arc(px + 18 + k * 28, H - 15, 8, 0, TAU); x.stroke();
+          }
+          px += 78 + r() * 35;
+        } else { // указатель деревни
+          x.fillStyle = '#666'; x.fillRect(px + 34, H - 56, 3, 56);
+          x.fillStyle = '#f2f2f2'; x.fillRect(px, H - 76, 72, 22);
+          x.strokeStyle = '#222'; x.lineWidth = 2; x.strokeRect(px, H - 76, 72, 22);
+          x.fillStyle = '#111'; x.font = '900 10px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+          x.fillText(signs[Math.floor(r() * signs.length)], px + 36, H - 65);
+          px += 96 + r() * 36;
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'moscow') {
+      // мегаполис «Сити»: современный парапет, неоновые пилоны, стеклянные остановки и LED-фонари
+      x.fillStyle = tod === 'day' ? '#727d8c' : '#232b40';
+      x.fillRect(0, H - 16, PW, 16);
+      if (pal.lights > 0) {
+        x.fillStyle = 'rgba(0,229,255,0.45)';
+        x.fillRect(0, H - 16, PW, 2);
+      }
+      const signs = ['СИТИ', 'DRAG', 'TURBO', 'NIGHT', '402 М'];
+      for (let px = 22; px < PW - 90;) {
+        const t = r();
+        if (t < 0.44) { // современный фонарь
+          drawLamp(x, px, H, pal);
+          px += 82 + r() * 36;
+        } else if (t < 0.74) { // неоновый сити-лайт пилон
+          x.fillStyle = '#1d2236'; x.fillRect(px, H - 78, 38, 62);
+          const col = r() < 0.5 ? '#00d4ff' : '#ff2e93';
+          x.fillStyle = pal.lights > 0 ? col : '#224a70';
+          x.fillRect(px + 4, H - 74, 30, 50);
+          x.fillStyle = '#fff'; x.font = '900 10px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+          x.fillText(signs[Math.floor(r() * signs.length)], px + 19, H - 49);
+          px += 78 + r() * 45;
+        } else { // стеклянная остановка + деревья в кадках
+          x.fillStyle = tod === 'day' ? 'rgba(180,220,245,0.45)' : 'rgba(90,175,235,0.22)';
+          x.fillRect(px, H - 44, 72, 28);
+          x.strokeStyle = tod === 'day' ? '#4a5568' : '#7a92b8'; x.lineWidth = 2;
+          x.strokeRect(px, H - 44, 72, 28);
+          x.fillStyle = '#2a3347'; x.fillRect(px - 4, H - 47, 80, 4);
+          px += 105 + r() * 45;
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'highway') {
+      // сосны, дорожные указатели, отбойник и фонари
+      for (let px = 0; px < PW; px += 18) {
+        x.fillStyle = r() < 0.5 ? pal.bush1 : pal.bush2;
+        x.beginPath(); x.arc(px, H - 6, 11 + r() * 7, 0, TAU); x.fill();
+      }
+      const signs = ['МОСКВА →', 'КАЗАНЬ 402', 'АЗС 500м', 'ВОЛГА'];
+      for (let px = 20; px < PW - 100;) {
+        const t = r();
+        if (t < 0.58) { // ель/сосна
+          const h = 65 + r() * 55, tx = px + 14;
+          x.fillStyle = tod === 'day' ? '#5c4028' : '#241818';
+          x.fillRect(tx - 3, H - 26, 6, 26);
+          for (let j = 0; j < 4; j++) {
+            const w = 26 - j * 4, y0 = H - 20 - j * (h * 0.22);
+            x.fillStyle = j % 2 ? pal.tree2 : pal.tree1;
+            x.beginPath(); x.moveTo(tx - w, y0); x.lineTo(tx, y0 - h * 0.32); x.lineTo(tx + w, y0); x.closePath(); x.fill();
+          }
+          px += 42 + r() * 24;
+        } else if (t < 0.82) {
+          drawLamp(x, px, H, pal);
+          px += 75 + r() * 40;
+        } else { // зелёный указатель трассы
+          x.fillStyle = '#666'; x.fillRect(px + 12, H - 62, 3, 62); x.fillRect(px + 74, H - 62, 3, 62);
+          x.fillStyle = '#146b3a'; x.fillRect(px, H - 96, 88, 34);
+          x.strokeStyle = '#eee'; x.lineWidth = 2; x.strokeRect(px, H - 96, 88, 34);
+          x.fillStyle = '#fff'; x.font = '900 12px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+          x.fillText(signs[Math.floor(r() * signs.length)], px + 44, H - 79);
+          px += 120 + r() * 40;
+        }
+      }
+      // отбойник
+      x.fillStyle = tod === 'day' ? '#8c949e' : '#3a404f';
+      x.fillRect(0, H - 15, PW, 5);
+      return { c, w: PW, h: H };
+    }
+
+    if (env === 'industrial') {
+      // бетонный забор ПО-2 (ромбики) + фонари + контейнеры
+      const fenceCol = tod === 'day' ? '#95989e' : tod === 'sunset' ? '#493757' : '#262b38';
+      x.fillStyle = fenceCol; x.fillRect(0, H - 30, PW, 30);
+      x.strokeStyle = 'rgba(0,0,0,0.22)'; x.lineWidth = 1;
+      for (let px = 0; px < PW; px += 24) {
+        x.strokeRect(px, H - 30, 24, 30);
+        x.strokeRect(px + 6, H - 23, 12, 14);
+      }
+      for (let px = 30; px < PW - 90;) {
+        const t = r();
+        if (t < 0.45) {
+          drawLamp(x, px, H, pal);
+          px += 85 + r() * 45;
+        } else if (t < 0.8) { // морской контейнер
+          const cols = tod === 'day' ? ['#b83227', '#1e5b8c', '#c7831e'] : ['#521d2b', '#1a2f52', '#5c3c1e'];
+          x.fillStyle = cols[Math.floor(r() * cols.length)];
+          x.fillRect(px, H - 62, 84, 34);
+          x.fillStyle = 'rgba(0,0,0,0.2)';
+          for (let gx = px + 6; gx < px + 80; gx += 8) x.fillRect(gx, H - 60, 2, 30);
+          px += 105 + r() * 40;
+        } else { // цистерна
+          x.fillStyle = tod === 'day' ? '#cfd4db' : '#383c4c';
+          rr(x, px, H - 66, 76, 36, 16); x.fill();
+          x.fillStyle = '#c62828'; x.fillRect(px + 14, H - 52, 48, 8);
+          px += 100 + r() * 40;
+        }
+      }
+      return { c, w: PW, h: H };
+    }
+
+    // city: кусты, берёзы, фонари, гаражи, билборды
+    for (let px = 0; px < PW; px += 18) {
+      x.fillStyle = r() < 0.5 ? pal.bush1 : pal.bush2;
+      x.beginPath(); x.arc(px, H - 6, 12 + r() * 8, 0, TAU); x.fill();
+    }
+    const ads = ['ЖИГУЛИ', 'КВАС', 'ШИНОМОНТАЖ', 'ЗАПЧАСТИ', 'ДРАГ 402м', 'ШАУРМА'];
+    for (let px = 20; px < PW - 110;) {
+      const t = r();
+      if (t < 0.4) { // берёза
+        const h = 60 + r() * 50, tx = px + 10;
+        x.fillStyle = pal.tree1;
+        for (let i = 0; i < 7; i++) { x.beginPath(); x.arc(tx + (r() - 0.5) * 34, H - h + (r() - 0.3) * 30, 12 + r() * 10, 0, TAU); x.fill(); }
+        x.fillStyle = pal.tree2;
+        for (let i = 0; i < 4; i++) { x.beginPath(); x.arc(tx + (r() - 0.5) * 26, H - h + (r() - 0.6) * 24, 8 + r() * 7, 0, TAU); x.fill(); }
+        x.fillStyle = tod === 'day' ? '#f4f1ea' : '#7b7888'; x.fillRect(tx - 3, H - h + 10, 6, h - 10);
+        x.fillStyle = '#222';
+        for (let yy = H - h + 16; yy < H - 4; yy += 9 + r() * 6) x.fillRect(tx - 3 + (r() < 0.5 ? 0 : 2), yy, 4, 2);
+        px += 46 + r() * 30;
+      } else if (t < 0.65) { // фонарь
+        drawLamp(x, px, H, pal);
+        px += 60 + r() * 40;
+      } else if (t < 0.85) { // гаражи-ракушки
+        const n = 2 + Math.floor(r() * 3);
+        const cols = tod === 'day' ? ['#7d5a3c', '#5f6e7a', '#8a3b2f', '#4d6b4a'] : ['#3d2b3b', '#2b3245', '#4a242c', '#253831'];
+        for (let i = 0; i < n; i++) {
+          x.fillStyle = cols[Math.floor(r() * cols.length)];
+          x.fillRect(px + i * 42, H - 34, 40, 34);
+          x.fillStyle = 'rgba(0,0,0,0.3)'; x.fillRect(px + i * 42 + 6, H - 28, 28, 28);
+          x.fillStyle = 'rgba(255,255,255,0.12)'; x.fillRect(px + i * 42, H - 36, 40, 3);
+        }
+        px += n * 42 + 20 + r() * 30;
+      } else { // билборд
+        x.fillStyle = '#444'; x.fillRect(px + 14, H - 70, 4, 70); x.fillRect(px + 72, H - 70, 4, 70);
+        x.fillStyle = r() < 0.5 ? '#c62828' : '#1565c0'; x.fillRect(px, H - 110, 90, 42);
+        x.strokeStyle = '#eee'; x.lineWidth = 3; x.strokeRect(px, H - 110, 90, 42);
+        x.fillStyle = '#fff'; x.font = '900 13px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+        x.fillText(ads[Math.floor(r() * ads.length)], px + 45, H - 89);
+        px += 120 + r() * 40;
+      }
+    }
+    return { c, w: PW, h: H };
+  }
+
+  function drawLayer(c, layer, offPx, y, W) {
+    let ox = -(((offPx % layer.w) + layer.w) % layer.w);
+    for (; ox < W; ox += layer.w) c.drawImage(layer.c, ox, y, layer.w, layer.h);
+  }
+
+  // ======================================================================
+  class Scene {
+    constructor(canvas, btns) {
+      this.cv = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.btns = btns;
+      this.running = false;
+      this.gas = false;
+      this._loop = this.loop.bind(this);
+      this.clouds = Array.from({ length: 6 }, (_, i) => ({ x: i * 170 + Math.random() * 80, y: 0.08 + Math.random() * 0.3, k: 0.6 + Math.random() * 0.7 }));
+      this.stars = Array.from({ length: 48 }, () => ({ x: Math.random(), y: Math.random() * 0.62, r: 0.7 + Math.random() * 1.4, p: Math.random() * 6 }));
+      this.precip = Array.from({ length: 85 }, () => ({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.8, sz: 1 + Math.random() * 2 }));
+      this.env = 'city'; this.tod = 'day'; this.weather = 'clear'; this.distance = 402; this.track = PHYS.TRACK;
+      this.nitro = false;
+      this.bindControls();
+      window.addEventListener('resize', () => { if (this.running) this.resize(); });
+    }
+
+    bindControls() {
+      const { gas, up, down, nitro, sgu } = this.btns;
+      const press = (e) => {
+        e.preventDefault();
+        if (!this.running) return;
+        this.gas = true; gas.classList.add('pressed');
+        try { gas.setPointerCapture(e.pointerId); } catch (_) {}
+      };
+      const release = () => { this.gas = false; gas.classList.remove('pressed'); };
+      gas.addEventListener('pointerdown', press);
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => gas.addEventListener(ev, release));
+      if (nitro) {
+        const nPress = (e) => {
+          e.preventDefault();
+          if (!this.running || !this.phys || !this.phys.started || this.phys.nitroLeft <= 0) return;
+          if (!this.nitro) { EngineAudio.nitroBurst(); TG.haptic('impact', 'heavy'); }
+          this.nitro = true; nitro.classList.add('pressed');
+          try { nitro.setPointerCapture(e.pointerId); } catch (_) {}
+        };
+        const nRel = () => { this.nitro = false; nitro.classList.remove('pressed'); };
+        nitro.addEventListener('pointerdown', nPress);
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => nitro.addEventListener(ev, nRel));
+        nitro.addEventListener('contextmenu', (e) => e.preventDefault());
+      }
+      if (sgu) {
+        sgu.addEventListener('pointerdown', (e) => { e.preventDefault(); this.honkSgu(); });
+        sgu.addEventListener('contextmenu', (e) => e.preventDefault());
+      }
+      up.addEventListener('pointerdown', (e) => { e.preventDefault(); this.shift(1); });
+      down.addEventListener('pointerdown', (e) => { e.preventDefault(); this.shift(-1); });
+      [gas, up, down].forEach((b) => b.addEventListener('contextmenu', (e) => e.preventDefault()));
+      // клавиатура для отладки на ПК: Пробел/W — газ, ↑/E — вверх, ↓/Q — вниз, N/Shift — нитро, H — крякалка
+      window.addEventListener('keydown', (e) => {
+        if (!this.running) return;
+        if (e.code === 'Space' || e.code === 'KeyW') { e.preventDefault(); this.gas = true; gas.classList.add('pressed'); }
+        else if (e.code === 'KeyN' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+          if (!this.nitro && this.phys && this.phys.started && this.phys.nitroLeft > 0) EngineAudio.nitroBurst();
+          this.nitro = true; if (nitro) nitro.classList.add('pressed');
+        }
+        else if (!e.repeat && e.code === 'KeyH') this.honkSgu();
+        else if (!e.repeat && (e.code === 'ArrowUp' || e.code === 'KeyE')) this.shift(1);
+        else if (!e.repeat && (e.code === 'ArrowDown' || e.code === 'KeyQ')) this.shift(-1);
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' || e.code === 'KeyW') release();
+        else if (e.code === 'KeyN' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+          this.nitro = false; if (nitro) nitro.classList.remove('pressed');
+        }
+      });
+    }
+
+    resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = this.cv.getBoundingClientRect();
+      const W = Math.max(320, rect.width), H = Math.max(480, rect.height);
+      this.cv.width = Math.round(W * dpr); this.cv.height = Math.round(H * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const sizeKey = `${W}x${H}x${dpr}x${this.env}x${this.tod}`;
+      this.W = W; this.H = H;
+      this.sceneH = Math.round(H * 0.6);
+      this.roadTop = Math.round(this.sceneH * 0.56);
+      const roadH = this.sceneH - this.roadTop;
+      this.farY = this.roadTop + roadH * 0.40;
+      this.nearY = this.roadTop + roadH * 0.93;
+      this.divY = this.roadTop + roadH * 0.58;
+      const maxLen = Math.max(this.mySpec.length, this.oppSpec.length);
+      this.scale = W / Math.max(12, maxLen * 2.05);
+      this.playerX = W * 0.66;
+      const hudH = H - this.sceneH;
+      const tr = Math.min(W * 0.21, hudH * 0.36);
+      this.tacho = { cx: W * 0.50, cy: this.sceneH + hudH * 0.59, r: tr };
+      const availH = Math.max(70, hudH - 148);
+      const sr = Math.max(28, Math.min(W * 0.125, availH * 0.44, (this.tacho.cx - tr - 18) * 0.50));
+      this.speedo = { cx: 12 + sr, cy: this.sceneH + 20 + sr, r: sr };
+      if (this.sizeKey !== sizeKey) {
+        this.sizeKey = sizeKey;
+        this.bg = {
+          far: buildFar(Math.round(this.roadTop * 0.78), dpr, this.env, this.tod),
+          mid: buildMid(Math.round(this.roadTop * 0.62), dpr, this.env, this.tod),
+        };
+      }
+    }
+
+    /** opts: { car, oppCar, ghost:{telemetry, finish_time}, oppName, myPlate, oppPlate, env, tod, distance, weather } */
+    start(opts, onEnd) {
+      this.car = opts.car; this.oppCar = opts.oppCar; this.oppName = opts.oppName || 'Соперник';
+      this.myPlate = opts.myPlate || null; this.oppPlate = opts.oppPlate || null;
+      this.env = opts.env || 'city'; this.tod = opts.tod || 'day';
+      this.distance = opts.distance === 800 ? 800 : 402;
+      this.weather = opts.weather || 'clear';
+      this.pal = TIME_PAL[this.tod] || TIME_PAL.day;
+      this.mySpec = CarArt.spec(this.car.code); this.oppSpec = CarArt.spec(this.oppCar.code);
+      this.phys = new CarPhysics(this.car, this.distance, this.weather);
+      this.track = this.phys.track;
+      this.ghost = new GhostPlayer(opts.ghost.telemetry, opts.ghost.finish_time);
+      this.rec = new TelemetryRecorder(this.track);
+      this.onEnd = onEnd;
+      Object.assign(this, {
+        phase: 'countdown', phaseT: 0, acc: 0, light: -1, ghostD: 0, afterFinish: 0, trap: 0,
+        msgs: [], parts: [], skids: [], pitch: 0, needle: this.car.idle_rpm, speedNeedle: 0, burnRot: 0, ghostDoneShown: false,
+        warmShown: false, camM: 0, nitro: false, sguTimer: 0, rareEvents: this.rollRareEvents(),
+      });
+      this.gas = false; this.btns.gas.classList.remove('pressed');
+      if (this.btns.nitro) {
+        this.btns.nitro.classList.remove('pressed');
+        this.btns.nitro.classList.toggle('hidden', this.phys.nitroMax <= 0);
+        this.updateNitroBtn();
+      }
+      if (this.btns.sgu) {
+        const hasSiren = this.car.tuning && this.car.tuning.siren && this.car.tuning.siren !== 'none';
+        this.btns.sgu.classList.toggle('hidden', !hasSiren);
+      }
+      this.resize();
+      this.running = true;
+      this.last = performance.now();
+      EngineAudio.start(this.car.code === 'kamaz' ? 8 : 4);
+      requestAnimationFrame(this._loop);
+    }
+
+    updateNitroBtn() {
+      const nb = this.btns.nitro;
+      if (!nb || this.phys.nitroMax <= 0) return;
+      const pct = Math.max(0, Math.min(100, (this.phys.nitroLeft / this.phys.nitroMax) * 100));
+      nb.style.setProperty('--fill', pct.toFixed(0) + '%');
+      nb.disabled = this.phys.nitroLeft <= 0;
+    }
+
+    honkSgu() {
+      if (!this.running) return;
+      const hasSiren = this.car && this.car.tuning && this.car.tuning.siren && this.car.tuning.siren !== 'none';
+      if (!hasSiren) return;
+      EngineAudio.sguHorn();
+      this.sguTimer = 0.85;
+      TG.haptic('impact', 'medium');
+    }
+
+    stop() { this.running = false; EngineAudio.stop(); }
+
+    loop(now) {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (now - this.last) / 1000);
+      this.last = now;
+      this.update(dt);
+      if (!this.running) return;
+      this.render();
+      requestAnimationFrame(this._loop);
+    }
+
+    msg(text, color, size = 1) {
+      this.msgs.push({ text, color, size, t: 0 });
+      if (this.msgs.length > 3) this.msgs.shift();
+    }
+
+    shift(dir) {
+      if (!this.running) return;
+      const p = this.phys;
+      if (!p.started) { this.msg('Ждём зелёный!', '#ffb400', 0.8); TG.haptic('notify', 'warning'); return; }
+      if (p.finished) return;
+      const q = dir > 0 ? p.shiftUp() : p.shiftDown();
+      if (!q) return;
+      const M = {
+        perfect: ['ИДЕАЛЬНО!', '#2ee07a', 1.25], good: ['Хорошо', '#ffffff', 0.9], early: ['Рано!', '#ffd54a', 0.9],
+        late: ['Поздно!', '#ff9a3d', 0.9], denied: ['Перекрут!', '#ff3b3b', 0.9], down: ['Пониженная', '#cccccc', 0.8],
+      };
+      const [t, c, sz] = M[q];
+      this.msg(t, c, sz);
+      const turbo = (this.car.tuning && this.car.tuning.turbo) || 0;
+      if (dir > 0 && turbo > 0 && q !== 'denied') { EngineAudio.blowoff(turbo); this.flame(); }
+      if (q === 'perfect') { TG.haptic('notify', 'success'); this.flame(); EngineAudio.beep(1300, 0.05, 0.05); }
+      else if (q === 'denied') TG.haptic('notify', 'error');
+      else TG.haptic('impact', dir > 0 ? 'medium' : 'light');
+    }
+
+    // ---------- частицы ----------
+    smoke(worldX, y, v, n, alpha = 0.5) {
+      for (let i = 0; i < n; i++) {
+        if (this.parts.length > 180) this.parts.shift();
+        this.parts.push({ k: 's', x: worldX, y, vx: v * 0.35 + (Math.random() - 0.5) * 2, vy: -(12 + Math.random() * 28),
+          r: 4 + Math.random() * 6, life: 0, max: 0.8 + Math.random() * 0.8, a: alpha });
+      }
+    }
+    flame(blue = false) {
+      const sp = this.mySpec, s = this.scale, p = this.phys;
+      const x = sp.exhaustX != null ? p.d - sp.length + sp.exhaustX : p.d - sp.length - 0.15;
+      this.parts.push({ k: 'f', x, y: this.nearY - (sp.exhaustY || 0.25) * s, vx: p.v, vy: 0, r: 0, life: 0, max: blue ? 0.14 : 0.2, up: sp.exhaustX != null, blue });
+    }
+
+    update(dt) {
+      const p = this.phys;
+      this.phaseT += dt;
+      if (this.phase === 'countdown') {
+        this.acc += dt;
+        while (this.acc >= PHYS.DT) { p.step(PHYS.DT, this.gas); this.acc -= PHYS.DT; }
+        const li = Math.floor(this.phaseT - 0.6);
+        if (li >= 0 && li <= 2 && li !== this.light) {
+          this.light = li; EngineAudio.beep(520, 0.18); TG.haptic('impact', 'light');
+        }
+        if (this.gas && p.rpmX > 0.48) { // букс и густой дым шин на прогреве!
+          const powerK = Math.min(1, (p.rpmX - 0.45) / 0.45);
+          this.burnRot += dt * (28 + 38 * powerK);
+          const sp = this.mySpec;
+          const driveWheels = this.car.drive_factor >= 1 ? sp.wheels : [sp.wheels[0]];
+          driveWheels.forEach((wx) => {
+            const worldW = p.d - sp.length + wx;
+            this.smoke(worldW - 0.08, this.nearY - 3, -1.6 - powerK * 2.2, powerK > 0.5 ? 3 : 2, 0.55 + powerK * 0.25);
+            if (this.skids.length < 18) this.skids.push({ x1: worldW - 0.25, x2: worldW + 0.12, y: this.nearY - 2 });
+          });
+          if (powerK > 0.45) EngineAudio.tireScreech(0.45 + powerK * 0.55);
+          if (!this.warmShown && p.rpmX > 0.62) { this.warmShown = true; this.msg('Прогрев резины 🔥💨', '#ffb400', 0.8); }
+        }
+        if (this.phaseT >= 3.6) {
+          this.phase = 'race'; this.light = 3; this.acc = 0;
+          const q = p.launchNow();
+          const L = { perfect: ['ИДЕАЛЬНЫЙ СТАРТ!', '#2ee07a'], spin: ['Пробуксовка!', '#ff9a3d'], bog: ['Вялый старт', '#ffd54a'], ok: ['Старт!', '#ffffff'] };
+          this.msg(L[q][0], L[q][1], q === 'perfect' ? 1.2 : 1);
+          EngineAudio.beep(1040, 0.35);
+          TG.haptic(q === 'perfect' ? 'notify' : 'impact', q === 'perfect' ? 'success' : 'heavy');
+        }
+      } else {
+        this.acc += dt;
+        while (this.acc >= PHYS.DT) {
+          const was = p.finished;
+          p.step(PHYS.DT, this.gas && !p.finished, this.nitro && !p.finished);
+          this.rec.sample(p);
+          if (!was && p.finished) {
+            this.rec.finish(p.finishTime);
+            this.trap = p.v;
+            const win = p.finishTime < this.ghost.finishTime;
+            this.msg(win ? 'ПОБЕДА!' : 'ФИНИШ', win ? '#2ee07a' : '#ffffff', 1.4);
+            TG.haptic('notify', win ? 'success' : 'warning');
+          }
+          this.acc -= PHYS.DT;
+        }
+        this.ghostD = this.ghost.distAt(p.t);
+        if (!this.ghostDoneShown && this.ghostD >= this.track && !p.finished) {
+          this.ghostDoneShown = true; this.msg(`${this.oppName} на финише`, COL.ghost, 0.7);
+        }
+        // дым, прокрутка колёс, визг и следы резины при пробуксовке
+        const sp = this.mySpec;
+        if (p.spinning || (p.launch === 'spin' && p.gripPenalty > 0)) {
+          this.burnRot += dt * 34;
+          EngineAudio.tireScreech(0.75);
+          const driveWheels = this.car.drive_factor >= 1 ? sp.wheels : [sp.wheels[0]];
+          driveWheels.forEach((wx) => {
+            const worldW = p.d - sp.length + wx;
+            this.smoke(worldW, this.nearY - 3, p.v, 2, 0.65);
+            if (this.skids.length > 260) this.skids.shift();
+            this.skids.push({ x1: worldW - Math.max(0.2, p.v * dt * 1.4), x2: worldW, y: this.nearY - 2 });
+          });
+        }
+        if (p.nitroActive) this.flame(true);
+        this.updateNitroBtn();
+        if (p.t < 0.9 && Math.random() < 0.6) {
+          const os = this.oppSpec;
+          this.smoke(this.ghostD - os.length * 0.88 + os.wheels[0] * 0.88, this.farY - 2, this.ghost.speedAt(p.t), 1, 0.3);
+        }
+        if (!p.finished && p.t > (this.distance >= 800 ? 95 : 60)) { this.end(false); return; }
+        if (p.finished) {
+          this.afterFinish += dt;
+          if (this.afterFinish > 2.6 || (this.ghostD >= this.track && this.afterFinish > 1.3)) { this.end(true); return; }
+        }
+      }
+      if (this.sguTimer > 0) this.sguTimer -= dt;
+      // обновление редких событий (< 1%)
+      if (this.rareEvents) {
+        for (const ev of this.rareEvents) {
+          if (ev.type === 'golden_plane') {
+            ev.x += ev.vx * dt;
+            if (!ev.announced && p.started && ev.x > 0.08 && ev.x < 0.92) {
+              ev.announced = true;
+              this.msg('✨ Золотой самолёт!', '#ffd54a', 0.9);
+            }
+          } else if (ev.type === 'traffic_car') {
+            ev.d += ev.v * dt;
+            if (!ev.announced && p.started && p.d >= ev.d - 2) {
+              ev.announced = true;
+              this.msg('🚗 Обгон попутки!', '#60d5ff', 0.85);
+            }
+          } else if ((ev.type === 'roadside_police' || ev.type === 'roadside_fire') && !ev.announced && p.started && Math.abs(p.d - ev.m) < 25) {
+            ev.announced = true;
+            this.msg(ev.type === 'roadside_police' ? '🚓 Пост ДПС на обочине!' : '🚒 Пожарные на обочине!',
+              ev.type === 'roadside_police' ? '#4da6ff' : '#ff5e4d', 0.82);
+          }
+        }
+      }
+      // визуальные сглаживания
+      this.needle += (p.rpm - this.needle) * Math.min(1, dt * 22);
+      this.speedNeedle += (p.kmh - this.speedNeedle) * Math.min(1, dt * 18);
+      const warmupSquat = !p.started && this.gas && p.rpmX > 0.5 ? 0.018 + Math.sin(this.phaseT * 42) * 0.004 : (this.gas ? 0.008 : 0);
+      const targetPitch = p.started ? Math.max(-0.015, Math.min(0.05, p.a / 9.81 * 0.07)) : warmupSquat;
+      this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * 6);
+      this.msgs.forEach((m) => (m.t += dt));
+      this.msgs = this.msgs.filter((m) => m.t < 1.3);
+      for (const q of this.parts) { q.life += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.r += 20 * dt; }
+      this.parts = this.parts.filter((q) => q.life < q.max);
+      EngineAudio.update(p.rpm, this.gas && !p.finished, p.onLimiter);
+    }
+
+    end(finished) {
+      this.running = false;
+      this.gas = false; this.btns.gas.classList.remove('pressed');
+      EngineAudio.stop();
+      const p = this.phys;
+      const res = {
+        finished,
+        finishTime: finished ? Math.round(p.finishTime * 1000) / 1000 : null,
+        telemetry: finished ? this.rec.points : null,
+        perfectShifts: p.perfectShifts,
+        trapKmh: this.trap * 3.6,
+        launch: p.launch,
+        ghostTime: this.ghost.finishTime,
+        rareEvents: (this.rareEvents || []).map((e) => e.type),
+      };
+      if (this.onEnd) this.onEnd(res);
+    }
+
+    // ================== РЕНДЕР ==================
+    sx(m) { return this.playerX + (m - this.camM) * this.scale; }
+
+    render() {
+      const c = this.ctx, W = this.W, p = this.phys, s = this.scale;
+      this.camM = p.d;
+      const camPx = this.camM * s;
+      c.save();
+      c.beginPath(); c.rect(0, 0, W, this.sceneH); c.clip();
+      if (p.onLimiter || p.spinning || p.nitroActive || (p.started && p.boostTimer > 0.6)) {
+        const sh = p.nitroActive ? 3.5 : 2.4;
+        c.translate((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh);
+      }
+
+      // небо
+      const pal = this.pal || TIME_PAL.day;
+      const nowSec = performance.now() / 1000;
+      const g = c.createLinearGradient(0, 0, 0, this.roadTop);
+      pal.sky.forEach((col, idx) => g.addColorStop(idx / (pal.sky.length - 1), col));
+      c.fillStyle = g; c.fillRect(-5, -5, W + 10, this.roadTop + 5);
+
+      if (this.tod === 'night') {
+        for (const st of this.stars) {
+          const a = 0.45 + 0.55 * Math.sin(nowSec * 2.2 + st.p);
+          c.fillStyle = `rgba(255,255,240,${a})`;
+          c.beginPath(); c.arc(st.x * W, st.y * this.roadTop, st.r, 0, TAU); c.fill();
+        }
+        // луна
+        const mx = W * 0.82, my = this.roadTop * 0.24;
+        const mg = c.createRadialGradient(mx, my, 8, mx, my, 46);
+        mg.addColorStop(0, 'rgba(220,235,255,0.45)'); mg.addColorStop(1, 'rgba(220,235,255,0)');
+        c.fillStyle = mg; c.beginPath(); c.arc(mx, my, 46, 0, TAU); c.fill();
+        c.fillStyle = '#eef4ff'; c.beginPath(); c.arc(mx, my, 16, 0, TAU); c.fill();
+      } else if (this.tod === 'sunset') {
+        // большое розово-оранжевое закатное солнце
+        const sx = W * 0.76, sy = this.roadTop * 0.52;
+        const sg = c.createRadialGradient(sx, sy, 12, sx, sy, 85);
+        sg.addColorStop(0, 'rgba(255,210,150,0.9)');
+        sg.addColorStop(0.4, 'rgba(255,110,165,0.45)');
+        sg.addColorStop(1, 'rgba(180,60,160,0)');
+        c.fillStyle = sg; c.beginPath(); c.arc(sx, sy, 85, 0, TAU); c.fill();
+        c.fillStyle = '#ffd59e'; c.beginPath(); c.arc(sx, sy, 28, 0, TAU); c.fill();
+      } else {
+        c.fillStyle = '#fff6c9'; c.beginPath(); c.arc(W * 0.83, this.roadTop * 0.24, 20, 0, TAU); c.fill();
+      }
+      this.drawClouds(c, camPx * 0.03 + performance.now() * 0.004, pal.cloud);
+      this.drawRareSky(c, nowSec);
+      drawLayer(c, this.bg.far, camPx * 0.12, this.roadTop - this.bg.far.h - 6, W);
+      drawLayer(c, this.bg.mid, camPx * 0.45, this.roadTop - this.bg.mid.h - 4, W);
+      this.drawRareRoadside(c, nowSec);
+
+      // тротуар + бордюр
+      c.fillStyle = pal.sidewalk; c.fillRect(0, this.roadTop - 12, W, 12);
+      const leftM = this.camM - this.playerX / s, rightM = this.camM + (W - this.playerX) / s;
+      for (let m = Math.floor(leftM / 2) * 2; m < rightM + 2; m += 2) {
+        c.fillStyle = (Math.round(m / 2) % 2 === 0) ? pal.line : '#23232c';
+        c.fillRect(this.sx(m), this.roadTop - 4, 2 * s + 1, 5);
+      }
+      // дорога (с учётом дождя / снега)
+      const rg = c.createLinearGradient(0, this.roadTop, 0, this.sceneH);
+      rg.addColorStop(0, this.weather === 'snow' ? '#586270' : pal.roadTop);
+      rg.addColorStop(1, this.weather === 'rain' ? '#181c28' : pal.roadBot);
+      c.fillStyle = rg; c.fillRect(0, this.roadTop + 1, W, this.sceneH - this.roadTop);
+      if (this.weather === 'snow') {
+        c.fillStyle = 'rgba(235,244,255,0.45)';
+        c.fillRect(0, this.roadTop - 12, W, 10);
+        c.fillRect(0, this.roadTop + 1, W, 7);
+        c.fillRect(0, this.sceneH - 8, W, 8);
+      } else if (this.weather === 'rain') {
+        c.fillStyle = 'rgba(130,170,220,0.09)';
+        c.fillRect(0, this.roadTop + 1, W, this.sceneH - this.roadTop);
+      }
+      c.fillStyle = 'rgba(0,0,0,0.14)';
+      for (let m = Math.floor(leftM / 7) * 7; m < rightM + 7; m += 7) {
+        const k = Math.abs(Math.sin(m * 12.9898) * 43758.5453) % 1;
+        c.fillRect(this.sx(m + k * 3), this.roadTop + 8 + k * (this.sceneH - this.roadTop - 20), 1.2 * s, 3);
+      }
+      c.fillStyle = pal.line;
+      c.fillRect(0, this.roadTop + 4, W, 2); c.fillRect(0, this.sceneH - 5, W, 2);
+      for (let m = Math.floor(leftM / 6) * 6; m < rightM + 6; m += 6) c.fillRect(this.sx(m), this.divY - 2, 3 * s, 4);
+
+      // чёрные следы пробуксовки на асфальте
+      if (this.skids.length) {
+        c.strokeStyle = 'rgba(12,12,16,0.58)'; c.lineWidth = Math.max(3, s * 0.14);
+        c.beginPath();
+        for (const sk of this.skids) {
+          const x1 = this.sx(sk.x1), x2 = this.sx(sk.x2);
+          if (x2 < -20 || x1 > W + 20) continue;
+          c.moveTo(x1, sk.y); c.lineTo(x2, sk.y);
+        }
+        c.stroke();
+      }
+
+      // старт / финиш / таблички
+      this.drawStartFinish(c, 0, false);
+      this.drawStartFinish(c, this.track, true);
+      for (let m = 100; m < this.track; m += 100) {
+        const x = this.sx(m);
+        if (x < -50 || x > W + 50) continue;
+        c.fillStyle = '#555'; c.fillRect(x - 1.5, this.roadTop - 46, 3, 36);
+        c.fillStyle = '#fff'; rr(c, x - 20, this.roadTop - 62, 40, 20, 4); c.fill();
+        c.strokeStyle = '#222'; c.lineWidth = 2; c.stroke();
+        c.fillStyle = '#111'; c.font = '900 12px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(`${m} м`, x, this.roadTop - 52);
+      }
+
+      // линии скорости
+      if (p.v > 22) {
+        c.strokeStyle = `rgba(255,255,255,${Math.min(0.35, (p.v - 22) / 60)})`; c.lineWidth = 1.5;
+        for (let i = 0; i < 7; i++) {
+          const y = this.roadTop + Math.random() * (this.sceneH - this.roadTop), x = Math.random() * W, l = 30 + p.v * 1.5;
+          c.beginPath(); c.moveTo(x, y); c.lineTo(x + l, y); c.stroke();
+        }
+      }
+
+      // призрак соперника (дальний ряд)
+      this.drawRareTraffic(c, nowSec, pal.lights);
+      const os = this.oppSpec, gs = s * 0.88;
+      const gx = this.sx(this.ghostD) - os.length * gs;
+      CarArt.draw(c, this.oppCar.code, gx, this.farY, gs, {
+        alpha: 0.72, rot: this.ghostD / os.wheelR, pitch: this.phase === 'race' && p.t < 1.5 ? 0.02 : 0,
+        blur: Math.min(1, this.ghost.speedAt(p.t) / 25),
+        tuning: this.oppCar.tuning, lights: pal.lights, time: nowSec,
+      });
+      if (gx + os.length * gs > 0 && gx < W) {
+        const tx = gx + os.length * gs / 2, ty = this.farY - CarArt.height(this.oppCar.code) * gs - 12;
+        if (this.oppPlate) this.drawMiniPlate(c, this.oppPlate, tx, ty - 2);
+        const ny = this.oppPlate ? ty - 22 : ty;
+        c.font = '700 11px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        const tw = c.measureText(this.oppName).width + 12;
+        c.fillStyle = 'rgba(61,155,255,0.85)'; rr(c, tx - tw / 2, ny - 9, tw, 18, 9); c.fill();
+        c.fillStyle = '#fff'; c.fillText(this.oppName, tx, ny);
+      } else if (this.ghostD > this.camM) {
+        const diff = this.ghostD - this.camM;
+        c.fillStyle = COL.ghost; c.font = '800 12px Arial'; c.textAlign = 'right'; c.textBaseline = 'middle';
+        c.fillText(`${this.oppName} +${diff.toFixed(0)} м ▶`, W - 8, this.farY - 30);
+      }
+
+      // частицы
+      for (const q of this.parts) {
+        const x = this.sx(q.x), k = q.life / q.max;
+        if (q.k === 's') {
+          c.fillStyle = `rgba(225,225,228,${q.a * (1 - k)})`;
+          c.beginPath(); c.arc(x, q.y, q.r, 0, TAU); c.fill();
+        }
+      }
+
+      // машина игрока
+      const ms = this.mySpec;
+      CarArt.draw(c, this.car.code, this.playerX - ms.length * s, this.nearY, s, {
+        rot: p.d / ms.wheelR + this.burnRot, pitch: this.pitch, blur: Math.min(1, p.v / 25 + (!p.started && this.gas && p.rpmX > 0.5 ? 0.7 : 0)),
+        tuning: this.car.tuning, lights: pal.lights, time: nowSec, sirenFast: this.sguTimer > 0,
+      });
+      if (this.myPlate) {
+        const mx = this.playerX - ms.length * s / 2;
+        const my = this.nearY - CarArt.height(this.car.code) * s - 14;
+        this.drawMiniPlate(c, this.myPlate, mx, my);
+      }
+      for (const q of this.parts) {
+        if (q.k !== 'f') continue;
+        const x = this.sx(q.x), k = 1 - q.life / q.max, L = (q.blue ? 36 : 26) * k + 6;
+        const fg = c.createRadialGradient(x, q.y, 1, x, q.y, L);
+        if (q.blue) {
+          fg.addColorStop(0, 'rgba(220,250,255,0.98)'); fg.addColorStop(0.45, 'rgba(40,170,255,0.9)'); fg.addColorStop(1, 'rgba(20,60,255,0)');
+        } else {
+          fg.addColorStop(0, 'rgba(255,255,200,0.95)'); fg.addColorStop(0.4, 'rgba(255,150,30,0.85)'); fg.addColorStop(1, 'rgba(255,60,0,0)');
+        }
+        c.fillStyle = fg; c.beginPath();
+        if (q.up) { c.moveTo(x - 5, q.y); c.lineTo(x, q.y - L * 1.6); c.lineTo(x + 5, q.y); }
+        else { c.moveTo(x, q.y - 5); c.lineTo(x - L * 1.6, q.y); c.lineTo(x, q.y + 5); }
+        c.fill();
+      }
+
+      // осадки: дождь / снег
+      if (this.weather === 'rain' || this.weather === 'snow') {
+        const dt = 0.016, wind = 0.35 + p.v * 0.03;
+        if (this.weather === 'rain') {
+          c.strokeStyle = 'rgba(185,215,255,0.55)'; c.lineWidth = 1.2;
+          c.beginPath();
+          for (const d of this.precip) {
+            d.y = (d.y + dt * 2.2 * d.v) % 1;
+            d.x = (d.x - dt * wind * d.v + 10) % 1;
+            const px = d.x * W, py = d.y * this.sceneH;
+            c.moveTo(px, py); c.lineTo(px - 6 - p.v * 0.25, py + 15);
+          }
+          c.stroke();
+        } else {
+          c.fillStyle = 'rgba(245,250,255,0.85)';
+          for (const d of this.precip) {
+            d.y = (d.y + dt * 0.45 * d.v) % 1;
+            d.x = (d.x - dt * (0.08 + p.v * 0.015) * d.v + 10) % 1;
+            const px = d.x * W + Math.sin(nowSec * 3 + d.sz * 5) * 4, py = d.y * this.sceneH;
+            c.beginPath(); c.arc(px, py, d.sz, 0, TAU); c.fill();
+          }
+        }
+      }
+      c.restore();
+
+      this.drawProgress(c);
+      this.drawTree(c);
+      this.drawMsgs(c);
+      this.drawHUD(c);
+    }
+
+    drawMiniPlate(c, plateStr, cx, cy) {
+      const parts = String(plateStr).trim().split(/\s+/);
+      const main = parts[0] || plateStr, reg = parts[1] || '77';
+      c.save();
+      c.font = '900 10px "Arial Narrow", Arial, sans-serif';
+      const mw = c.measureText(main).width + 10;
+      const rw = Math.max(18, c.measureText(reg).width + 8);
+      const w = mw + rw, h = 16, x = cx - w / 2, y = cy - h / 2;
+      c.fillStyle = '#f8f9fa'; rr(c, x, y, w, h, 3); c.fill();
+      c.strokeStyle = '#141418'; c.lineWidth = 1.4; c.stroke();
+      c.beginPath(); c.moveTo(x + mw, y); c.lineTo(x + mw, y + h); c.stroke();
+      c.fillStyle = '#111'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(main, x + mw / 2, y + h / 2 + 0.5);
+      c.font = '900 8px Arial, sans-serif';
+      c.fillText(reg, x + mw + rw / 2, y + 6);
+      // мини-триколор РФ
+      const fx = x + mw + rw / 2 - 4, fy = y + 10.5;
+      c.fillStyle = '#fff'; c.fillRect(fx, fy, 8, 1.3);
+      c.fillStyle = '#0039a6'; c.fillRect(fx, fy + 1.3, 8, 1.3);
+      c.fillStyle = '#d52b1e'; c.fillRect(fx, fy + 2.6, 8, 1.3);
+      c.restore();
+    }
+
+    drawClouds(c, off, color = 'rgba(255,255,255,0.9)') {
+      const span = this.W + 240;
+      c.fillStyle = color;
+      for (const cl of this.clouds) {
+        const x = ((cl.x - off) % span + span) % span - 120, y = this.roadTop * cl.y, k = cl.k;
+        c.beginPath();
+        c.arc(x, y, 16 * k, 0, TAU); c.arc(x + 18 * k, y - 8 * k, 20 * k, 0, TAU);
+        c.arc(x + 40 * k, y, 15 * k, 0, TAU); c.fill();
+      }
+    }
+
+    drawStartFinish(c, m, finish) {
+      const x = this.sx(m), s = this.scale;
+      if (x < -80 || x > this.W + 80) return;
+      const top = this.roadTop + 6, bot = this.sceneH - 6;
+      if (!finish) { c.fillStyle = '#ffffff'; c.fillRect(x - 0.25 * s, top, 0.5 * s, bot - top); return; }
+      const cell = Math.max(6, 0.45 * s), rows = Math.ceil((bot - top) / cell);
+      for (let i = 0; i < rows; i++) for (let j = 0; j < 2; j++) {
+        c.fillStyle = (i + j) % 2 ? '#111' : '#fff';
+        c.fillRect(x + j * cell - cell, top + i * cell, cell, Math.min(cell, bot - top - i * cell));
+      }
+      // ферма над финишем
+      c.fillStyle = '#444'; c.fillRect(x - 3, this.roadTop - 96, 6, 96);
+      c.fillStyle = '#c62828'; rr(c, x - 52, this.roadTop - 110, 104, 26, 5); c.fill();
+      c.fillStyle = '#fff'; c.font = '900 14px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(`ФИНИШ ${this.distance} м`, x, this.roadTop - 97);
+    }
+
+    drawProgress(c) {
+      const W = this.W, p = this.phys, x0 = 26, x1 = W - 26, y = 22;
+      c.fillStyle = 'rgba(0,0,0,0.5)'; rr(c, 8, 6, W - 16, 44, 12); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.25)'; rr(c, x0, y - 2, x1 - x0, 5, 2.5); c.fill();
+      for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#111' : '#fff'; c.fillRect(x1 - 2, y - 8 + i * 4, 4, 4); }
+      const mark = (d, col, label) => {
+        const fx = x0 + (x1 - x0) * Math.min(1, d / this.track);
+        c.fillStyle = col; c.beginPath(); c.arc(fx, y, 7, 0, TAU); c.fill();
+        c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+        c.fillStyle = '#fff'; c.font = '800 8px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(label, fx, y + 0.5);
+      };
+      mark(this.ghostD, COL.ghost, 'С');
+      mark(p.d, COL.me, 'Я');
+      c.font = '700 11px Arial'; c.textBaseline = 'middle';
+      c.textAlign = 'left'; c.fillStyle = COL.me; c.fillText(`Ты: ${Math.min(this.track, p.d).toFixed(0)} м`, x0 - 6, y + 17);
+      const wIcon = this.weather === 'rain' ? '🌧️ ' : this.weather === 'snow' ? '❄️ ' : '';
+      c.textAlign = 'right'; c.fillStyle = COL.ghost; c.fillText(`${wIcon}${this.oppName}: ${Math.min(this.track, this.ghostD).toFixed(0)} м`, x1 + 6, y + 17);
+    }
+
+    drawTree(c) {
+      const p = this.phys;
+      if (!(this.phase === 'countdown' || p.t < 1.0)) return;
+      const cx = this.W / 2, top = 64, cell = 30;
+      c.fillStyle = '#16161c'; rr(c, cx - 22, top, 44, cell * 4 + 10, 10); c.fill();
+      c.strokeStyle = '#555'; c.lineWidth = 2; c.stroke();
+      for (let i = 0; i < 4; i++) {
+        const y = top + 5 + cell * i + cell / 2;
+        let col;
+        if (i < 3) col = (this.phase === 'countdown' && this.light >= i) ? '#ffb400' : '#4a3a10';
+        else col = this.light === 3 ? '#2ee07a' : '#103a20';
+        c.save();
+        if (col === '#ffb400' || col === '#2ee07a') { c.shadowColor = col; c.shadowBlur = 18; }
+        c.fillStyle = col; c.beginPath(); c.arc(cx, y, 11, 0, TAU); c.fill();
+        c.restore();
+      }
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      if (this.phase === 'countdown') {
+        const txt = this.light < 0 ? 'Приготовься' : String(3 - this.light);
+        const tx = cx + (this.light < 0 ? 0 : 70), ty = this.light < 0 ? top + cell * 4 + 34 : top + 66;
+        c.font = this.light < 0 ? '900 18px Arial' : '900 italic 54px Arial';
+        c.lineWidth = 5; c.strokeStyle = '#000'; c.strokeText(txt, tx, ty);
+        c.fillStyle = '#fff'; c.fillText(txt, tx, ty);
+        c.font = '700 12px Arial'; c.fillStyle = '#20d5d2';
+        c.strokeStyle = '#000'; c.lineWidth = 3;
+        const hint = 'Держи обороты в бирюзовой зоне';
+        c.strokeText(hint, cx, this.sceneH - 14); c.fillText(hint, cx, this.sceneH - 14);
+      } else {
+        c.font = '900 italic 54px Arial'; c.lineWidth = 5; c.strokeStyle = '#000';
+        c.strokeText('GO!', cx + 80, top + 66); c.fillStyle = '#2ee07a'; c.fillText('GO!', cx + 80, top + 66);
+      }
+    }
+
+    drawMsgs(c) {
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      this.msgs.forEach((m, i) => {
+        const pop = 1 + 0.5 * Math.max(0, 1 - m.t * 7);
+        const a = m.t < 0.85 ? 1 : Math.max(0, 1 - (m.t - 0.85) / 0.45);
+        const y = this.sceneH * 0.47 - m.t * 22 + (i - this.msgs.length + 1) * 34;
+        c.save(); c.globalAlpha = a;
+        c.font = `900 italic ${Math.round(26 * m.size * pop)}px Arial`;
+        c.lineWidth = 6; c.strokeStyle = '#000'; c.strokeText(m.text, this.W / 2, y);
+        c.fillStyle = m.color; c.fillText(m.text, this.W / 2, y);
+        c.restore();
+      });
+    }
+
+    drawHUD(c) {
+      const W = this.W, H = this.H, top = this.sceneH, p = this.phys;
+      const g = c.createLinearGradient(0, top, 0, H);
+      g.addColorStop(0, '#24242f'); g.addColorStop(1, '#0d0d14');
+      c.fillStyle = g; c.fillRect(0, top, W, H - top);
+      c.fillStyle = COL.me; c.fillRect(0, top, W, 3);
+
+      // shift-light
+      const n = 10, lw = Math.min(20, (W * 0.46) / n), lx = W / 2 - (n * lw) / 2, ly = top + 16;
+      const x = p.rpmX, inGreen = p.started && x >= p.greenLo && x <= p.greenHi && !p.shifting;
+      const blink = Math.floor(performance.now() / 70) % 2 === 0;
+      for (let i = 0; i < n; i++) {
+        const thr = 0.5 + i * (p.greenLo - 0.5) / (n - 1);
+        let col = i < 5 ? '#2ee07a' : i < 8 ? '#ffd54a' : '#ff3b3b';
+        let on = x >= thr;
+        if (inGreen) { col = '#3d9bff'; on = blink; }
+        if (!p.started) on = on && x <= PHYS.LAUNCH_HI + 0.1;
+        c.fillStyle = on ? col : '#2a2a36';
+        c.beginPath(); c.arc(lx + lw * i + lw / 2, ly, lw * 0.36, 0, TAU); c.fill();
+      }
+
+      this.drawTacho(c);
+      this.drawSpeedo(c);
+
+      // время и дистанция
+      const t = p.started ? (p.finished ? p.finishTime : p.t) : 0;
+      c.textAlign = 'right'; c.textBaseline = 'alphabetic';
+      c.fillStyle = p.finished ? '#2ee07a' : '#fff'; c.font = '800 26px Menlo, Consolas, monospace';
+      c.fillText(t.toFixed(2), W - 12, top + 64);
+      c.fillStyle = '#9a9ab0'; c.font = '700 11px Arial';
+      c.fillText(`СЕК · ${Math.max(0, this.track - p.d).toFixed(0)} м`, W - 12, top + 82);
+    }
+
+    drawSpeedo(c) {
+      if (!this.speedo) return;
+      const { cx, cy, r } = this.speedo;
+      const pwr = (this.car && this.car.power) || 100;
+      const scaleMax = pwr >= 1200 ? 500 : pwr >= 550 ? 400 : pwr >= 260 ? 320 : pwr >= 130 ? 260 : 200;
+      const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
+      const ang = (v) => a0 + sweep * Math.min(1.04, Math.max(0, v / scaleMax));
+
+      // металлический ободок и циферблат в стиле тахометра
+      const bz = c.createLinearGradient(cx, cy - r, cx, cy + r);
+      bz.addColorStop(0, '#d9dde3'); bz.addColorStop(1, '#5d6168');
+      c.fillStyle = bz; c.beginPath(); c.arc(cx, cy, r + 4, 0, TAU); c.fill();
+      c.fillStyle = '#0b0b12'; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
+
+      // дуга зоны высокой скорости
+      const zr = r * 0.85;
+      c.lineWidth = Math.max(3, r * 0.10); c.lineCap = 'butt';
+      c.beginPath(); c.arc(cx, cy, zr, ang(scaleMax * 0.75), ang(scaleMax));
+      c.strokeStyle = '#ff6a3d'; c.stroke();
+
+      const major = scaleMax >= 400 ? 100 : scaleMax >= 260 ? 60 : 40;
+      const minor = major / 2;
+      c.strokeStyle = '#e8e8ee'; c.fillStyle = '#d4d8e6';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = `800 ${Math.max(7, Math.round(r * 0.18))}px Arial`;
+      for (let v = 0; v <= scaleMax; v += minor) {
+        const a = ang(v), isMaj = v % major === 0;
+        const r1 = r * (isMaj ? 0.66 : 0.73), r2 = r * 0.80;
+        c.lineWidth = isMaj ? 2 : 1;
+        c.beginPath();
+        c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+        c.stroke();
+        if (isMaj && v < scaleMax) {
+          c.fillText(String(v), cx + Math.cos(a) * r * 0.48, cy + Math.sin(a) * r * 0.48);
+        }
+      }
+      c.fillStyle = '#7d7d92'; c.font = `700 ${Math.max(7, Math.round(r * 0.14))}px Arial`;
+      c.fillText('КМ/Ч', cx, cy - r * 0.20);
+
+      // цифровое дублирование скорости внизу шкалы
+      c.fillStyle = '#ffffff';
+      c.font = `900 ${Math.max(11, Math.round(r * 0.34))}px Arial`;
+      c.fillText(String(Math.round(this.speedNeedle || 0)), cx, cy + r * 0.56);
+
+      // стрелка спидометра
+      const a = ang(this.speedNeedle || 0);
+      c.save();
+      c.shadowColor = '#20d5d2'; c.shadowBlur = 7;
+      c.strokeStyle = '#20d5d2'; c.lineWidth = Math.max(2, r * 0.055); c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(cx - Math.cos(a) * r * 0.12, cy - Math.sin(a) * r * 0.12);
+      c.lineTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78);
+      c.stroke();
+      c.restore();
+      c.fillStyle = '#2b2b33'; c.beginPath(); c.arc(cx, cy, r * 0.11, 0, TAU); c.fill();
+      c.strokeStyle = '#888'; c.lineWidth = 1.5; c.stroke();
+    }
+
+    drawTacho(c) {
+      const { cx, cy, r } = this.tacho, p = this.phys, max = p.maxRpm;
+      const scaleMax = Math.ceil(max * 1.08 / 1000) * 1000;
+      const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
+      const ang = (v) => a0 + sweep * Math.min(1.03, Math.max(0, v / scaleMax));
+
+      const bz = c.createLinearGradient(cx, cy - r, cx, cy + r);
+      bz.addColorStop(0, '#d9dde3'); bz.addColorStop(1, '#5d6168');
+      c.fillStyle = bz; c.beginPath(); c.arc(cx, cy, r + 6, 0, TAU); c.fill();
+      c.fillStyle = '#0b0b12'; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
+
+      const zr = r * 0.85;
+      c.lineWidth = r * 0.12; c.lineCap = 'butt';
+      const zone = (lo, hi, col) => { c.beginPath(); c.arc(cx, cy, zr, ang(lo), ang(hi)); c.strokeStyle = col; c.stroke(); };
+      if (!p.started) zone(PHYS.LAUNCH_LO * max, PHYS.LAUNCH_HI * max, '#20d5d2');
+      else zone(p.greenLo * max, p.greenHi * max, '#2ee07a');
+      zone(p.greenHi * max, scaleMax, '#ff3b3b');
+
+      const minor = scaleMax <= 4000 ? 250 : 500, major = minor * 2;
+      c.strokeStyle = '#e8e8ee'; c.fillStyle = '#e8e8ee';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = `800 ${Math.round(r * 0.14)}px Arial`;
+      for (let v = 0; v <= scaleMax; v += minor) {
+        const a = ang(v), isMaj = v % major === 0, r1 = r * (isMaj ? 0.66 : 0.72), r2 = r * 0.78;
+        c.lineWidth = isMaj ? 2.5 : 1.2;
+        c.beginPath(); c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); c.stroke();
+        if (isMaj) {
+          const lbl = v % 1000 === 0 ? String(v / 1000) : (v / 1000).toFixed(1);
+          c.fillText(lbl, cx + Math.cos(a) * r * 0.52, cy + Math.sin(a) * r * 0.52);
+        }
+      }
+      c.fillStyle = '#7d7d92'; c.font = `700 ${Math.round(r * 0.09)}px Arial`;
+      c.fillText('x1000 об/мин', cx, cy - r * 0.28);
+
+      const msgY = cy + r * 0.22;
+      if (p.nitroActive) { c.fillStyle = '#33b5ff'; c.font = `900 ${Math.round(r * 0.14)}px Arial`; c.fillText('NITRO 🔥', cx, msgY); }
+      else if (p.onLimiter) { c.fillStyle = '#ff3b3b'; c.font = `900 ${Math.round(r * 0.13)}px Arial`; c.fillText('ОТСЕЧКА', cx, msgY); }
+      else if (p.started && p.boostTimer > 0) { c.fillStyle = '#20d5d2'; c.font = `900 ${Math.round(r * 0.13)}px Arial`; c.fillText('BOOST', cx, msgY); }
+
+      // передача
+      const gtxt = p.started ? (p.shifting ? '·' : String(p.gear)) : 'N';
+      const inGreen = p.started && p.rpmX >= p.greenLo && p.rpmX <= p.greenHi;
+      c.fillStyle = inGreen ? '#2ee07a' : '#ffffff';
+      c.font = `900 ${Math.round(r * 0.4)}px Arial`;
+      c.fillText(gtxt, cx, cy + r * 0.55);
+
+      // стрелка
+      const a = ang(this.needle);
+      c.save();
+      c.shadowColor = '#ff3b30'; c.shadowBlur = 8;
+      c.strokeStyle = '#ff3b30'; c.lineWidth = Math.max(2.5, r * 0.045); c.lineCap = 'round';
+      c.beginPath(); c.moveTo(cx - Math.cos(a) * r * 0.12, cy - Math.sin(a) * r * 0.12);
+      c.lineTo(cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8); c.stroke();
+      c.restore();
+      c.fillStyle = '#2b2b33'; c.beginPath(); c.arc(cx, cy, r * 0.09, 0, TAU); c.fill();
+      c.strokeStyle = '#888'; c.lineWidth = 2; c.stroke();
+    }
+
+    // ---------- Редкие случайные события (шанс каждого < 1%) ----------
+    rollRareEvents() {
+      const evs = [];
+      const maxM = this.distance >= 800 ? 680 : 325;
+      // 1) Золотой самолёт в небе (0.5%)
+      if (Math.random() < 0.005) {
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        evs.push({
+          type: 'golden_plane',
+          x: dir > 0 ? -0.12 : 1.12,
+          y: 0.14 + Math.random() * 0.16,
+          vx: dir * (0.045 + Math.random() * 0.025),
+          dir, announced: false,
+        });
+      }
+      // 2) Обгон попутной машины (0.7%, везде кроме аэродрома!)
+      if (this.env !== 'airport' && Math.random() < 0.007) {
+        const civCars = ['vaz2104', 'vaz2107', 'volga24', 'granta', 'vaz2115', 'niva', 'gazelle'];
+        const civCols = ['#e8ecf2', '#c82828', '#1d5fd0', '#7f8c8d', '#2ecc71', '#d4a017'];
+        evs.push({
+          type: 'traffic_car',
+          code: civCars[Math.floor(Math.random() * civCars.length)],
+          color: civCols[Math.floor(Math.random() * civCols.length)],
+          d: 65 + Math.random() * (this.distance >= 800 ? 150 : 75),
+          v: 11 + Math.random() * 6,
+          announced: false,
+        });
+      }
+      // 3) Полицейские ДПС в одной точке на краю дороги (0.6%)
+      if (Math.random() < 0.006) {
+        evs.push({
+          type: 'roadside_police',
+          m: 95 + Math.random() * (maxM - 95),
+          announced: false,
+        });
+      }
+      // 4) Пожарная машина в одной точке на краю дороги (0.6%)
+      if (Math.random() < 0.006) {
+        evs.push({
+          type: 'roadside_fire',
+          m: 110 + Math.random() * (maxM - 110),
+          announced: false,
+        });
+      }
+      return evs;
+    }
+
+    drawRareSky(c, nowSec) {
+      if (!this.rareEvents) return;
+      for (const ev of this.rareEvents) {
+        if (ev.type !== 'golden_plane') continue;
+        const px = ev.x * this.W, py = ev.y * this.roadTop;
+        if (px < -140 || px > this.W + 140) continue;
+        c.save();
+        // золотистый инверсионный след
+        const tailX = px - ev.dir * 120;
+        const tg = c.createLinearGradient(px, py, tailX, py);
+        tg.addColorStop(0, 'rgba(255, 226, 110, 0.72)');
+        tg.addColorStop(0.5, 'rgba(255, 240, 185, 0.32)');
+        tg.addColorStop(1, 'rgba(255, 240, 185, 0)');
+        c.strokeStyle = tg; c.lineWidth = 3.2;
+        c.beginPath(); c.moveTo(px - ev.dir * 18, py + 1); c.lineTo(tailX, py + 1); c.stroke();
+        // золотой авиалайнер
+        c.translate(px, py);
+        if (ev.dir < 0) c.scale(-1, 1);
+        const shimmer = 0.7 + 0.3 * Math.sin(nowSec * 9);
+        c.shadowColor = '#ffd54a'; c.shadowBlur = 12 * shimmer;
+        const gg = c.createLinearGradient(0, -6, 0, 6);
+        gg.addColorStop(0, '#fff4b8'); gg.addColorStop(0.45, '#f5b800'); gg.addColorStop(1, '#9c6a00');
+        c.fillStyle = gg;
+        // фюзеляж
+        c.beginPath();
+        c.moveTo(-22, -2); c.lineTo(18, -3); c.quadraticCurveTo(28, 0, 18, 3); c.lineTo(-22, 2); c.closePath();
+        c.fill();
+        // крыло и хвост
+        c.beginPath(); c.moveTo(-4, 0); c.lineTo(-14, 9); c.lineTo(-7, 9); c.lineTo(4, 1); c.closePath(); c.fill();
+        c.beginPath(); c.moveTo(-17, -2); c.lineTo(-24, -10); c.lineTo(-19, -10); c.lineTo(-11, -2); c.closePath(); c.fill();
+        // блеск
+        c.fillStyle = `rgba(255,255,240,${shimmer})`;
+        c.beginPath(); c.arc(10, -1, 2.2, 0, TAU); c.fill();
+        c.restore();
+      }
+    }
+
+    drawRareRoadside(c, nowSec) {
+      if (!this.rareEvents) return;
+      const yBase = this.roadTop - 2, s = this.scale * 0.72;
+      for (const ev of this.rareEvents) {
+        if (ev.type !== 'roadside_police' && ev.type !== 'roadside_fire') continue;
+        const x = this.sx(ev.m);
+        if (x < -160 || x > this.W + 160) continue;
+        c.save();
+        const flash = Math.floor(nowSec * 10) % 2 === 0;
+        if (ev.type === 'roadside_police') {
+          // патрульная машина ДПС на обочине
+          const w = 4.3 * s, h = 1.42 * s;
+          c.fillStyle = '#f2f5fa'; rr(c, x - w / 2, yBase - h * 0.62, w, h * 0.48, 4); c.fill();
+          c.beginPath();
+          c.moveTo(x - w * 0.34, yBase - h * 0.62); c.lineTo(x - w * 0.18, yBase - h);
+          c.lineTo(x + w * 0.22, yBase - h); c.lineTo(x + w * 0.36, yBase - h * 0.62); c.closePath(); c.fill();
+          // синяя полоса ДПС + окна
+          c.fillStyle = '#1565c0'; c.fillRect(x - w / 2, yBase - h * 0.42, w, h * 0.14);
+          c.fillStyle = '#263850'; c.fillRect(x - w * 0.2, yBase - h * 0.92, w * 0.42, h * 0.26);
+          // колёса
+          c.fillStyle = '#15151a';
+          c.beginPath(); c.arc(x - w * 0.28, yBase - h * 0.14, h * 0.18, 0, TAU);
+          c.arc(x + w * 0.28, yBase - h * 0.14, h * 0.18, 0, TAU); c.fill();
+          // мигалка на крыше
+          const bCol = flash ? '#2979ff' : '#ff2a3a';
+          c.fillStyle = bCol; c.fillRect(x - 6, yBase - h - 5, 12, 5);
+          c.fillStyle = flash ? 'rgba(41,121,255,0.42)' : 'rgba(255,42,58,0.42)';
+          c.beginPath(); c.arc(x, yBase - h - 3, 18, 0, TAU); c.fill();
+          // инспектор ДПС с полосатым жезлом
+          const ix = x + w * 0.64;
+          c.fillStyle = '#1b3154'; c.fillRect(ix - 3, yBase - 24, 6, 16); // форма
+          c.fillStyle = '#ccff00'; c.fillRect(ix - 3.5, yBase - 22, 7, 7); // жилет
+          c.fillStyle = '#f2c49b'; c.beginPath(); c.arc(ix, yBase - 27, 3.2, 0, TAU); c.fill();
+          c.fillStyle = '#1b3154'; c.fillRect(ix - 4, yBase - 31, 8, 3); // фуражка
+          // жезл
+          c.strokeStyle = flash ? '#fff' : '#111'; c.lineWidth = 2.2;
+          c.beginPath(); c.moveTo(ix + 3, yBase - 20); c.lineTo(ix + 11, yBase - 27); c.stroke();
+          // конус
+          c.fillStyle = '#ff6d00';
+          c.beginPath(); c.moveTo(x - w * 0.65, yBase); c.lineTo(x - w * 0.60, yBase - 11); c.lineTo(x - w * 0.55, yBase); c.closePath(); c.fill();
+        } else {
+          // пожарная автоцистерна АЦ на обочине
+          const w = 6.2 * s, h = 2.25 * s;
+          c.fillStyle = '#d32f2f'; rr(c, x - w / 2, yBase - h * 0.88, w, h * 0.72, 4); c.fill();
+          // белая полоса + надпись 01
+          c.fillStyle = '#f8f9fa'; c.fillRect(x - w / 2, yBase - h * 0.52, w, h * 0.14);
+          // кабина спереди
+          c.fillStyle = '#263850'; c.fillRect(x + w * 0.25, yBase - h * 0.80, w * 0.20, h * 0.26);
+          // металлическая лестница на крыше
+          c.strokeStyle = '#cfd8dc'; c.lineWidth = 2;
+          c.beginPath(); c.moveTo(x - w * 0.44, yBase - h * 0.92); c.lineTo(x + w * 0.24, yBase - h * 0.92); c.stroke();
+          // отсеки-жалюзи
+          c.fillStyle = '#b0bec5'; c.fillRect(x - w * 0.34, yBase - h * 0.44, w * 0.46, h * 0.22);
+          // колёса
+          c.fillStyle = '#15151a';
+          c.beginPath(); c.arc(x - w * 0.30, yBase - h * 0.16, h * 0.18, 0, TAU);
+          c.arc(x + w * 0.30, yBase - h * 0.16, h * 0.18, 0, TAU); c.fill();
+          // синий маяк
+          const fCol = flash ? '#29b6f6' : '#0277bd';
+          c.fillStyle = fCol; c.fillRect(x + w * 0.30, yBase - h * 0.95, 10, 6);
+          if (flash) {
+            c.fillStyle = 'rgba(41,182,246,0.45)';
+            c.beginPath(); c.arc(x + w * 0.33, yBase - h * 0.92, 20, 0, TAU); c.fill();
+          }
+          // конус
+          c.fillStyle = '#ff6d00';
+          c.beginPath(); c.moveTo(x - w * 0.62, yBase); c.lineTo(x - w * 0.58, yBase - 12); c.lineTo(x - w * 0.54, yBase); c.closePath(); c.fill();
+        }
+        c.restore();
+      }
+    }
+
+    drawRareTraffic(c, nowSec, lights) {
+      if (!this.rareEvents) return;
+      for (const ev of this.rareEvents) {
+        if (ev.type !== 'traffic_car') continue;
+        const ts = this.scale * 0.80;
+        const sp = CarArt.spec(ev.code);
+        const tx = this.sx(ev.d) - sp.length * ts;
+        if (tx + sp.length * ts < -40 || tx > this.W + 40) continue;
+        CarArt.draw(c, ev.code, tx, this.roadTop + (this.farY - this.roadTop) * 0.45, ts, {
+          rot: ev.d / sp.wheelR,
+          blur: 0.35,
+          tuning: { color: ev.color },
+          lights, time: nowSec,
+        });
+      }
+    }
+  }
+
+  return Scene;
+})();

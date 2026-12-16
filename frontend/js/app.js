@@ -1,0 +1,1712 @@
+/* Главный контроллер: экраны гаража, подбора соперника, заезда и результатов. */
+'use strict';
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ENVS = [
+    { id: 'city', label: '🏢 Район' },
+    { id: 'industrial', label: '🏭 Промзона' },
+    { id: 'highway', label: '🌲 Трасса' },
+    { id: 'bridge', label: '🌉 Мост' },
+    { id: 'airport', label: '✈️ Аэродром' },
+    { id: 'village', label: '🏡 Деревня' },
+    { id: 'moscow', label: '🏙️ Сити' },
+  ];
+  const TODS = [
+    { id: 'day', label: '☀️ День', icon: '☀️', lights: 0 },
+    { id: 'sunset', label: '🌇 Закат', icon: '🌇', lights: 0.65 },
+    { id: 'night', label: '🌙 Ночь', icon: '🌙', lights: 1.0 },
+  ];
+  const TOD_LABELS = { day: '☀️ День', sunset: '🌇 Закат', night: '🌙 Ночь' };
+  const TOD_LIGHTS = { day: 0, sunset: 0.65, night: 1.0 };
+  const ENV_LABELS = {
+    city: '🏢 Район', industrial: '🏭 Промзона', highway: '🌲 Трасса',
+    bridge: '🌉 Мост', airport: '✈️ Аэродром', village: '🏡 Деревня', moscow: '🏙️ Сити',
+  };
+  const WEATHER_LABELS = { clear: '☀️ Ясно', rain: '🌧️ Дождь (−8% зацеп)', snow: '❄️ Снег (−15% зацеп)' };
+  const RARITY_RU = { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: '🔥 ЛЕГЕНДАРНЫЙ' };
+  const state = {
+    user: null, cars: [], idx: 0, match: null, busy: false, lastGhostId: null,
+    catalog: null, tuneSub: 'stages', screen: 'garage',
+    env: localStorage.getItem('drag_env') || 'city',
+    distance: Number(localStorage.getItem('drag_dist')) === 800 ? 800 : 402,
+  };
+  let race = null;
+  let chase = null;
+  let chaseSession = null;
+  let previewRaf = null;
+
+  function renderPlateEl(plateStr, small = false) {
+    if (!plateStr) return null;
+    const parts = String(plateStr).trim().split(/\s+/);
+    const main = parts[0] || plateStr, reg = parts[1] || '77';
+    const el = document.createElement('span');
+    el.className = 'rf-plate' + (small ? ' sm' : '');
+    const m = document.createElement('span'); m.className = 'p-main'; m.textContent = main;
+    const r = document.createElement('span'); r.className = 'p-reg';
+    const b = document.createElement('b'); b.textContent = reg;
+    const rus = document.createElement('span'); rus.className = 'p-rus';
+    const flag = document.createElement('i'); flag.className = 'p-flag';
+    rus.append('RUS', flag);
+    r.append(b, rus);
+    el.append(m, r);
+    return el;
+  }
+
+  // ---------- утилиты ----------
+  function toast(msg, ms = 2400) {
+    const t = $('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
+  }
+  const NAV_SCREENS = new Set(['garage', 'tuning', 'top', 'profile']);
+  function show(name) {
+    state.screen = name;
+    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
+    const nav = $('bottom-nav');
+    if (nav) {
+      nav.classList.toggle('hidden', !NAV_SCREENS.has(name));
+      nav.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    }
+    if (name === 'garage') { drawGarage(); ensurePreviewLoop(); syncGarage(); }
+    else if (name === 'tuning') { renderTuning(); ensurePreviewLoop(); syncGarage(); }
+    else {
+      stopPreviewLoop();
+      if (name === 'top') loadTop();
+      else if (name === 'profile') loadProfile();
+    }
+  }
+  const money = (n) => Number(n || 0).toLocaleString('ru-RU');
+  function setAvatar(el, photo, name) {
+    if (photo) { el.style.backgroundImage = `url("${String(photo).replace(/"/g, '%22')}")`; el.textContent = ''; }
+    else { el.style.backgroundImage = ''; el.textContent = (name || '?').trim().charAt(0).toUpperCase(); }
+  }
+  function fitCanvas(cv) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), r = cv.getBoundingClientRect();
+    cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: r.width, h: r.height };
+  }
+  /** Машина по центру канваса */
+  function drawCarCentered(ctx, code, w, h, padX = 0.86, padY = 0.62, groundK = 0.84, opts = {}) {
+    const sp = CarArt.spec(code), ht = CarArt.height(code);
+    const s = Math.min(w * padX / sp.length, h * padY / ht);
+    CarArt.draw(ctx, code, (w - sp.length * s) / 2, h * groundK, s, opts);
+  }
+  const curCar = () => state.cars[state.idx];
+  const selectedCar = () => state.cars.find((c) => c.id === state.user.selected_car_id);
+
+  function syncSetupUI() {
+    document.querySelectorAll('#setup-dist .setup-opt').forEach((b) =>
+      b.classList.toggle('active', Number(b.dataset.dist) === state.distance));
+    document.querySelectorAll('#setup-env .setup-opt').forEach((b) =>
+      b.classList.toggle('active', b.dataset.env === state.env));
+  }
+
+  function openCoinsModal() {
+    if ($('modal-crystals')) $('modal-crystals').textContent = `${money(state.user && state.user.crystals)} 💎`;
+    $('coins-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+  function closeCoinsModal() { $('coins-modal').classList.add('hidden'); }
+  async function buyCoinsPack(crystals) {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await API.buyCoins(crystals);
+      state.user = r.user;
+      renderUser();
+      if ($('tune-balance')) $('tune-balance').textContent = money(r.user.balance);
+      if ($('modal-crystals')) $('modal-crystals').textContent = `${money(r.user.crystals)} 💎`;
+      TG.haptic('notify', 'success');
+      toast(`💰 +${money(r.rub_added)} ₽ за ${r.crystals_spent} 💎!`);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message);
+    } finally { state.busy = false; }
+  }
+
+  // ---------- гараж и авто-синхронизация ----------
+  let syncInFlight = false;
+  let lastSyncSig = '';
+
+  function applyGarage(g, fromSync = false) {
+    const sig = JSON.stringify([
+      g.user && g.user.balance, g.user && g.user.crystals, g.user && g.user.rating,
+      g.user && g.user.level, g.user && g.user.selected_car_id, g.user && g.user.plate,
+      g.user && g.user.owned_plates, g.user && g.user.bosses_count,
+      g.user && g.user.quests_ready, g.user && g.user.achievements_ready,
+      (g.cars || []).map((c) => [c.id, c.owned, c.power, c.tuning]),
+    ]);
+    if (fromSync && sig === lastSyncSig) return;
+    lastSyncSig = sig;
+    state.user = g.user;
+    state.cars = g.cars;
+    if (g.tuning_catalog) state.catalog = g.tuning_catalog;
+    const sel = state.cars.findIndex((c) => c.id === state.user.selected_car_id);
+    if (state.idx >= state.cars.length || state.idx < 0) state.idx = 0;
+    if (!applyGarage.inited && sel >= 0) { state.idx = sel; applyGarage.inited = true; }
+    renderUser();
+    if ($('tune-balance')) $('tune-balance').textContent = money(state.user && state.user.balance);
+    if ($('modal-crystals')) $('modal-crystals').textContent = `${money(state.user && state.user.crystals)} 💎`;
+    renderCar();
+    const editingInput = document.activeElement && document.activeElement.tagName === 'INPUT';
+    if (state.screen === 'tuning' && !(fromSync && editingInput)) renderTuning();
+    if (fromSync && state.screen === 'profile') loadProfile();
+  }
+
+  async function syncGarage() {
+    if (syncInFlight || state.busy || document.hidden || !NAV_SCREENS.has(state.screen)) return;
+    syncInFlight = true;
+    try {
+      const g = await API.garage();
+      applyGarage(g, true);
+    } catch (_) {}
+    finally { syncInFlight = false; }
+  }
+
+  function renderUser() {
+    const u = state.user; if (!u) return;
+    const tgu = TG.user;
+    $('player-name').textContent = u.first_name || u.username || 'Гонщик';
+    $('player-rating').textContent = u.rating;
+    if ($('player-level')) $('player-level').textContent = `Ур. ${u.level || 1}`;
+    $('player-balance').textContent = money(u.balance);
+    if ($('player-crystals')) $('player-crystals').textContent = money(u.crystals || 0);
+    const sp = $('player-streak');
+    if (sp) {
+      const ws = u.win_streak || 0;
+      sp.textContent = `🔥 ${ws}`;
+      sp.classList.toggle('hidden', ws < 2);
+    }
+    const qb = $('q-badge');
+    const qReady = (u.quests_ready || 0), aReady = (u.achievements_ready || 0);
+    if (qb) qb.classList.toggle('hidden', (qReady + aReady) <= 0);
+    if ($('q-tab-daily-dot')) $('q-tab-daily-dot').classList.toggle('hidden', qReady <= 0);
+    if ($('q-tab-ach-dot')) $('q-tab-ach-dot').classList.toggle('hidden', aReady <= 0);
+    const bp = $('boss-prog');
+    if (bp) bp.textContent = `${u.bosses_count || 0}/${u.bosses_total || 10}`;
+    setAvatar($('player-avatar'), u.photo_url || (tgu && tgu.photo_url), u.first_name);
+  }
+
+  function renderCar() {
+    const car = curCar(); if (!car) return;
+    $('car-name').textContent = car.name;
+    const badge = $('car-class'); badge.textContent = `Класс ${car.car_class}`; badge.className = 'badge ' + car.car_class;
+    $('car-desc').textContent = (car.engine_swapped && car.engine_car_name)
+      ? `🔁 Свап мотора от ${car.engine_car_name} · ${car.description}` : car.description;
+    const set = (k, pct, val) => { $('st-' + k).style.width = Math.min(100, pct) + '%'; $('sv-' + k).textContent = val; };
+    set('power', Math.sqrt(car.power / 1000) * 100, `${car.power} л.с.`);
+    set('weight', Math.sqrt(car.weight / 10000) * 100, `${money(car.weight)} кг`);
+    set('grip', car.grip * 100, car.drive_factor >= 1 ? '4×4' : car.grip.toFixed(2));
+    set('gears', car.gear_ratios.length / 6 * 100, `${car.gear_ratios.length} ст.`);
+    const [gLo, gHi, gDiff] = PHYS.greenZone(car);
+    const gPct = Math.round((gHi - gLo) * 100);
+    const gCls = gPct >= 15 ? 'easy' : gPct >= 11 ? 'mid' : gPct >= 7 ? 'hard' : 'pro';
+    const bestEl = $('car-best');
+    bestEl.innerHTML = '';
+    const zSpan = document.createElement('span');
+    zSpan.textContent = 'КПП: ';
+    const zTag = document.createElement('span');
+    zTag.className = 'shift-tag ' + gCls;
+    zTag.textContent = `${gDiff} (${gPct}%)`;
+    bestEl.append(zSpan, zTag);
+    if ((car.coin_bonus || 0) > 0) {
+      const cb = document.createElement('span');
+      cb.className = 'coin-bonus-tag';
+      cb.textContent = `💰 +${Math.round(car.coin_bonus * 100)}% ₽`;
+      bestEl.append(cb);
+    }
+    if (car.best_time) bestEl.append(` · ⏱ ${car.best_time.toFixed(3)} с`);
+    else if (car.owned) bestEl.append(' · нет заездов');
+    const btn = $('btn-car-action');
+    if (car.owned) {
+      const sel = car.id === state.user.selected_car_id;
+      btn.textContent = sel ? 'Выбрана ✓' : 'Выбрать';
+      btn.disabled = sel;
+    } else if ((car.min_rating || 0) > 0) {
+      const myR = (state.user && state.user.rating) || 0;
+      btn.textContent = myR >= car.min_rating ? `🏆 Забрать (${car.min_rating} 🏆)` : `🔒 ЭКСКЛЮЗИВ · ${car.min_rating} 🏆`;
+      btn.disabled = false;
+    } else {
+      const needLvl = car.min_level || 1;
+      const myLvl = (state.user && state.user.level) || 1;
+      if (myLvl < needLvl) {
+        btn.textContent = `🔒 Ур. ${needLvl} · ${money(car.price)} ₽`;
+      } else {
+        btn.textContent = `Купить · ${money(car.price)} ₽`;
+      }
+      btn.disabled = false;
+    }
+    const sc = selectedCar();
+    $('btn-race').textContent = car.owned || !sc ? 'В ЗАЕЗД 🏁' : `В ЗАЕЗД на ${sc.name.split(' ')[0]}`;
+    drawGarage();
+  }
+
+  function drawStageCanvas(cv, car, showLock) {
+    if (!cv || !cv.offsetParent) return;
+    const { ctx, w, h } = fitCanvas(cv);
+    const tod = 'sunset';
+    const lights = 0.65;
+
+    // фон в стиле выбранного времени суток
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    if (tod === 'sunset') {
+      g.addColorStop(0, '#2a1154'); g.addColorStop(0.42, '#8b2f8e');
+      g.addColorStop(0.7, '#e26296'); g.addColorStop(0.7, '#2d2138'); g.addColorStop(1, '#191322');
+    } else if (tod === 'night') {
+      g.addColorStop(0, '#070b1a'); g.addColorStop(0.7, '#141d38');
+      g.addColorStop(0.7, '#1d202b'); g.addColorStop(1, '#0e1017');
+    } else {
+      g.addColorStop(0, '#2b2f3a'); g.addColorStop(0.7, '#1c1f27');
+      g.addColorStop(0.7, '#3a3d44'); g.addColorStop(1, '#25272c');
+    }
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+
+    if (tod === 'day') {
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      for (let y = 8; y < h * 0.7; y += 18) for (let x = (y / 18) % 2 ? 0 : 20; x < w; x += 40) ctx.fillRect(x, y, 36, 14);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(w * 0.12, h * 0.08, w * 0.76, h * 0.62);
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      for (let y = h * 0.08; y < h * 0.7; y += 8) ctx.fillRect(w * 0.12, y, w * 0.76, 2);
+      const lg = ctx.createRadialGradient(w / 2, 0, 10, w / 2, h * 0.5, h * 0.8);
+      lg.addColorStop(0, 'rgba(255,240,200,0.35)'); lg.addColorStop(1, 'rgba(255,240,200,0)');
+      ctx.fillStyle = lg; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffeebb'; ctx.fillRect(w / 2 - 30, 0, 60, 5);
+    } else if (tod === 'sunset') {
+      const sg = ctx.createRadialGradient(w * 0.72, h * 0.52, 6, w * 0.72, h * 0.52, h * 0.55);
+      sg.addColorStop(0, 'rgba(255,210,145,0.85)'); sg.addColorStop(0.45, 'rgba(255,105,165,0.35)'); sg.addColorStop(1, 'rgba(120,40,140,0)');
+      ctx.fillStyle = sg; ctx.fillRect(0, 0, w, h * 0.7);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,240,0.75)';
+      for (let i = 0; i < 24; i++) {
+        const sx = ((i * 73) % 97) / 97 * w, sy = ((i * 41) % 61) / 61 * h * 0.55;
+        ctx.fillRect(sx, sy, 2, 2);
+      }
+    }
+    // разметка пола
+    ctx.fillStyle = tod === 'night' ? 'rgba(255,200,0,0.28)' : 'rgba(255,200,0,0.5)';
+    ctx.fillRect(0, h * 0.9, w, 4);
+    if (!car) return;
+    ctx.save();
+    if (!car.owned) ctx.filter = 'brightness(0.55) saturate(0.6)';
+    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.86, {
+      tuning: car.tuning, lights, time: performance.now() / 1000,
+    });
+    ctx.restore();
+    if (showLock && !car.owned) {
+      let lockTxt, lockCol;
+      if ((car.min_rating || 0) > 0) {
+        const myR = (state.user && state.user.rating) || 0;
+        lockTxt = myR >= car.min_rating ? `🏆 ДОСТУПНО · ${car.min_rating} 🏆` : `🏆 ЭКСКЛЮЗИВ · ${car.min_rating} 🏆`;
+        lockCol = myR >= car.min_rating ? '#2ee07a' : '#ffcf40';
+      } else {
+        const needLvl = car.min_level || 1;
+        const myLvl = (state.user && state.user.level) || 1;
+        lockTxt = myLvl < needLvl ? `🔒 Ур. ${needLvl} · ${money(car.price)} ₽` : `🔒 ${money(car.price)} ₽`;
+        lockCol = myLvl < needLvl ? '#c4a6ff' : '#ffb400';
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.68)'; ctx.fillRect(w / 2 - 104, h * 0.06, 208, 30);
+      ctx.fillStyle = lockCol;
+      ctx.font = '800 13px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(lockTxt, w / 2, h * 0.06 + 15);
+    }
+  }
+
+  function drawGarage() { drawStageCanvas($('garage-canvas'), curCar(), true); }
+  function drawTunePreview() { drawStageCanvas($('tune-canvas'), curCar(), false); }
+
+  function stopPreviewLoop() {
+    if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = null; }
+  }
+  function ensurePreviewLoop() {
+    stopPreviewLoop();
+    const tick = () => {
+      if (state.screen !== 'garage' && state.screen !== 'tuning') { previewRaf = null; return; }
+      const car = curCar();
+      const ct = car && car.tuning;
+      const hasAnim = ct && (
+        (ct.siren && ct.siren !== 'none') ||
+        (ct.admin_paint && ct.admin_paint !== 'none') ||
+        (ct.admin_aura && ct.admin_aura !== 'none') ||
+        (ct.admin_roof && ct.admin_roof !== 'none') ||
+        (ct.admin_wheels && ct.admin_wheels !== 'none')
+      );
+      if (hasAnim) {
+        if (state.screen === 'garage') drawGarage();
+        else drawTunePreview();
+      }
+      previewRaf = requestAnimationFrame(tick);
+    };
+    previewRaf = requestAnimationFrame(tick);
+  }
+
+  // ---------- тюнинг ----------
+  function renderTuning() {
+    const car = curCar();
+    const list = $('tune-list');
+    if (!car || !state.catalog) return;
+    $('tune-car-title').textContent = `🔧 ${car.name}`;
+    $('tune-balance').textContent = money(state.user && state.user.balance);
+    drawTunePreview();
+    list.innerHTML = '';
+
+    if (!car.owned) {
+      const box = document.createElement('div');
+      box.className = 'empty-msg';
+      box.textContent = 'Сначала купите эту машину в гараже, чтобы её тюнинговать.';
+      list.append(box);
+      return;
+    }
+
+    const t = car.tuning || {};
+    const tMult = car.tuning_mult || 1.0;
+    const eMult = car.engine_tuning_mult != null ? car.engine_tuning_mult : tMult;
+    const scalePrice = (p, mult = tMult) => (p <= 0 ? 0 : Math.max(50, Math.round(p * mult / 50) * 50));
+    if (state.tuneSub === 'stages') {
+      Object.entries(state.catalog.stages).forEach(([key, meta]) => {
+        const lvl = t[key] || 0;
+        const card = document.createElement('div'); card.className = 'tune-card';
+        const head = document.createElement('div'); head.className = 'tune-head';
+        const left = document.createElement('div');
+        const title = document.createElement('div'); title.className = 'tune-title';
+        const engTag = (key === 'engine' && car.engine_swapped && car.engine_car_name)
+          ? ` (от ${car.engine_car_name})` : '';
+        title.textContent = `${meta.icon} ${meta.name}${engTag} · ${meta.labels[lvl]}`;
+        const sub = document.createElement('div'); sub.className = 'tune-sub';
+        sub.textContent = (key === 'engine' && car.engine_swapped)
+          ? `${meta.desc} · цена по донору` : meta.desc;
+        left.append(title, sub);
+        const btn = document.createElement('button'); btn.className = 'tune-buy';
+        if (lvl >= meta.max) {
+          btn.textContent = 'MAX ✓'; btn.disabled = true;
+        } else {
+          const price = scalePrice(meta.prices[lvl], key === 'engine' ? eMult : tMult);
+          btn.textContent = `Улучшить · ${money(price)} ₽`;
+          btn.onclick = () => doTune(car.id, key, null, price);
+        }
+        head.append(left, btn);
+        const pips = document.createElement('div'); pips.className = 'tune-pips';
+        for (let i = 0; i < meta.max; i++) {
+          const pip = document.createElement('i');
+          if (i < lvl) pip.className = 'on';
+          pips.append(pip);
+        }
+        card.append(head, pips);
+        list.append(card);
+      });
+    } else if (state.tuneSub === 'setup') {
+      const psi = t.tire_psi != null ? Number(t.tire_psi) : 2.2;
+      const fm = t.final_mult != null ? Number(t.final_mult) : 1.0;
+      const baseFd = car.base_final_drive || (car.final_drive / (fm || 1));
+
+      // Карточка 1: Давление в шинах
+      const c1 = document.createElement('div'); c1.className = 'tune-card';
+      const h1 = document.createElement('div'); h1.className = 'tune-head';
+      const t1 = document.createElement('div');
+      t1.innerHTML = `<div class="tune-title">🛞 Давление в шинах</div><div class="tune-sub">Бесплатная настройка · влияет на старт и накат</div>`;
+      const r1 = document.createElement('button'); r1.className = 'slider-reset'; r1.textContent = 'Сток 2.2';
+      r1.onclick = () => doTune(car.id, 'tire_psi', '2.2', 0);
+      h1.append(t1, r1);
+      const w1 = document.createElement('div'); w1.className = 'slider-wrap';
+      const vr1 = document.createElement('div'); vr1.className = 'slider-val-row';
+      const eff1 = document.createElement('div'); eff1.className = 'slider-effect';
+      const updPsiUI = (v) => {
+        const dp = 2.2 - v;
+        const dg = dp >= 0 ? 0.16 * dp : 0.12 * dp;
+        const rm = dp >= 0 ? 1 + 0.85 * dp : Math.max(0.45, 1 + 0.50 * dp);
+        vr1.innerHTML = `<span>Текущее давление</span><b>${v.toFixed(1)} бар</b>`;
+        const gTxt = dg >= 0 ? `+${dg.toFixed(2)} зацеп` : `${dg.toFixed(2)} зацеп`;
+        const rTxt = rm <= 1 ? `+${Math.round((1 - rm) * 100)}% накат` : `+${Math.round((rm - 1) * 100)}% трение`;
+        eff1.textContent = `${gTxt} · ${rTxt} (итого зацеп: ${Math.max(0.45, (car.base_grip || car.grip) + 0.08 * (t.tires || 0) + dg).toFixed(2)})`;
+      };
+      updPsiUI(psi);
+      const s1 = document.createElement('input');
+      s1.type = 'range'; s1.className = 'slider-input'; s1.min = '1.2'; s1.max = '3.2'; s1.step = '0.1'; s1.value = String(psi);
+      s1.oninput = () => updPsiUI(Number(s1.value));
+      s1.onchange = () => doTune(car.id, 'tire_psi', s1.value, 0);
+      const sc1 = document.createElement('div'); sc1.className = 'slider-scale';
+      sc1.innerHTML = '<span>1.2 (макс. зацеп)</span><span>2.2 (сток)</span><span>3.2 (макс. накат)</span>';
+      w1.append(vr1, s1, sc1, eff1);
+      c1.append(h1, w1);
+      list.append(c1);
+
+      // Карточка 2: Главная пара (передаточное число)
+      const c2 = document.createElement('div'); c2.className = 'tune-card';
+      const h2 = document.createElement('div'); h2.className = 'tune-head';
+      const t2 = document.createElement('div');
+      t2.innerHTML = `<div class="tune-title">⚙️ Главная пара (ПЧ)</div><div class="tune-sub">Бесплатная настройка · баланс разгона и максималки</div>`;
+      const r2 = document.createElement('button'); r2.className = 'slider-reset'; r2.textContent = 'Сток ×1.00';
+      r2.onclick = () => doTune(car.id, 'final_mult', '1.0', 0);
+      h2.append(t2, r2);
+      const w2 = document.createElement('div'); w2.className = 'slider-wrap';
+      const vr2 = document.createElement('div'); vr2.className = 'slider-val-row';
+      const eff2 = document.createElement('div'); eff2.className = 'slider-effect';
+      const updFmUI = (v) => {
+        const fd = baseFd * v;
+        vr2.innerHTML = `<span>Главная пара</span><b>${fd.toFixed(2)} (×${v.toFixed(2)})</b>`;
+        eff2.textContent = v > 1.01 ? 'Короткая пара: быстрее разгон, ниже потолок передач'
+          : v < 0.99 ? 'Длинная пара: выше скорость на передачах, меньше переключений'
+          : 'Заводское передаточное число';
+      };
+      updFmUI(fm);
+      const s2 = document.createElement('input');
+      s2.type = 'range'; s2.className = 'slider-input'; s2.min = '0.75'; s2.max = '1.35'; s2.step = '0.02'; s2.value = String(fm);
+      s2.oninput = () => updFmUI(Number(s2.value));
+      s2.onchange = () => doTune(car.id, 'final_mult', s2.value, 0);
+      const sc2 = document.createElement('div'); sc2.className = 'slider-scale';
+      sc2.innerHTML = '<span>×0.75 (длиннее)</span><span>×1.00 (сток)</span><span>×1.35 (короче)</span>';
+      w2.append(vr2, s2, sc2, eff2);
+      c2.append(h2, w2);
+      list.append(c2);
+
+      // Карточка 3: Свап двигателя между купленными машинами
+      const c3 = document.createElement('div'); c3.className = 'tune-card';
+      const engName = car.engine_car_name || car.name;
+      const engLvl = t.engine || 0;
+      const head3 = document.createElement('div');
+      head3.innerHTML = `<div class="tune-title">🔁 Свап двигателя${car.engine_swapped ? '<span class="swap-badge">СВАП</span>' : ''}</div>`
+        + `<div class="tune-sub">Сейчас стоит: <b>${engName}</b> (база ${car.base_power} л.с., Stage ${engLvl}) · меняет моторы местами вместе с прокачкой и ценой донора</div>`;
+      c3.append(head3);
+      const others = state.cars.filter((o) => o.owned && o.id !== car.id);
+      const swList = document.createElement('div'); swList.className = 'swap-list';
+      if (!others.length) {
+        const em = document.createElement('div'); em.className = 'tune-sub';
+        em.textContent = 'Купи ещё хотя бы одну машину в гараже, чтобы менять двигатели местами.';
+        swList.append(em);
+      } else {
+        others.forEach((o) => {
+          const row = document.createElement('div'); row.className = 'swap-row';
+          const info = document.createElement('div'); info.className = 'swap-info';
+          const oEng = o.engine_car_name || o.name;
+          const oLvl = (o.tuning && o.tuning.engine) || 0;
+          const b = document.createElement('b'); b.textContent = `${o.name}`;
+          const sp = document.createElement('span');
+          sp.textContent = `Мотор внутри: ${oEng} (${o.base_power} л.с., St.${oLvl})`;
+          info.append(b, sp);
+          const btn = document.createElement('button'); btn.className = 'swap-btn';
+          btn.textContent = '🔁 Поменять';
+          btn.onclick = async () => {
+            if (state.busy) return;
+            state.busy = true;
+            try {
+              const r = await API.swapEngine(car.id, o.id);
+              applyGarage(r);
+              TG.haptic('notify', 'success');
+              toast(`🔁 Мотор от ${oEng} установлен в ${car.name}!`, 3000);
+              if (r.new_achievements && r.new_achievements.length) {
+                r.new_achievements.forEach((a) => toast(`🏅 Ачивка: ${a.icon} ${a.title} (+${a.reward} 💎 в Заданиях)`, 3800));
+              }
+            } catch (e) { toast(e.message); }
+            finally { state.busy = false; }
+          };
+          row.append(info, btn);
+          swList.append(row);
+        });
+      }
+      c3.append(swList);
+      list.append(c3);
+    } else {
+      const owned = t.owned || {};
+      Object.entries(state.catalog.options).forEach(([key, meta]) => {
+        const curVal = t[key];
+        const ownedArr = owned[key] || [];
+        const card = document.createElement('div'); card.className = 'tune-card';
+        const title = document.createElement('div'); title.className = 'tune-title';
+        title.textContent = `${meta.icon} ${meta.name}`;
+        const row = document.createElement('div'); row.className = 'opt-row';
+        meta.items.forEach((it) => {
+          const isCur = curVal === it.id;
+          const scaled = scalePrice(it.price);
+          const isBought = scaled === 0 || ownedArr.includes(it.id);
+          const chip = document.createElement('button');
+          chip.className = 'opt-chip' + (isCur ? ' active' : '');
+          if (it.hex) {
+            const dot = document.createElement('span'); dot.className = 'dot';
+            dot.style.background = it.hex;
+            chip.append(dot);
+          }
+          const lbl = document.createElement('span'); lbl.textContent = it.label;
+          chip.append(lbl);
+          if (!isCur) {
+            const pr = document.createElement('span'); pr.className = 'price';
+            pr.textContent = isBought ? '✓' : `${money(scaled)} ₽`;
+            chip.append(pr);
+          }
+          chip.onclick = () => { if (!isCur) doTune(car.id, key, it.id, isBought ? 0 : scaled); };
+          row.append(chip);
+        });
+        card.append(title, row);
+        list.append(card);
+      });
+    }
+  }
+
+  async function doTune(carId, part, value, price) {
+    if (state.busy) return;
+    if (price > 0 && state.user.balance < price) {
+      TG.haptic('notify', 'error');
+      toast(`Не хватает ${money(price - state.user.balance)} ₽`);
+      return;
+    }
+    state.busy = true;
+    try {
+      applyGarage(await API.tuneCar(carId, part, value));
+      TG.haptic('notify', 'success');
+      if (part === 'turbo') EngineAudio.blowoff(2);
+    } catch (e) { toast(e.message); }
+    finally { state.busy = false; }
+  }
+
+  async function onCarAction() {
+    const car = curCar(); if (!car || state.busy) return;
+    state.busy = true;
+    try {
+      if (car.owned) {
+        applyGarage(await API.selectCar(car.id));
+        TG.haptic('select');
+      } else if ((car.min_rating || 0) > 0) {
+        if ((state.user.rating || 0) < car.min_rating) {
+          TG.haptic('notify', 'error');
+          toast(`Нужно ${money(car.min_rating)} 🏆 кубков (у вас ${money(state.user.rating || 0)}). Побеждай в заездах!`);
+          return;
+        }
+        if (!confirm(`Забрать эксклюзив ${car.name}?\nВаши кубки откатятся в начало (1 000 🏆)!`)) return;
+        applyGarage(await API.buyCar(car.id));
+        TG.haptic('notify', 'success');
+        toast(`🏆 ${car.name} получена! Кубки откатились к 1 000 🏆.`, 3500);
+      } else {
+        const needLvl = car.min_level || 1;
+        if ((state.user.level || 1) < needLvl) {
+          TG.haptic('notify', 'error');
+          toast(`Нужен уровень ${needLvl} (сейчас ${state.user.level || 1}). Участвуй в заездах!`);
+          return;
+        }
+        if (state.user.balance < car.price) {
+          TG.haptic('notify', 'error');
+          toast(`Не хватает ${money(car.price - state.user.balance)} ₽. Побеждай в заездах!`);
+          return;
+        }
+        applyGarage(await API.buyCar(car.id));
+        TG.haptic('notify', 'success');
+        toast(`🎉 ${car.name} теперь в твоём гараже!`);
+      }
+    } catch (e) { toast(e.message); }
+    finally { state.busy = false; }
+  }
+
+  function switchCar(d) {
+    state.idx = (state.idx + d + state.cars.length) % state.cars.length;
+    TG.haptic('select');
+    renderCar();
+  }
+
+  // ---------- подбор соперника ----------
+  async function openRaceSetup() {
+    if (state.busy) return;
+    const car = curCar();
+    state.busy = true;
+    try {
+      if (car && car.owned && car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
+    } catch (e) { toast(e.message); state.busy = false; return; }
+    state.busy = false;
+    EngineAudio.ensure();
+    syncSetupUI();
+    show('match');
+    $('match-setup').classList.remove('hidden');
+    $('match-searching').classList.add('hidden');
+    $('match-found').classList.add('hidden');
+    TG.backButton(backToGarage);
+  }
+
+  async function goMatch(duelGhostId = null) {
+    if (state.busy) return;
+    const car = curCar();
+    state.busy = true;
+    try {
+      if (car && car.owned && car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
+    } catch (e) { toast(e.message); state.busy = false; return; }
+    state.busy = false;
+    EngineAudio.ensure(); // разблокировка WebAudio жестом пользователя
+    show('match');
+    $('match-setup').classList.add('hidden');
+    $('match-searching').classList.remove('hidden');
+    $('match-found').classList.add('hidden');
+    TG.backButton(backToGarage);
+    try {
+      const req = { distance: state.distance };
+      if (duelGhostId && typeof duelGhostId === 'number') {
+        req.duel_ghost_id = duelGhostId;
+        state.env = ENVS[Math.floor(Math.random() * ENVS.length)].id;
+      }
+      const [m] = await Promise.all([API.findOpponent(req), sleep(duelGhostId ? 400 : 900)]);
+      state.match = m;
+      renderMatch(m);
+      TG.haptic('notify', 'success');
+    } catch (e) {
+      toast(e.message);
+      backToGarage();
+    }
+  }
+
+  function renderMatch(m) {
+    const u = state.user, o = m.opponent;
+    const tod = m.tod || 'day';
+    setAvatar($('vs-me-avatar'), u.photo_url, u.first_name);
+    $('vs-me-name').textContent = u.first_name;
+    $('vs-me-rating').textContent = `🏆 ${u.rating}`;
+    $('vs-me-carname').textContent = m.player_car.name;
+    const mp = $('vs-me-plate'); mp.innerHTML = '';
+    if (u.plate) mp.append(renderPlateEl(u.plate, true));
+
+    setAvatar($('vs-opp-avatar'), o.photo_url, o.name);
+    $('vs-opp-name').textContent = o.name + (o.username ? ` @${o.username}` : '');
+    $('vs-opp-rating').textContent = `🏆 ${o.rating}`;
+    $('vs-opp-carname').textContent = m.opponent_car.name;
+    $('vs-opp-time').textContent = m.is_boss && m.boss
+      ? `«${m.boss.quote}» · ⏱ ${m.ghost.finish_time.toFixed(3)} с`
+      : `Время призрака (${m.distance || 402} м): ${m.ghost.finish_time.toFixed(3)} с`;
+    const op = $('vs-opp-plate'); op.innerHTML = '';
+    if (o.plate) op.append(renderPlateEl(o.plate, true));
+
+    const matchEnv = (m.is_boss && m.env) ? m.env : state.env;
+    $('vs-label').textContent = m.is_boss && m.boss ? `👑 БОСС #${m.boss.id}` : (m.is_duel ? '⚔️ ДУЭЛЬ ⚔️' : 'VS');
+    $('vs-meta').textContent = `🏁 ${m.distance || 402} м · ${ENV_LABELS[matchEnv] || ''} · ${TOD_LABELS[tod] || ''} · ${WEATHER_LABELS[m.weather] || '☀️ Ясно'}`;
+
+    $('match-setup').classList.add('hidden');
+    $('match-searching').classList.add('hidden');
+    $('match-found').classList.remove('hidden');
+    requestAnimationFrame(() => {
+      const lights = TOD_LIGHTS[tod] || 0;
+      for (const [id, car] of [['vs-me-car', m.player_car], ['vs-opp-car', m.opponent_car]]) {
+        const { ctx, w, h } = fitCanvas($(id));
+        drawCarCentered(ctx, car.code, w, h, 0.7, 0.78, 0.92, { tuning: car.tuning, lights });
+      }
+    });
+  }
+
+  function backToGarage() {
+    if (race) race.stop();
+    if (chase) chase.stop();
+    TG.backButton(null);
+    show('garage');
+  }
+
+  // ---------- Режим «Погоня от ДПС» ----------
+  function openChaseSetup() {
+    if (!state.user) return;
+    const bal = Math.max(0, state.user.balance || 0);
+    const maxBet = Math.floor(Math.min(50000, Math.floor(bal * 0.10)) / 100) * 100;
+    const sl = $('chase-bet-slider');
+    sl.min = '0';
+    sl.max = String(maxBet);
+    sl.step = maxBet >= 1000 ? '100' : '50';
+    const defBet = maxBet >= 1000 ? Math.min(maxBet, 1000) : maxBet;
+    sl.value = String(defBet);
+    if ($('chase-bet-max')) $('chase-bet-max').textContent = `${money(maxBet)} ₽`;
+    const updBet = () => {
+      const v = Number(sl.value) || 0;
+      if ($('chase-bet-val')) $('chase-bet-val').textContent = `${money(v)} ₽`;
+      if ($('chase-bet-preview')) {
+        $('chase-bet-preview').textContent = v > 0
+          ? `2★: ${money(v * 2)} ₽ · 3★: ${money(v * 3)} ₽ · 5★: ${money(v * 5)} ₽`
+          : 'Без ставки: получишь бонус за звёзды и дистанцию без риска потерять ₽';
+      }
+    };
+    sl.oninput = updBet;
+    updBet();
+    $('chase-setup-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+
+  async function startChaseGame() {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const car = curCar();
+      if (car && car.owned && car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
+      const bet = Number($('chase-bet-slider').value) || 0;
+      const sess = await API.chaseStart(bet);
+      chaseSession = sess;
+      state.user = sess.user; renderUser();
+      $('chase-setup-modal').classList.add('hidden');
+      EngineAudio.ensure();
+      show('chase');
+      TG.backButton(null);
+      if (!chase) {
+        chase = new ChaseScene($('chase-canvas'), {
+          up: $('btn-lane-up'), down: $('btn-lane-down'),
+          escape: $('btn-chase-escape'), sgu: $('btn-chase-sgu'),
+        });
+      }
+      chase.start({ car: sess.car, bet: sess.bet, env: sess.env, tod: sess.tod }, onChaseEnd);
+    } catch (e) {
+      toast(e.message, 3200);
+    } finally { state.busy = false; }
+  }
+
+  async function onChaseEnd(res) {
+    const sess = chaseSession;
+    show('garage');
+    $('chase-result-modal').classList.remove('hidden');
+    $('chres-title').textContent = res.escaped ? '🏃 ТЫ УШЁЛ ОТ ДПС!' : '💥 АВАРИЯ! ПОЙМАН ДПС';
+    $('chres-title').style.color = res.escaped ? 'var(--green)' : 'var(--red)';
+    $('chres-sub').textContent = res.escaped ? 'Подсчитываем добычу…' : (sess && sess.bet > 0 ? `Ставка ${money(sess.bet)} ₽ сгорела` : 'Повезёт в следующий раз!');
+    $('chres-stars').textContent = '★'.repeat(res.stars || 1) + ` (×${res.stars || 1})`;
+    $('chres-dist').textContent = `${money(res.distance || 0)} м`;
+    $('chres-bet').textContent = `${money((sess && sess.bet) || 0)} ₽`;
+    $('chres-payout').textContent = res.escaped ? '…' : '0 ₽';
+    try {
+      const r = await API.chaseFinish({
+        session_id: sess.session_id, escaped: res.escaped, distance: res.distance,
+      });
+      state.user = r.user; renderUser();
+      $('chres-stars').textContent = '★'.repeat(r.stars) + ` (×${r.stars})`;
+      $('chres-dist').textContent = `${money(r.distance)} м`;
+      $('chres-payout').textContent = r.escaped ? `+${money(r.payout)} ₽` : `−${money(r.bet)} ₽`;
+      $('chres-payout').style.color = r.escaped ? 'var(--green)' : 'var(--red)';
+      $('chres-sub').textContent = r.escaped
+        ? (r.bet > 0 ? `Чистая прибыль: ${r.profit >= 0 ? '+' : ''}${money(r.profit)} ₽` : 'Чистый уход без потерь!')
+        : (r.bet > 0 ? `Ты врезался и слил ставку ${money(r.bet)} ₽!` : 'Ты врезался — погоня окончена!');
+      if (r.new_achievements && r.new_achievements.length) {
+        const names = r.new_achievements.map((a) => `${a.icon} ${a.title} (+${a.reward} 💎)`).join(', ');
+        toast(`🏅 Новая ачивка: ${names}! Забери в Заданиях`, 4500);
+      }
+      API.garage().then(applyGarage).catch(() => {});
+    } catch (e) {
+      toast('Ошибка сохранения погони: ' + e.message, 3500);
+    }
+  }
+
+  // ---------- заезд ----------
+  function startRace() {
+    const m = state.match; if (!m) return;
+    TG.backButton(null);
+    show('race');
+    if (!race) {
+      race = new RaceScene($('race-canvas'), {
+        gas: $('btn-gas'), up: $('btn-gear-up'), down: $('btn-gear-down'),
+        nitro: $('btn-nitro'), sgu: $('btn-sgu'),
+      });
+    }
+    race.start({
+      car: m.player_car, oppCar: m.opponent_car, ghost: m.ghost,
+      oppName: m.opponent.name, myPlate: state.user && state.user.plate, oppPlate: m.opponent.plate,
+      env: (m.is_boss && m.env) ? m.env : state.env, tod: m.tod || 'day',
+      distance: m.distance || 402, weather: m.weather || 'clear',
+    }, onRaceEnd);
+  }
+
+  const LAUNCH_TXT = { perfect: 'Идеальный 🔥', spin: 'Пробуксовка', bog: 'Вялый', ok: 'Нормальный' };
+
+  async function onRaceEnd(res) {
+    const m = state.match;
+    // локальный предварительный результат
+    const localWin = res.finished && res.finishTime < res.ghostTime;
+    fillResult({
+      win: localWin, finish_time: res.finishTime, opponent_time: res.ghostTime,
+      reward: null, rating_delta: null, valid: true,
+    }, res, m);
+    show('result');
+    try {
+      const r = await API.saveRace({
+        match_id: m.match_id, finished: res.finished, finish_time: res.finishTime,
+        telemetry: res.telemetry, perfect_shifts: res.perfectShifts,
+        perfect_launch: res.launch === 'perfect',
+        rare_events: res.rareEvents || [],
+        trap_kmh: res.trapKmh || 0,
+      });
+      state.user = r.user;
+      fillResult(r, res, m);
+      TG.haptic('notify', r.win ? 'success' : 'error');
+      if (r.new_achievements && r.new_achievements.length) {
+        const names = r.new_achievements.map((a) => `${a.icon} ${a.title} (+${a.reward} 💎)`).join(', ');
+        toast(`🏅 Новая ачивка: ${names}! Забери в Заданиях`, 4500);
+      }
+      API.garage().then(applyGarage).catch(() => {});
+    } catch (e) {
+      toast('Результат не сохранён: ' + e.message, 4000);
+    }
+  }
+
+  function fillResult(r, res, m) {
+    const title = $('res-title');
+    title.textContent = !res.finished ? 'СХОД' : (r.win ? (m.is_boss ? '👑 БОСС ПОВЕРЖЕН!' : 'ПОБЕДА!') : 'ПОРАЖЕНИЕ');
+    title.className = r.win ? 'win' : 'lose';
+    $('res-sub').textContent = r.valid === false && r.error ? `Заезд не засчитан: ${r.error}` :
+      (r.win && r.boss_first_clear ? `Первая победа над боссом! +${r.crystals_gain} 💎 в копилку!` :
+        r.win ? `Ты сделал ${m.opponent.name}!` :
+          (m.is_boss ? `${m.opponent.name} сильнее — прокачай тачку! (кубки не сняты)` : `${m.opponent.name} оказался быстрее`));
+    $('res-my-time').textContent = r.finish_time ? r.finish_time.toFixed(3) : '—';
+    $('res-opp-name').textContent = m.opponent.name;
+    $('res-opp-time').textContent = (r.opponent_time || res.ghostTime).toFixed(3);
+    $('res-trap').textContent = res.finished ? `${Math.round(res.trapKmh)} км/ч` : '—';
+    $('res-perfect').textContent = res.perfectShifts;
+    $('res-launch').textContent = LAUNCH_TXT[res.launch] || '—';
+    const ws = r.win_streak || 0, sm = r.streak_mult || 1;
+    $('res-streak').textContent = ws > 0 ? `🔥 ${ws}${sm > 1 ? ` (×${sm})` : ''}` : '0';
+    if ($('res-xp')) $('res-xp').textContent = r.xp_gain == null ? '…' : `+${r.xp_gain} XP`;
+    $('res-money').textContent = r.reward == null ? '… ₽' : `+${money(r.reward)} ₽`;
+    const rc = $('res-crystals');
+    if (rc) {
+      const cg = r.crystals_gain || 0;
+      rc.classList.toggle('hidden', cg <= 0);
+      if (cg > 0) rc.textContent = `+${cg} 💎`;
+    }
+    $('btn-again').textContent = m.is_boss ? '👑 К боссам' : 'Ещё заезд';
+    const rd = $('res-rating');
+    if (r.rating_delta == null) { rd.textContent = '… 🏆'; rd.className = 'reward rating'; }
+    else {
+      rd.textContent = `${r.rating_delta >= 0 ? '+' : ''}${r.rating_delta} 🏆`;
+      rd.className = 'reward rating ' + (r.rating_delta >= 0 ? 'pos' : 'neg');
+    }
+    const lu = $('res-lvlup');
+    if (lu) {
+      lu.classList.toggle('hidden', !r.leveled_up);
+      if (r.leveled_up) lu.textContent = `⭐ НОВЫЙ УРОВЕНЬ ${r.level}! Награда ×${r.level_mult}`;
+    }
+    $('res-pb').classList.toggle('hidden', !r.personal_best);
+    state.lastGhostId = r.ghost_id || null;
+    $('btn-res-duel').classList.toggle('hidden', !r.ghost_id);
+  }
+
+  function shareTelegramLink(url, text) {
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+    if (TG.wa && TG.wa.openTelegramLink) TG.wa.openTelegramLink(shareUrl);
+    else window.open(shareUrl, '_blank');
+  }
+
+  function copyText(txt, okMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => toast(okMsg)).catch(() => prompt('Скопируй ссылку:', txt));
+    } else prompt('Скопируй ссылку:', txt);
+  }
+
+  function shareDuel(ghostId) {
+    const bot = (state.user && state.user.bot_username) || 'ColodkaProductionRacebot';
+    const link = `https://t.me/${bot}?start=duel_${ghostId}`;
+    shareTelegramLink(link, '⚔️ Вызываю тебя на драг-дуэль! Обгони мой призрак в «Драг на районе»!');
+  }
+
+  // ---------- топ ----------
+  const MEDALS = { 1: '🥇', 2: '🥈', 3: '🥉' };
+
+  function makeTopRow(item) {
+    const row = document.createElement('div');
+    row.className = 'top-row' + (item.is_me ? ' me' : '');
+    const pl = document.createElement('div');
+    pl.className = 'top-place';
+    pl.textContent = MEDALS[item.place] || `#${item.place}`;
+    const av = document.createElement('div');
+    av.className = 'avatar';
+    setAvatar(av, item.photo_url, item.first_name);
+    const info = document.createElement('div');
+    info.className = 'top-info';
+    const nm = document.createElement('div');
+    nm.className = 'top-name';
+    nm.textContent = item.first_name + (item.is_me ? ' (ты)' : '');
+    const sub = document.createElement('div');
+    sub.className = 'top-sub';
+    sub.textContent = `${item.car_name} · ${item.wins} побед` + (item.plate ? ` · ${item.plate}` : '');
+    info.append(nm, sub);
+    const sc = document.createElement('div');
+    sc.className = 'top-score';
+    const b = document.createElement('b');
+    b.textContent = `${item.rating} 🏆`;
+    const sp = document.createElement('span');
+    sp.textContent = `${item.races} заезд.`;
+    sc.append(b, sp);
+    row.append(pl, av, info, sc);
+    return row;
+  }
+
+  async function loadTop() {
+    const list = $('top-list');
+    const meBar = $('top-me-bar');
+    try {
+      const data = await API.top();
+      $('top-my-place').textContent = `Ты #${data.my_place}`;
+      list.innerHTML = '';
+      if (!data.items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-msg';
+        empty.textContent = 'Пока нет гонщиков';
+        list.append(empty);
+      } else {
+        data.items.forEach((it) => list.append(makeTopRow(it)));
+      }
+      const inTop = data.items.some((it) => it.is_me);
+      meBar.innerHTML = '';
+      meBar.classList.toggle('hidden', inTop);
+      if (!inTop && data.me) meBar.append(makeTopRow(data.me));
+    } catch (e) {
+      toast('Не удалось загрузить топ: ' + e.message);
+    }
+  }
+
+  // ---------- профиль ----------
+  function renderProfilePlates(u, dropMeta = null) {
+    const owned = u.owned_plates || [];
+    if ($('prof-plates-cnt')) $('prof-plates-cnt').textContent = owned.length;
+
+    const pbox = $('prof-pending-box');
+    if (u.pending_plate) {
+      pbox.classList.remove('hidden');
+      const pslot = $('prof-pending-plate');
+      pslot.innerHTML = '';
+      pslot.append(renderPlateEl(u.pending_plate, false));
+      const drop = $('prof-plate-drop');
+      if (dropMeta) {
+        drop.className = `plate-drop ${dropMeta.rarity}`;
+        const bonusTxt = dropMeta.bonus_rub ? ` · 🎉 +${money(dropMeta.bonus_rub)} ₽!` : '';
+        drop.textContent = `${RARITY_RU[dropMeta.rarity] || dropMeta.rarity}${bonusTxt}`;
+      } else {
+        drop.className = 'plate-drop';
+        drop.textContent = 'Выпавший номер — оставь себе или продай:';
+      }
+      const keepBtn = $('btn-plate-keep');
+      const full = owned.length >= (u.max_plates || 3);
+      keepBtn.textContent = full ? 'Макс. 3/3 (продай старый)' : '✅ Оставить';
+      keepBtn.disabled = full;
+    } else {
+      pbox.classList.add('hidden');
+    }
+
+    const slot = $('prof-active-plate');
+    slot.innerHTML = '';
+    if (u.plate) slot.append(renderPlateEl(u.plate, false));
+    else {
+      const m = document.createElement('span'); m.className = 'muted-sm'; m.textContent = 'Номер не установлен';
+      slot.append(m);
+    }
+    const grid = $('prof-plates');
+    grid.innerHTML = '';
+    owned.forEach((pl) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'plate-item-wrap' + (u.plate === pl ? ' active' : '');
+      const btn = document.createElement('button');
+      btn.className = 'plate-chip';
+      btn.append(renderPlateEl(pl, true));
+      btn.onclick = async () => {
+        try {
+          const r = await API.selectPlate(pl);
+          state.user = r.user; renderUser(); renderProfilePlates(r.user);
+          TG.haptic('select');
+        } catch (e) { toast(e.message); }
+      };
+      const mkt = document.createElement('button');
+      mkt.className = 'plate-mkt-btn';
+      mkt.textContent = '🏪';
+      mkt.title = 'Выставить на рынок';
+      mkt.onclick = () => openListPlateModal(pl);
+
+      const sell = document.createElement('button');
+      sell.className = 'plate-sell-btn';
+      sell.textContent = '200₽ ✕';
+      sell.title = 'Продать номер за 200 ₽';
+      sell.onclick = async () => {
+        try {
+          const r = await API.sellPlate(pl);
+          state.user = r.user; renderUser();
+          $('prof-balance').textContent = `${money(r.user.balance)} ₽`;
+          renderProfilePlates(r.user);
+          toast(`💰 Номер продан за +${r.rub_added} ₽`);
+        } catch (e) { toast(e.message); }
+      };
+      wrap.append(btn, mkt, sell);
+      grid.append(wrap);
+    });
+  }
+
+  const SLOT_LETTERS = 'АВЕКМНОРСТУХ';
+  const SLOT_REGS = ['77', '99', '97', '50', '78', '16', '23', '63', '74', '116', '150', '177', '197', '199', '777', '799'];
+  let slotTimer = null;
+
+  function playPlateSlot(r) {
+    const parts = String(r.plate || 'А000АА 77').trim().split(/\s+/);
+    const main = parts[0] || 'А000АА', reg = parts[1] || '77';
+    const targets = [main[0], main[1], main[2], main[3], main[4], main[5], reg];
+    const reels = targets.map((_, i) => $('reel-' + i));
+    const card = $('slot-card'), status = $('slot-status'), actions = $('slot-actions'), closeBtn = $('btn-slot-close');
+
+    card.className = 'modal-card slot-card';
+    status.className = 'slot-status';
+    status.textContent = 'Крутим барабан…';
+    actions.classList.add('hidden');
+    closeBtn.classList.add('hidden');
+    reels.forEach((el) => { el.classList.remove('locked'); el.classList.add('spinning'); });
+    $('plate-roll-modal').classList.remove('hidden');
+
+    const stopAt = [450, 850, 1250, 1650, 2050, 2450, 3050];
+    const locked = [false, false, false, false, false, false, false];
+    const t0 = performance.now();
+
+    if (slotTimer) clearInterval(slotTimer);
+    slotTimer = setInterval(() => {
+      const elapsed = performance.now() - t0;
+      for (let i = 0; i < 7; i++) {
+        if (locked[i]) continue;
+        if (elapsed >= stopAt[i]) {
+          locked[i] = true;
+          reels[i].textContent = targets[i];
+          reels[i].classList.remove('spinning');
+          reels[i].classList.add('locked');
+          EngineAudio.slotTick(560 + i * 75);
+          TG.haptic('impact', i === 6 ? 'heavy' : 'light');
+        } else {
+          if (i === 6) reels[i].textContent = SLOT_REGS[Math.floor(Math.random() * SLOT_REGS.length)];
+          else if (i >= 1 && i <= 3) reels[i].textContent = String(Math.floor(Math.random() * 10));
+          else reels[i].textContent = SLOT_LETTERS[Math.floor(Math.random() * SLOT_LETTERS.length)];
+        }
+      }
+      if (locked.every(Boolean)) {
+        clearInterval(slotTimer); slotTimer = null;
+        card.className = `modal-card slot-card rar-${r.rarity}`;
+        status.className = `slot-status ${r.rarity}`;
+        const bonusTxt = r.bonus_rub ? ` · 🎉 +${money(r.bonus_rub)} ₽!` : '';
+        status.textContent = `${RARITY_RU[r.rarity] || r.rarity}${bonusTxt}`;
+        EngineAudio.slotWin(r.rarity);
+        TG.haptic('notify', 'success');
+        const full = (r.user.owned_plates || []).length >= (r.user.max_plates || 3);
+        const kb = $('btn-slot-keep');
+        kb.textContent = full ? 'Макс. 3/3 (продай старый)' : '✅ Оставить себе';
+        kb.disabled = full;
+        actions.classList.remove('hidden');
+        closeBtn.classList.remove('hidden');
+      }
+    }, 55);
+  }
+
+  async function openPlateBox() {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      EngineAudio.ensure();
+      const r = await API.openPlateBox();
+      state.user = r.user;
+      renderUser();
+      if ($('prof-balance')) $('prof-balance').textContent = `${money(r.user.balance)} ₽`;
+      if ($('prof-crystals')) $('prof-crystals').textContent = `${money(r.user.crystals || 0)} 💎`;
+      renderProfilePlates(r.user, r);
+      playPlateSlot(r);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message);
+    } finally { state.busy = false; }
+  }
+
+  async function resolvePendingPlate(action) {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await API.resolvePlate(action);
+      state.user = r.user;
+      renderUser();
+      if ($('prof-balance')) $('prof-balance').textContent = `${money(r.user.balance)} ₽`;
+      renderProfilePlates(r.user);
+      $('plate-roll-modal').classList.add('hidden');
+      TG.haptic('notify', 'success');
+      toast(action === 'keep' ? `✅ Номер ${r.plate} установлен!` : `💰 Продано за +${r.rub_added} ₽`);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message);
+    } finally { state.busy = false; }
+  }
+
+  async function loadProfile() {
+    try {
+      const data = await API.profile();
+      const u = data.user;
+      state.user = u;
+      renderUser();
+      const tgu = TG.user;
+      setAvatar($('prof-avatar'), u.photo_url || (tgu && tgu.photo_url), u.first_name);
+      $('prof-name').textContent = u.first_name || 'Гонщик';
+      $('prof-username').textContent = u.username ? `@${u.username}` : '';
+      $('prof-rank').textContent = `Место #${data.place} из ${data.total_players}`;
+      if ($('prof-level-txt')) $('prof-level-txt').textContent = `⭐ Уровень ${u.level || 1}${u.level >= (u.max_level || 30) ? ' (MAX)' : ''}`;
+      if ($('prof-lvl-mult')) $('prof-lvl-mult').textContent = `Награда в гонках: ×${(u.level_mult || 1).toFixed(2)}`;
+      const xpPct = u.xp_to_next ? Math.min(100, (u.xp_in_level / u.xp_to_next) * 100) : 100;
+      if ($('prof-xp-bar')) $('prof-xp-bar').style.width = xpPct + '%';
+      if ($('prof-xp-txt')) $('prof-xp-txt').textContent = u.level >= (u.max_level || 30) ? 'Максимальный уровень!' : `${money(u.xp_in_level)} / ${money(u.xp_to_next)} XP`;
+      $('prof-balance').textContent = `${money(u.balance)} ₽`;
+      $('prof-crystals').textContent = `${money(u.crystals || 0)} 💎`;
+      $('prof-rating').textContent = `${u.rating} 🏆`;
+      $('prof-streak').textContent = `🔥 ${u.win_streak || 0} (макс ${u.best_streak || 0})`;
+      $('prof-races').textContent = `${u.wins} / ${u.races}`;
+      $('prof-winrate').textContent = u.races ? `${Math.round(u.wins / u.races * 100)}%` : '—';
+      $('prof-best').textContent = data.best_time ? `${data.best_time.toFixed(3)} с` : '—';
+      $('prof-refs').textContent = u.referrals_count || 0;
+      renderProfilePlates(u);
+
+      const wrap = $('prof-cars');
+      wrap.innerHTML = '';
+      data.owned_cars.forEach((c) => {
+        const el = document.createElement('div');
+        el.className = 'owned-item' + (c.selected ? ' selected' : '');
+        const left = document.createElement('div');
+        left.className = 'owned-left';
+        const nm = document.createElement('b'); nm.textContent = c.name;
+        const meta = document.createElement('span'); meta.textContent = `${c.power} л.с. · класс ${c.car_class}`;
+        left.append(nm, meta);
+        const right = document.createElement('div');
+        right.className = 'owned-right';
+        if (c.selected) {
+          const tag = document.createElement('span'); tag.className = 'tag sel'; tag.textContent = 'Выбрана';
+          right.append(tag);
+        }
+        const bt = document.createElement('span'); bt.className = 'bt';
+        bt.textContent = c.best_time ? `⏱ ${c.best_time.toFixed(3)} с` : 'Нет заездов';
+        right.append(bt);
+        el.append(left, right);
+        el.onclick = () => {
+          const idx = state.cars.findIndex((x) => x.id === c.id);
+          if (idx >= 0) { state.idx = idx; renderCar(); }
+          TG.haptic('select');
+          show('garage');
+        };
+        wrap.append(el);
+      });
+    } catch (e) {
+      toast('Не удалось загрузить профиль: ' + e.message);
+    }
+  }
+
+  // ---------- Telegram Stars, Ежедневные задания, Рынок номеров ----------
+  function openStarsModal() {
+    const list = $('stars-list');
+    list.innerHTML = '';
+    const packs = (state.user && state.user.star_packs) || [];
+    packs.forEach((p) => {
+      const btn = document.createElement('button');
+      btn.className = 'star-pack';
+      const left = document.createElement('div'); left.className = 'sp-left';
+      const cr = document.createElement('span'); cr.className = 'sp-cryst'; cr.textContent = `${p.crystals} 💎`;
+      left.append(cr);
+      if (p.badge) {
+        const bg = document.createElement('span'); bg.className = 'sp-badge'; bg.textContent = p.badge;
+        left.append(bg);
+      }
+      const pr = document.createElement('div'); pr.className = 'sp-price'; pr.textContent = `⭐ ${p.stars}`;
+      btn.append(left, pr);
+      btn.onclick = () => buyStarsPack(p.id);
+      list.append(btn);
+    });
+    $('stars-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+
+  async function buyStarsPack(packId) {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await API.starsInvoice(packId);
+      if (TG.wa && TG.wa.openInvoice) {
+        TG.wa.openInvoice(r.invoice_link, async (status) => {
+          if (status === 'paid') {
+            toast(`⭐ Оплачено! +${r.pack.crystals} 💎 начислено!`, 3500);
+            TG.haptic('notify', 'success');
+            await sleep(700);
+            API.garage().then(applyGarage).catch(() => {});
+            $('stars-modal').classList.add('hidden');
+          } else if (status === 'failed') {
+            toast('Оплата не прошла');
+          }
+        });
+      } else {
+        window.open(r.invoice_link, '_blank');
+      }
+    } catch (e) {
+      toast(e.message, 3500);
+    } finally { state.busy = false; }
+  }
+
+  let questsTab = 'daily';
+
+  async function openQuestsModal(tab = null) {
+    if (tab) questsTab = tab;
+    $('quests-modal').classList.remove('hidden');
+    document.querySelectorAll('.q-tab').forEach((b) => b.classList.toggle('active', b.dataset.qtab === questsTab));
+    const list = $('quests-list');
+    list.innerHTML = '<div class="empty-msg">Загрузка…</div>';
+    try {
+      if (questsTab === 'ach') {
+        if ($('quests-subtitle')) $('quests-subtitle').textContent = 'Ачивки · 1–2 💎 за обычные/редкие и 5 💎 за супер-редкие';
+        const data = await API.achievements();
+        state.user = data.user; renderUser();
+        renderAchievementsList(data.achievements || []);
+      } else {
+        if ($('quests-subtitle')) $('quests-subtitle').textContent = 'Обновляются каждый день · награда 1, 2 и 3 💎';
+        const data = await API.quests();
+        state.user = data.user; renderUser();
+        renderQuestsList(data.quests || []);
+      }
+    } catch (e) { toast(e.message); }
+  }
+
+  function renderAchievementsList(items) {
+    const list = $('quests-list');
+    list.innerHTML = '';
+    const sorted = [...items].sort((a, b) => {
+      const rank = (x) => (x.unlocked && !x.claimed ? 0 : !x.unlocked ? 1 : 2);
+      return rank(a) - rank(b);
+    });
+    sorted.forEach((a) => {
+      const card = document.createElement('div');
+      card.className = `ach-card tier-${a.tier}` + (!a.unlocked ? ' locked' : '');
+      const left = document.createElement('div'); left.className = 'ach-left';
+      const ico = document.createElement('div'); ico.className = 'ach-ico'; ico.textContent = a.icon;
+      const inf = document.createElement('div');
+      const tl = document.createElement('div'); tl.className = 'ach-title'; tl.textContent = a.title;
+      const ds = document.createElement('div'); ds.className = 'ach-desc'; ds.textContent = a.desc;
+      inf.append(tl, ds);
+      left.append(ico, inf);
+      const right = document.createElement('div'); right.className = 'ach-right';
+      const btn = document.createElement('button'); btn.className = 'tune-buy cryst-btn';
+      if (a.claimed) { btn.textContent = '✓ Получено'; btn.disabled = true; }
+      else if (a.unlocked) {
+        btn.textContent = `+${a.reward} 💎`;
+        btn.onclick = async () => {
+          try {
+            const r = await API.claimAchievement(a.id);
+            state.user = r.user; renderUser();
+            renderAchievementsList(r.achievements);
+            TG.haptic('notify', 'success');
+            toast(`🏅 +${r.reward} 💎 за ачивку «${a.title}»!`);
+          } catch (e) { toast(e.message); }
+        };
+      } else {
+        btn.textContent = `🔒 ${a.reward} 💎`;
+        btn.disabled = true;
+      }
+      right.append(btn);
+      card.append(left, right);
+      list.append(card);
+    });
+  }
+
+  function renderQuestsList(quests) {
+    const list = $('quests-list');
+    list.innerHTML = '';
+    quests.forEach((q) => {
+      const card = document.createElement('div'); card.className = 'quest-card';
+      const top = document.createElement('div'); top.className = 'quest-top';
+      const t = document.createElement('div'); t.className = 'quest-title'; t.textContent = q.title;
+      const rew = document.createElement('div'); rew.className = 'quest-rew'; rew.textContent = `+${q.reward} 💎`;
+      top.append(t, rew);
+      const bar = document.createElement('div'); bar.className = 'bar';
+      const fill = document.createElement('i');
+      fill.style.width = `${Math.min(100, (q.progress / q.target) * 100)}%`;
+      bar.append(fill);
+      const foot = document.createElement('div'); foot.className = 'quest-foot';
+      const prog = document.createElement('span'); prog.textContent = `${q.progress} / ${q.target}`;
+      const btn = document.createElement('button'); btn.className = 'tune-buy cryst-btn';
+      if (q.claimed) { btn.textContent = 'Получено ✓'; btn.disabled = true; }
+      else if (q.progress >= q.target) {
+        btn.textContent = `Забрать +${q.reward} 💎`;
+        btn.onclick = async () => {
+          try {
+            const r = await API.claimQuest(q.id);
+            state.user = r.user; renderUser();
+            renderQuestsList(r.quests);
+            TG.haptic('notify', 'success');
+            toast(`💎 +${r.reward} за ежедневное задание!`);
+          } catch (e) { toast(e.message); }
+        };
+      } else { btn.textContent = 'В процессе'; btn.disabled = true; }
+      foot.append(prog, btn);
+      card.append(top, bar, foot);
+      list.append(card);
+    });
+  }
+
+  // ---------- Битва с боссами (10 боссов · 5 💎 за каждого) ----------
+  async function openBossesModal() {
+    $('bosses-modal').classList.remove('hidden');
+    TG.haptic('select');
+    const list = $('bosses-list');
+    list.innerHTML = '<div class="empty-msg">Загрузка боссов…</div>';
+    try {
+      const data = await API.bosses();
+      if ($('bosses-counter')) $('bosses-counter').textContent = `${data.defeated_count || 0}/${data.total || 10}`;
+      renderBossesList(data.bosses || []);
+    } catch (e) { toast(e.message); }
+  }
+
+  function renderBossesList(bosses) {
+    const list = $('bosses-list');
+    list.innerHTML = '';
+    bosses.forEach((b) => {
+      const card = document.createElement('div');
+      card.className = 'boss-card' + (b.defeated ? ' done' : (b.is_next ? ' next' : (!b.unlocked ? ' locked' : '')));
+
+      const top = document.createElement('div'); top.className = 'boss-top';
+      const idBox = document.createElement('div'); idBox.className = 'boss-id';
+      const ava = document.createElement('div'); ava.className = 'boss-ava'; ava.textContent = b.emoji || '👑';
+      const info = document.createElement('div');
+      const nm = document.createElement('div'); nm.className = 'boss-name'; nm.textContent = `#${b.id} ${b.name}`;
+      const ttl = document.createElement('div'); ttl.className = 'boss-title'; ttl.textContent = `${b.title} · ${b.car_name} (${b.car_power} л.с.)`;
+      info.append(nm, ttl);
+      idBox.append(ava, info);
+
+      const rew = document.createElement('div'); rew.className = 'boss-rew';
+      const rCr = document.createElement('b');
+      rCr.textContent = b.defeated ? '✅ 5 💎' : `+${b.reward_crystals} 💎`;
+      const rMn = document.createElement('span');
+      rMn.textContent = b.defeated ? 'Побеждён' : `+${money(b.reward_money)} ₽`;
+      rew.append(rCr, rMn);
+      top.append(idBox, rew);
+
+      const quote = document.createElement('div'); quote.className = 'boss-quote';
+      quote.textContent = `«${b.quote}»`;
+
+      const foot = document.createElement('div'); foot.className = 'boss-foot';
+      const meta = document.createElement('div'); meta.className = 'boss-meta';
+      meta.textContent = `${ENV_LABELS[b.env] || b.env} · ${b.distance} м · ⏱ ${b.target_time ? b.target_time.toFixed(2) : '—'} с`;
+
+      const btn = document.createElement('button');
+      btn.className = 'boss-btn' + (b.defeated ? ' replay' : '');
+      if (!b.unlocked) {
+        btn.textContent = `🔒 Босс #${b.id - 1}`;
+        btn.disabled = true;
+      } else if (b.defeated) {
+        btn.textContent = '⚔️ Реванш';
+        btn.onclick = () => startBossBattle(b.id);
+      } else {
+        btn.textContent = '⚔️ Вызвать';
+        btn.onclick = () => startBossBattle(b.id);
+      }
+      foot.append(meta, btn);
+      card.append(top, quote, foot);
+      list.append(card);
+    });
+  }
+
+  async function startBossBattle(bossId) {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const car = curCar();
+      if (car && car.owned && car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
+    } catch (e) { toast(e.message); state.busy = false; return; }
+    state.busy = false;
+    $('bosses-modal').classList.add('hidden');
+    EngineAudio.ensure();
+    show('match');
+    $('match-setup').classList.add('hidden');
+    $('match-searching').classList.remove('hidden');
+    $('match-found').classList.add('hidden');
+    TG.backButton(backToGarage);
+    try {
+      const [m] = await Promise.all([API.challengeBoss(bossId), sleep(450)]);
+      state.match = m;
+      renderMatch(m);
+      TG.haptic('notify', 'success');
+    } catch (e) {
+      toast(e.message);
+      backToGarage();
+    }
+  }
+
+  const LAT_TO_CYR = { A: 'А', B: 'В', E: 'Е', K: 'К', M: 'М', H: 'Н', O: 'О', P: 'Р', C: 'С', T: 'Т', Y: 'У', X: 'Х' };
+  const RAR_RANK = { common: 1, rare: 2, epic: 3, legendary: 4 };
+  const mktState = { items: [], tab: 'all', q: '', rarity: 'all', cur: 'all', sort: 'new' };
+
+  function normPlateQuery(s) {
+    return String(s || '').toUpperCase().replace(/\s+/g, '').replace(/[ABEKMHOPCTYX]/g, (ch) => LAT_TO_CYR[ch] || ch);
+  }
+
+  async function openMarketModal() {
+    $('market-modal').classList.remove('hidden');
+    const list = $('market-list');
+    list.innerHTML = '<div class="empty-msg">Загрузка лотов…</div>';
+    try {
+      const data = await API.market();
+      state.user = data.user; renderUser();
+      mktState.items = data.items || [];
+      renderMarketList();
+    } catch (e) { toast(e.message); }
+  }
+
+  function renderMarketList() {
+    const list = $('market-list');
+    const q = normPlateQuery(mktState.q);
+    let items = mktState.items.filter((it) => {
+      if (mktState.tab === 'mine' && !it.is_mine) return false;
+      if (mktState.rarity !== 'all' && it.rarity !== mktState.rarity) return false;
+      if (mktState.cur !== 'all' && it.currency !== mktState.cur) return false;
+      if (q) {
+        const hay = normPlateQuery(it.plate) + ' ' + String(it.seller_name || '').toUpperCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const toRubEq = (it) => (it.currency === 'crystals' ? it.price * 200 : it.price);
+    if (mktState.sort === 'cheap') items.sort((a, b) => toRubEq(a) - toRubEq(b));
+    else if (mktState.sort === 'expensive') items.sort((a, b) => toRubEq(b) - toRubEq(a));
+    else if (mktState.sort === 'rare') items.sort((a, b) => (RAR_RANK[b.rarity] || 0) - (RAR_RANK[a.rarity] || 0) || b.id - a.id);
+    else items.sort((a, b) => b.id - a.id);
+
+    if ($('mkt-found-cnt')) $('mkt-found-cnt').textContent = `Найдено: ${items.length}`;
+    list.innerHTML = '';
+    if (!items.length) {
+      const em = document.createElement('div'); em.className = 'empty-msg';
+      em.textContent = mktState.tab === 'mine'
+        ? 'У тебя нет выставленных номеров. Жми «+ Выставить»!'
+        : (q || mktState.rarity !== 'all' || mktState.cur !== 'all'
+          ? 'По этим фильтрам номеров не найдено'
+          : 'На рынке пока пусто. Выстави свой номер первым!');
+      list.append(em);
+      return;
+    }
+    items.forEach((it) => {
+      const row = document.createElement('div'); row.className = `mkt-row rar-${it.rarity}`;
+      const left = document.createElement('div'); left.className = 'mkt-left';
+      const headLine = document.createElement('div'); headLine.className = 'mkt-head-line';
+      const pl = renderPlateEl(it.plate, false);
+      const rar = document.createElement('span'); rar.className = `mkt-rar ${it.rarity}`;
+      rar.textContent = RARITY_RU[it.rarity] || it.rarity;
+      headLine.append(pl, rar);
+      const sel = document.createElement('div'); sel.className = 'mkt-seller';
+      const rem = it.expires_in_sec != null ? it.expires_in_sec : 0;
+      const d = Math.floor(rem / 86400), h = Math.floor((rem % 86400) / 3600), m = Math.floor((rem % 3600) / 60);
+      const ttlTxt = d > 0 ? `${d}д ${h}ч` : (h > 0 ? `${h}ч ${m}м` : `${Math.max(1, m)}м`);
+      sel.innerHTML = `Продавец: ${it.seller_name}${it.is_mine ? ' (ты)' : ''} · <span class="mkt-ttl">⏳ ${ttlTxt}</span>`;
+      left.append(headLine, sel);
+      const btn = document.createElement('button');
+      const priceTxt = it.currency === 'crystals' ? `${money(it.price)} 💎` : `${money(it.price)} ₽`;
+      if (it.is_mine) {
+        btn.className = 'tune-buy market-btn';
+        btn.textContent = `Снять (${priceTxt})`;
+        btn.onclick = async () => {
+          try {
+            const r = await API.marketCancel(it.id);
+            state.user = r.user; renderUser();
+            if (state.screen === 'profile') renderProfilePlates(r.user);
+            openMarketModal();
+            toast('Номер снят с продажи');
+          } catch (e) { toast(e.message); }
+        };
+      } else {
+        btn.className = 'tune-buy' + (it.currency === 'crystals' ? ' cryst-btn' : '');
+        btn.textContent = `Купить · ${priceTxt}`;
+        btn.onclick = async () => {
+          try {
+            const r = await API.marketBuy(it.id);
+            state.user = r.user; renderUser();
+            if (state.screen === 'profile') renderProfilePlates(r.user);
+            openMarketModal();
+            TG.haptic('notify', 'success');
+            toast(`🎉 Номер ${r.plate} куплен и установлен!`);
+          } catch (e) { TG.haptic('notify', 'error'); toast(e.message); }
+        };
+      }
+      row.append(left, btn);
+      list.append(row);
+    });
+  }
+
+  let listingPlate = null, listingCur = 'rub';
+  function openListPlateModal(plateStr) {
+    listingPlate = plateStr;
+    listingCur = 'rub';
+    const prev = $('list-plate-preview'); prev.innerHTML = '';
+    prev.append(renderPlateEl(plateStr, false));
+    document.querySelectorAll('#list-cur-opts .setup-opt').forEach((b) =>
+      b.classList.toggle('active', b.dataset.cur === 'rub'));
+    $('list-plate-price').value = '5000';
+    $('list-plate-modal').classList.remove('hidden');
+  }
+
+  async function confirmListPlate() {
+    if (!listingPlate || state.busy) return;
+    const price = parseInt($('list-plate-price').value, 10);
+    if (!price || price <= 0) { toast('Введите корректную цену'); return; }
+    state.busy = true;
+    try {
+      const r = await API.marketList(listingPlate, listingCur, price);
+      state.user = r.user; renderUser(); renderProfilePlates(r.user);
+      $('list-plate-modal').classList.add('hidden');
+      if (!$('market-modal').classList.contains('hidden')) openMarketModal();
+      TG.haptic('notify', 'success');
+      toast(`🏪 Номер ${listingPlate} выставлен на рынок!`);
+    } catch (e) { toast(e.message); }
+    finally { state.busy = false; }
+  }
+
+  // ---------- init ----------
+  async function init() {
+    TG.init();
+    document.querySelectorAll('#bottom-nav .nav-btn').forEach((btn) => {
+      btn.onclick = () => { TG.haptic('select'); show(btn.dataset.tab); };
+    });
+    document.querySelectorAll('.tune-tab').forEach((btn) => {
+      btn.onclick = () => {
+        state.tuneSub = btn.dataset.sub;
+        document.querySelectorAll('.tune-tab').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select');
+        renderTuning();
+      };
+    });
+    document.querySelectorAll('#setup-dist .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        state.distance = Number(btn.dataset.dist);
+        localStorage.setItem('drag_dist', String(state.distance));
+        TG.haptic('select'); syncSetupUI();
+      };
+    });
+    document.querySelectorAll('#setup-env .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        state.env = btn.dataset.env;
+        localStorage.setItem('drag_env', state.env);
+        TG.haptic('select'); syncSetupUI();
+      };
+    });
+    if ($('btn-setup-back')) $('btn-setup-back').onclick = backToGarage;
+    if ($('btn-setup-go')) $('btn-setup-go').onclick = () => goMatch();
+    if ($('btn-buy-coins')) $('btn-buy-coins').onclick = openCoinsModal;
+    if ($('tune-buy-coins')) $('tune-buy-coins').onclick = openCoinsModal;
+    if ($('btn-buy-stars')) $('btn-buy-stars').onclick = openStarsModal;
+    if ($('btn-quests-open')) $('btn-quests-open').onclick = () => openQuestsModal();
+    document.querySelectorAll('.q-tab').forEach((btn) => {
+      btn.onclick = () => { TG.haptic('select'); openQuestsModal(btn.dataset.qtab); };
+    });
+    if ($('btn-market-open')) $('btn-market-open').onclick = openMarketModal;
+    if ($('btn-bosses-open')) $('btn-bosses-open').onclick = openBossesModal;
+    if ($('bosses-close')) $('bosses-close').onclick = () => $('bosses-modal').classList.add('hidden');
+    if ($('btn-chase-open')) $('btn-chase-open').onclick = openChaseSetup;
+    if ($('chase-setup-close')) $('chase-setup-close').onclick = () => $('chase-setup-modal').classList.add('hidden');
+    if ($('btn-chase-go')) $('btn-chase-go').onclick = startChaseGame;
+    if ($('btn-chres-garage')) $('btn-chres-garage').onclick = () => $('chase-result-modal').classList.add('hidden');
+    if ($('btn-chres-again')) $('btn-chres-again').onclick = () => { $('chase-result-modal').classList.add('hidden'); openChaseSetup(); };
+    if ($('btn-prof-market')) $('btn-prof-market').onclick = openMarketModal;
+    if ($('coins-close')) $('coins-close').onclick = closeCoinsModal;
+    if ($('stars-close')) $('stars-close').onclick = () => $('stars-modal').classList.add('hidden');
+    if ($('quests-close')) $('quests-close').onclick = () => $('quests-modal').classList.add('hidden');
+    if ($('market-close')) $('market-close').onclick = () => $('market-modal').classList.add('hidden');
+    if ($('list-plate-close')) $('list-plate-close').onclick = () => $('list-plate-modal').classList.add('hidden');
+    if ($('btn-list-plate-confirm')) $('btn-list-plate-confirm').onclick = confirmListPlate;
+    document.querySelectorAll('#list-cur-opts .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        listingCur = btn.dataset.cur;
+        document.querySelectorAll('#list-cur-opts .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        $('list-plate-price').value = listingCur === 'crystals' ? '15' : '5000';
+      };
+    });
+    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal'].forEach((id) => {
+      const m = $(id);
+      if (m) m.onclick = (e) => { if (e.target === m) m.classList.add('hidden'); };
+    });
+    document.querySelectorAll('.coin-pack').forEach((btn) => {
+      btn.onclick = () => buyCoinsPack(Number(btn.dataset.c));
+    });
+    const gp = $('garage-profile-btn');
+    if (gp) gp.onclick = () => { TG.haptic('select'); show('profile'); };
+    $('prev-car').onclick = () => switchCar(-1);
+    $('next-car').onclick = () => switchCar(1);
+    $('btn-car-action').onclick = onCarAction;
+    $('btn-race').onclick = openRaceSetup;
+    $('btn-match-back').onclick = backToGarage;
+    $('btn-start-race').onclick = startRace;
+    $('btn-to-garage').onclick = backToGarage;
+    $('btn-again').onclick = () => {
+      if (state.match && state.match.is_boss) { show('garage'); openBossesModal(); }
+      else openRaceSetup();
+    };
+    if ($('btn-plate-box')) $('btn-plate-box').onclick = openPlateBox;
+    if ($('btn-plate-keep')) $('btn-plate-keep').onclick = () => resolvePendingPlate('keep');
+    if ($('btn-plate-sell')) $('btn-plate-sell').onclick = () => resolvePendingPlate('sell');
+    if ($('btn-slot-keep')) $('btn-slot-keep').onclick = () => resolvePendingPlate('keep');
+    if ($('btn-slot-sell')) $('btn-slot-sell').onclick = () => resolvePendingPlate('sell');
+    if ($('btn-slot-close')) $('btn-slot-close').onclick = () => $('plate-roll-modal').classList.add('hidden');
+    document.querySelectorAll('.mkt-tab').forEach((btn) => {
+      btn.onclick = () => {
+        mktState.tab = btn.dataset.mtab;
+        document.querySelectorAll('.mkt-tab').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select'); renderMarketList();
+      };
+    });
+    if ($('mkt-search')) $('mkt-search').oninput = (e) => { mktState.q = e.target.value; renderMarketList(); };
+    if ($('mkt-sort')) $('mkt-sort').onchange = (e) => { mktState.sort = e.target.value; renderMarketList(); };
+    document.querySelectorAll('#mkt-rarity-filters .f-chip').forEach((btn) => {
+      btn.onclick = () => {
+        mktState.rarity = btn.dataset.rar;
+        document.querySelectorAll('#mkt-rarity-filters .f-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select'); renderMarketList();
+      };
+    });
+    document.querySelectorAll('#mkt-cur-filters .f-chip').forEach((btn) => {
+      btn.onclick = () => {
+        mktState.cur = btn.dataset.cur;
+        document.querySelectorAll('#mkt-cur-filters .f-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select'); renderMarketList();
+      };
+    });
+    if ($('btn-mkt-add')) $('btn-mkt-add').onclick = () => {
+      const owned = (state.user && state.user.owned_plates) || [];
+      if (!owned.length) { toast('У тебя пока нет номеров. Открой бокс в Профиле!'); return; }
+      const target = (state.user.plate && owned.includes(state.user.plate)) ? state.user.plate : owned[0];
+      openListPlateModal(target);
+    };
+    if ($('btn-res-duel')) $('btn-res-duel').onclick = () => { if (state.lastGhostId) shareDuel(state.lastGhostId); };
+    if ($('btn-duel-profile')) $('btn-duel-profile').onclick = async () => {
+      try { const d = await API.myDuelGhost(); shareDuel(d.ghost_id); } catch (e) { toast(e.message); }
+    };
+    const getRefLink = () => `https://t.me/${(state.user && state.user.bot_username) || 'ColodkaProductionRacebot'}?start=ref_${state.user ? state.user.telegram_id : 0}`;
+    if ($('btn-ref-share')) $('btn-ref-share').onclick = () => shareTelegramLink(getRefLink(), '🚗 Гоняйся на Жигулях, Приоре и КАМАЗе в «Драг на районе»! Заходи по моей ссылке и получи +5 💎 и +1 000 ₽!');
+    if ($('btn-ref-copy')) $('btn-ref-copy').onclick = () => copyText(getRefLink(), 'Реферальная ссылка скопирована!');
+
+    // Скрытый жест разработчика: 7 быстрых тапов по месту в профиле
+    let secretTaps = 0, secretTimer = null;
+    const rankEl = $('prof-rank');
+    if (rankEl) rankEl.onclick = async () => {
+      secretTaps++;
+      clearTimeout(secretTimer);
+      secretTimer = setTimeout(() => { secretTaps = 0; }, 1400);
+      if (secretTaps >= 7) {
+        secretTaps = 0;
+        const code = prompt('Ключ:');
+        if (!code) return;
+        try {
+          const r = await API.claimDev(code, 100);
+          state.user = r.user; renderUser();
+          loadProfile();
+          API.garage().then(applyGarage).catch(() => {});
+          toast('🔥 Промокод активирован! Макс. уровень, монеты и кристаллы!', 4000);
+        } catch (_) {}
+      }
+    };
+
+    const st = $('sound-toggle');
+    st.textContent = EngineAudio.enabled ? '🔊' : '🔇';
+    st.onclick = () => { st.textContent = EngineAudio.toggle() ? '🔊' : '🔇'; };
+    // свайп по гаражу
+    let sx = null;
+    const stage = $('garage-canvas');
+    stage.addEventListener('pointerdown', (e) => { sx = e.clientX; });
+    stage.addEventListener('pointerup', (e) => { if (sx != null && Math.abs(e.clientX - sx) > 40) switchCar(e.clientX < sx ? 1 : -1); sx = null; });
+    window.addEventListener('resize', () => requestAnimationFrame(drawGarage));
+
+    const qs = new URLSearchParams(window.location.search);
+    const tgStart = (TG.wa && TG.wa.initDataUnsafe && TG.wa.initDataUnsafe.start_param) || '';
+    const startParam = tgStart || (qs.get('duel') ? `duel_${qs.get('duel')}` : (qs.get('ref') ? `ref_${qs.get('ref')}` : ''));
+
+    let duelId = null;
+    try {
+      const authRes = await API.auth(startParam);
+      if (authRes.ref_awarded) toast('🎁 Бонус по приглашению: +5 💎 и +1 000 ₽!', 4000);
+      if (authRes.duel_ghost_id) duelId = authRes.duel_ghost_id;
+      applyGarage(await API.garage());
+    } catch (e) {
+      toast('Нет связи с сервером: ' + e.message, 6000);
+    }
+    show('garage');
+    if (duelId) goMatch(duelId);
+    // Фоновая авто-синхронизация с сервером/админкой каждые 7 сек + при возврате в окно
+    setInterval(syncGarage, 7000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) syncGarage(); });
+    window.addEventListener('focus', syncGarage);
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

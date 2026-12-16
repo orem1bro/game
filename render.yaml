@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: drag-na-rayone
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m backend.main
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        value: ColodkaProductionRacebot
+      - key: WEBAPP_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DEV_MODE
+        value: "false"
+      - key: RUN_BOT
+        value: "true"
+      - key: DEV_SECRET_CODE
+        value: "колодка777"

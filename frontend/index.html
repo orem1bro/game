@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Драг на районе</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="css/style.css?v=22">
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== ГАРАЖ ===== -->
+  <section id="screen-garage" class="screen has-nav active">
+    <header class="topbar">
+      <div class="profile" id="garage-profile-btn">
+        <div class="avatar" id="player-avatar"></div>
+        <div>
+          <div class="pname" id="player-name">...</div>
+          <div class="prating"><span class="lvl-pill" id="player-level">Ур. 1</span> 🏆 <span id="player-rating">0</span> <span id="player-streak" class="streak-pill hidden">🔥 0</span></div>
+        </div>
+      </div>
+      <div class="currencies">
+        <button class="balance clickable" id="btn-buy-coins"><span id="player-balance">0</span> ₽ <i class="plus">+</i></button>
+        <button class="crystals clickable" id="btn-buy-stars">💎 <span id="player-crystals">0</span> <i class="plus blue">+</i></button>
+      </div>
+    </header>
+
+    <div class="garage-quickbar">
+      <button class="qbar-btn" id="btn-quests-open">📋 Задания <i class="q-dot hidden" id="q-badge"></i></button>
+      <button class="qbar-btn" id="btn-market-open">🏪 Рынок</button>
+      <button class="qbar-btn boss" id="btn-bosses-open">👑 Боссы <span class="boss-prog" id="boss-prog">0/10</span></button>
+      <button class="qbar-btn icon" id="sound-toggle">🔊</button>
+    </div>
+
+    <div class="garage-stage">
+      <canvas id="garage-canvas"></canvas>
+      <button class="arrow left" id="prev-car">‹</button>
+      <button class="arrow right" id="next-car">›</button>
+    </div>
+
+    <div class="car-card">
+      <div class="car-title">
+        <h2 id="car-name">—</h2>
+        <span class="badge" id="car-class">D</span>
+      </div>
+      <p class="car-desc" id="car-desc"></p>
+      <div class="stats">
+        <div class="stat"><span>Мощность</span><div class="bar"><i id="st-power"></i></div><b id="sv-power"></b></div>
+        <div class="stat"><span>Вес</span><div class="bar"><i id="st-weight"></i></div><b id="sv-weight"></b></div>
+        <div class="stat"><span>Зацеп</span><div class="bar"><i id="st-grip"></i></div><b id="sv-grip"></b></div>
+        <div class="stat"><span>Передачи</span><div class="bar"><i id="st-gears"></i></div><b id="sv-gears"></b></div>
+      </div>
+      <div class="best" id="car-best"></div>
+    </div>
+
+    <div class="actions">
+      <button class="btn secondary" id="btn-car-action">Выбрать</button>
+      <button class="btn primary" id="btn-race">В ЗАЕЗД 🏁</button>
+    </div>
+  </section>
+
+  <!-- ===== ТЮНИНГ ===== -->
+  <section id="screen-tuning" class="screen has-nav">
+    <header class="sub-header">
+      <h2 id="tune-car-title">🔧 Тюнинг</h2>
+      <button class="balance clickable" id="tune-buy-coins"><span id="tune-balance">0</span> ₽ <i class="plus">+</i></button>
+    </header>
+    <div class="tune-preview">
+      <canvas id="tune-canvas"></canvas>
+    </div>
+    <div class="tune-tabs three">
+      <button class="tune-tab active" data-sub="stages">⚙️ Железо</button>
+      <button class="tune-tab" data-sub="setup">🎛️ Настройка</button>
+      <button class="tune-tab" data-sub="options">🎨 Вид</button>
+    </div>
+    <div class="scroll-list" id="tune-list"></div>
+  </section>
+
+  <!-- ===== ТОП ===== -->
+  <section id="screen-top" class="screen has-nav">
+    <header class="sub-header">
+      <h2>🏆 Топ гонщиков</h2>
+      <span class="sub-meta" id="top-my-place"></span>
+    </header>
+    <div class="scroll-list" id="top-list">
+      <div class="empty-msg">Загрузка…</div>
+    </div>
+    <div class="top-me-bar hidden" id="top-me-bar"></div>
+  </section>
+
+  <!-- ===== ПРОФИЛЬ ===== -->
+  <section id="screen-profile" class="screen has-nav">
+    <div class="profile-scroll">
+      <div class="profile-hero">
+        <div class="avatar big" id="prof-avatar"></div>
+        <div class="prof-info">
+          <div class="prof-name" id="prof-name">—</div>
+          <div class="prof-user" id="prof-username"></div>
+          <div class="prof-rank" id="prof-rank">Место #—</div>
+        </div>
+      </div>
+
+      <div class="prof-level-card">
+        <div class="prof-lvl-head">
+          <b id="prof-level-txt">⭐ Уровень 1</b>
+          <span id="prof-lvl-mult">Награда в гонках: ×1.00</span>
+        </div>
+        <div class="bar"><i id="prof-xp-bar"></i></div>
+        <div class="muted-sm" id="prof-xp-txt">0 / 120 XP</div>
+      </div>
+
+      <div class="prof-grid">
+        <div class="prof-tile"><span>Баланс</span><b class="money" id="prof-balance">0 ₽</b></div>
+        <div class="prof-tile"><span>Кристаллы</span><b class="cryst" id="prof-crystals">0 💎</b></div>
+        <div class="prof-tile"><span>Рейтинг</span><b id="prof-rating">0 🏆</b></div>
+        <div class="prof-tile"><span>Серия побед</span><b id="prof-streak">🔥 0</b></div>
+        <div class="prof-tile"><span>Побед / Заездов</span><b id="prof-races">0 / 0</b></div>
+        <div class="prof-tile"><span>Винрейт</span><b id="prof-winrate">—</b></div>
+        <div class="prof-tile wide"><span>Лучшее время</span><b class="teal" id="prof-best">—</b></div>
+      </div>
+
+      <!-- Бокс номеров РФ -->
+      <div class="prof-box">
+        <div class="prof-box-head">
+          <div>
+            <h3>🔢 Номера РФ (<span id="prof-plates-cnt">0</span>/3)</h3>
+            <p class="muted-sm">Полный рандом · Эпик +5к ₽ · Легенда +10к ₽</p>
+          </div>
+          <div class="btn-row-tight">
+            <button class="tune-buy market-btn" id="btn-prof-market">🏪</button>
+            <button class="tune-buy cryst-btn" id="btn-plate-box">🎁 10 💎</button>
+          </div>
+        </div>
+        <div id="prof-pending-box" class="pending-plate-box hidden">
+          <div id="prof-plate-drop" class="plate-drop"></div>
+          <div id="prof-pending-plate" class="plate-slot"></div>
+          <div class="btn-row">
+            <button class="btn primary sm" id="btn-plate-keep">✅ Оставить</button>
+            <button class="btn secondary sm" id="btn-plate-sell">💰 Продать (+200 ₽)</button>
+          </div>
+        </div>
+        <div id="prof-active-plate" class="plate-slot"></div>
+        <div id="prof-plates" class="plates-grid"></div>
+      </div>
+
+      <!-- Рефералы и дуэль -->
+      <div class="prof-box">
+        <div class="prof-box-head">
+          <div>
+            <h3>👥 Друзья и Дуэли</h3>
+            <p class="muted-sm">+20 💎 за каждого друга · приглашено: <b id="prof-refs">0</b></p>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn secondary sm" id="btn-ref-share">📨 Пригласить (+20 💎)</button>
+          <button class="btn secondary sm" id="btn-ref-copy">📋 Ссылка</button>
+        </div>
+        <button class="btn primary sm full" id="btn-duel-profile">⚔️ Вызвать друга на дуэль</button>
+      </div>
+
+      <h3 class="section-title">Мои машины</h3>
+      <div class="owned-list" id="prof-cars"></div>
+    </div>
+  </section>
+
+  <!-- ===== ПОДБОР СОПЕРНИКА ===== -->
+  <section id="screen-match" class="screen">
+    <div class="match-setup hidden" id="match-setup">
+      <div class="setup-box">
+        <h2>🏁 Настройка заезда</h2>
+        <div class="setup-group">
+          <div class="setup-label">Дистанция</div>
+          <div class="setup-opts" id="setup-dist">
+            <button class="setup-opt active" data-dist="402"><b>402 м</b><span>1/4 мили</span></button>
+            <button class="setup-opt" data-dist="800"><b>800 м</b><span>1/2 мили · +35% ₽</span></button>
+          </div>
+        </div>
+        <div class="setup-group">
+          <div class="setup-label">Локация</div>
+          <div class="setup-opts maps" id="setup-env">
+            <button class="setup-opt active" data-env="city"><b>🏢</b><span>Район</span></button>
+            <button class="setup-opt" data-env="industrial"><b>🏭</b><span>Промзона</span></button>
+            <button class="setup-opt" data-env="highway"><b>🌲</b><span>Трасса</span></button>
+            <button class="setup-opt" data-env="bridge"><b>🌉</b><span>Мост</span></button>
+            <button class="setup-opt" data-env="airport"><b>✈️</b><span>Аэродром</span></button>
+            <button class="setup-opt" data-env="village"><b>🏡</b><span>Деревня</span></button>
+            <button class="setup-opt" data-env="moscow"><b>🏙️</b><span>Сити</span></button>
+          </div>
+        </div>
+        <p class="setup-note">🎲 Погода и время суток выпадают случайно перед заездом</p>
+        <button class="btn chase-mode-btn full" id="btn-chase-open">🚓 ПОГОНЯ ОТ ДПС · Ставки ×1–×5</button>
+        <div class="actions">
+          <button class="btn secondary" id="btn-setup-back">Назад</button>
+          <button class="btn primary" id="btn-setup-go">НАЙТИ СОПЕРНИКА 🔍</button>
+        </div>
+      </div>
+    </div>
+    <div class="match-searching hidden" id="match-searching">
+      <div class="spinner"></div>
+      <p>Ищем соперника на районе…</p>
+    </div>
+    <div class="match-found hidden" id="match-found">
+      <div class="match-body">
+        <div class="vs-card me">
+          <div class="avatar" id="vs-me-avatar"></div>
+          <div class="vs-name" id="vs-me-name"></div>
+          <div class="vs-rating" id="vs-me-rating"></div>
+          <div class="vs-plate" id="vs-me-plate"></div>
+          <canvas class="vs-car" id="vs-me-car"></canvas>
+          <div class="vs-carname" id="vs-me-carname"></div>
+        </div>
+        <div class="vs-label" id="vs-label">VS</div>
+        <div class="vs-meta" id="vs-meta"></div>
+        <div class="vs-card opp">
+          <div class="avatar" id="vs-opp-avatar"></div>
+          <div class="vs-name" id="vs-opp-name"></div>
+          <div class="vs-rating" id="vs-opp-rating"></div>
+          <div class="vs-plate" id="vs-opp-plate"></div>
+          <canvas class="vs-car" id="vs-opp-car"></canvas>
+          <div class="vs-carname" id="vs-opp-carname"></div>
+          <div class="vs-time" id="vs-opp-time"></div>
+        </div>
+        <div class="hint">До старта держи обороты в <b class="teal">бирюзовой</b> зоне.<br>
+          Переключайся в <b class="green">зелёной</b> — получишь буст!</div>
+      </div>
+      <div class="actions">
+        <button class="btn secondary" id="btn-match-back">Назад</button>
+        <button class="btn primary" id="btn-start-race">ПОЕХАЛИ!</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== ЗАЕЗД ===== -->
+  <section id="screen-race" class="screen">
+    <canvas id="race-canvas"></canvas>
+    <button class="ctl sgu hidden" id="btn-sgu">🚨 СГУ</button>
+    <div class="race-controls">
+      <div class="gear-buttons">
+        <button class="ctl gear" id="btn-gear-up">+</button>
+        <button class="ctl gear" id="btn-gear-down">−</button>
+      </div>
+      <div class="right-pedals">
+        <button class="ctl nitro hidden" id="btn-nitro"><span>NITRO</span></button>
+        <button class="ctl gas" id="btn-gas"><span>ГАЗ</span></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== ПОГОНЯ ОТ ДПС ===== -->
+  <section id="screen-chase" class="screen">
+    <canvas id="chase-canvas"></canvas>
+    <button class="ctl sgu chase-sgu hidden" id="btn-chase-sgu">🚨 СГУ</button>
+    <div class="chase-controls">
+      <button class="ctl chase-escape" id="btn-chase-escape" disabled><b>🏃 УЙТИ</b><span>проедь 120 м</span></button>
+      <div class="lane-buttons">
+        <button class="ctl lane-btn" id="btn-lane-up">▲</button>
+        <button class="ctl lane-btn" id="btn-lane-down">▼</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== РЕЗУЛЬТАТ ===== -->
+  <section id="screen-result" class="screen">
+    <div class="result-box">
+      <h1 id="res-title">ПОБЕДА!</h1>
+      <div class="res-sub" id="res-sub"></div>
+      <div class="res-times">
+        <div><span>Ты</span><b id="res-my-time">—</b></div>
+        <div><span id="res-opp-name">Соперник</span><b id="res-opp-time">—</b></div>
+      </div>
+      <div class="res-stats">
+        <div>Скорость на финише<b id="res-trap">—</b></div>
+        <div>Идеальных переключений<b id="res-perfect">0</b></div>
+        <div>Старт<b id="res-launch">—</b></div>
+        <div>Серия побед<b id="res-streak">—</b></div>
+        <div>Опыт<b class="teal" id="res-xp">+0 XP</b></div>
+      </div>
+      <div class="res-rewards">
+        <div class="reward money" id="res-money">+0 ₽</div>
+        <div class="reward cryst hidden" id="res-crystals">+5 💎</div>
+        <div class="reward rating" id="res-rating">+0 🏆</div>
+      </div>
+      <div class="res-pb hidden" id="res-lvlup">⭐ НОВЫЙ УРОВЕНЬ!</div>
+      <div class="res-pb hidden" id="res-pb">🔥 Личный рекорд!</div>
+      <button class="btn secondary sm full hidden" id="btn-res-duel">⚔️ Вызвать друга на этот заезд</button>
+      <div class="actions">
+        <button class="btn secondary" id="btn-to-garage">В гараж</button>
+        <button class="btn primary" id="btn-again">Ещё заезд</button>
+      </div>
+    </div>
+  </section>
+  <!-- ===== НИЖНЯЯ НАВИГАЦИЯ ===== -->
+  <nav id="bottom-nav" class="bottom-nav">
+    <button class="nav-btn active" data-tab="garage"><span>🚗</span><b>Гараж</b></button>
+    <button class="nav-btn" data-tab="tuning"><span>🔧</span><b>Тюнинг</b></button>
+    <button class="nav-btn" data-tab="top"><span>🏆</span><b>Топ</b></button>
+    <button class="nav-btn" data-tab="profile"><span>👤</span><b>Профиль</b></button>
+  </nav>
+</div>
+
+<div id="coins-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>💰 Обмен кристаллов</h3>
+      <button class="modal-close" id="coins-close">✕</button>
+    </div>
+    <p class="muted-sm">У вас: <b class="cryst" id="modal-crystals">0 💎</b> · курс 10 💎 = 2 000 ₽</p>
+    <div class="coins-grid">
+      <button class="coin-pack" data-c="10"><b>+2 000 ₽</b><span>10 💎</span></button>
+      <button class="coin-pack" data-c="30"><b>+6 000 ₽</b><span>30 💎</span></button>
+      <button class="coin-pack" data-c="50"><b>+10 000 ₽</b><span>50 💎</span></button>
+      <button class="coin-pack" data-c="100"><b>+20 000 ₽</b><span>100 💎</span></button>
+    </div>
+  </div>
+</div>
+
+<div id="stars-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>⭐ Купить кристаллы</h3>
+      <button class="modal-close" id="stars-close">✕</button>
+    </div>
+    <p class="muted-sm">Оплата через Telegram Stars · 10 ⭐ = 20 💎 + скидки на пакеты</p>
+    <div class="stars-list" id="stars-list"></div>
+  </div>
+</div>
+
+<div id="quests-modal" class="modal hidden">
+  <div class="modal-card market-modal-card">
+    <div class="modal-head">
+      <h3>📋 Задания и Ачивки</h3>
+      <button class="modal-close" id="quests-close">✕</button>
+    </div>
+    <div class="q-tabs">
+      <button class="q-tab active" data-qtab="daily">📋 Ежедневные <i class="q-dot hidden" id="q-tab-daily-dot"></i></button>
+      <button class="q-tab" data-qtab="ach">🏅 Ачивки <i class="q-dot hidden" id="q-tab-ach-dot"></i></button>
+    </div>
+    <p class="muted-sm" id="quests-subtitle">Обновляются каждый день · награда 1, 2 и 3 💎</p>
+    <div class="quests-list" id="quests-list"></div>
+  </div>
+</div>
+
+<div id="plate-roll-modal" class="modal hidden">
+  <div class="modal-card slot-card" id="slot-card">
+    <div class="slot-title">🎰 Бокс номеров РФ</div>
+    <div class="slot-plate">
+      <div class="slot-main">
+        <span class="reel letter" id="reel-0">А</span>
+        <span class="reel digit" id="reel-1">7</span>
+        <span class="reel digit" id="reel-2">7</span>
+        <span class="reel digit" id="reel-3">7</span>
+        <span class="reel letter" id="reel-4">А</span>
+        <span class="reel letter" id="reel-5">А</span>
+      </div>
+      <div class="slot-reg-wrap">
+        <span class="reel reg" id="reel-6">77</span>
+        <span class="slot-rus">RUS<i class="p-flag"></i></span>
+      </div>
+    </div>
+    <div class="slot-status" id="slot-status">Крутим барабан…</div>
+    <div class="btn-row hidden" id="slot-actions" style="width:100%">
+      <button class="btn primary sm" id="btn-slot-keep">✅ Оставить</button>
+      <button class="btn secondary sm" id="btn-slot-sell">💰 Продать (+200 ₽)</button>
+    </div>
+    <button class="btn secondary sm full hidden" id="btn-slot-close">Закрыть (решить позже)</button>
+  </div>
+</div>
+
+<div id="market-modal" class="modal hidden">
+  <div class="modal-card market-modal-card">
+    <div class="modal-head">
+      <h3>🏪 Торговая площадка</h3>
+      <button class="modal-close" id="market-close">✕</button>
+    </div>
+    <div class="mkt-tabs">
+      <button class="mkt-tab active" data-mtab="all">🛒 Все лоты</button>
+      <button class="mkt-tab" data-mtab="mine">📦 Мои</button>
+      <button class="mkt-add-btn" id="btn-mkt-add">+ Выставить</button>
+    </div>
+    <div class="mkt-search-row">
+      <input type="text" id="mkt-search" class="mkt-search" placeholder="🔍 Поиск: 777, АМР, 99…">
+      <select id="mkt-sort" class="mkt-sort">
+        <option value="new">Новые</option>
+        <option value="cheap">Дешевле</option>
+        <option value="expensive">Дороже</option>
+        <option value="rare">Редкие</option>
+      </select>
+    </div>
+    <div class="mkt-filters" id="mkt-rarity-filters">
+      <button class="f-chip active" data-rar="all">Все</button>
+      <button class="f-chip rar-legendary" data-rar="legendary">🔥 Легенда</button>
+      <button class="f-chip rar-epic" data-rar="epic">Эпик</button>
+      <button class="f-chip rar-rare" data-rar="rare">Редкий</button>
+      <button class="f-chip" data-rar="common">Обычный</button>
+    </div>
+    <div class="mkt-filters" id="mkt-cur-filters">
+      <button class="f-chip active" data-cur="all">Любая валюта</button>
+      <button class="f-chip" data-cur="rub">₽ Рубли</button>
+      <button class="f-chip" data-cur="crystals">💎 Кристаллы</button>
+    </div>
+    <div class="mkt-count"><span id="mkt-found-cnt">Найдено: 0</span><span>Срок 3 дня · Комиссия 5%</span></div>
+    <div class="market-list" id="market-list"></div>
+  </div>
+</div>
+
+<div id="list-plate-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>🏪 Выставить номер</h3>
+      <button class="modal-close" id="list-plate-close">✕</button>
+    </div>
+    <div id="list-plate-preview" class="plate-slot"></div>
+    <div class="setup-opts" id="list-cur-opts">
+      <button class="setup-opt active" data-cur="rub"><b>₽ Рубли</b><span>от 500 ₽</span></button>
+      <button class="setup-opt" data-cur="crystals"><b>💎 Кристаллы</b><span>от 5 💎</span></button>
+    </div>
+    <input type="number" id="list-plate-price" class="text-input" placeholder="Укажите цену" min="5" value="5000">
+    <button class="btn primary sm full" id="btn-list-plate-confirm">Выставить на рынок</button>
+  </div>
+</div>
+
+<div id="bosses-modal" class="modal hidden">
+  <div class="modal-card market-modal-card boss-modal-card">
+    <div class="modal-head">
+      <h3>👑 Битва с боссами</h3>
+      <button class="modal-close" id="bosses-close">✕</button>
+    </div>
+    <p class="muted-sm">10 боссов от района до Сити · <b class="cryst">+5 💎</b> за первую победу над каждым (<span id="bosses-counter">0/10</span>)</p>
+    <div class="bosses-list" id="bosses-list"></div>
+  </div>
+</div>
+
+<div id="chase-setup-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>🚓 Погоня от ДПС</h3>
+      <button class="modal-close" id="chase-setup-close">✕</button>
+    </div>
+    <p class="muted-sm">Бесконечная погоня на автогазе! Объезжай трафик, мусор и шипы стрелками <b>▲ / ▼</b>. Успей нажать <b>🏃 УЙТИ</b> — умножишь ставку на звёзды (1★=×1 … 5★=×5)! Разобьёшься — ставка сгорит.</p>
+    <div class="slider-wrap">
+      <div class="slider-val-row">
+        <span>Ставка (до 10% баланса, макс. 50 000 ₽)</span>
+        <b id="chase-bet-val">0 ₽</b>
+      </div>
+      <input type="range" class="slider-input" id="chase-bet-slider" min="0" max="0" step="100" value="0">
+      <div class="slider-scale">
+        <span>0 ₽ (без риска)</span>
+        <span id="chase-bet-max">0 ₽</span>
+      </div>
+      <div class="slider-effect" id="chase-bet-preview">На 5★ можно забрать ×5 от ставки!</div>
+    </div>
+    <button class="btn primary sm full" id="btn-chase-go">🚨 ПОГНАЛИ!</button>
+  </div>
+</div>
+
+<div id="chase-result-modal" class="modal hidden">
+  <div class="modal-card" style="text-align:center">
+    <h2 id="chres-title" style="font-size:26px">🏃 ТЫ УШЁЛ ОТ ДПС!</h2>
+    <p class="muted-sm" id="chres-sub"></p>
+    <div class="res-stats" style="text-align:left">
+      <div>Уровень розыска<b id="chres-stars">★</b></div>
+      <div>Дистанция<b id="chres-dist">0 м</b></div>
+      <div>Ставка<b id="chres-bet">0 ₽</b></div>
+      <div>Выплата<b class="green" id="chres-payout">+0 ₽</b></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn secondary sm" id="btn-chres-garage">В гараж</button>
+      <button class="btn primary sm" id="btn-chres-again">🚓 Ещё погоню</button>
+    </div>
+  </div>
+</div>
+
+<div id="rotate-overlay" class="rotate-overlay">
+  <div class="rotate-card">
+    <div class="rotate-ico">📱</div>
+    <b>Поверни телефон вертикально</b>
+    <span>Игра работает только в вертикальном режиме</span>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="js/telegram.js?v=22"></script>
+<script src="js/api.js?v=17"></script>
+<script src="js/physics.js?v=17"></script>
+<script src="js/cars.js?v=20"></script>
+<script src="js/audio.js?v=17"></script>
+<script src="js/race.js?v=17"></script>
+<script src="js/chase.js?v=23"></script>
+<script src="js/app.js?v=20"></script>
+</body>
+</html>

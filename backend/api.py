@@ -1,0 +1,1244 @@
+"""REST API игры."""
+import hmac
+import random
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .auth import apply_referral, get_current_user
+from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MAX_LEVEL,
+                     MAX_OWNED_PLATES, PLATE_BOX_PRICE, PLATE_SELL_PRICE, REF_BONUS_CRYSTALS,
+                     START_RATING)
+from .database import get_session
+from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, BOSSES, BOSSES_BY_ID, CHASE_BET_PCT,
+                         CHASE_MAX_BET, STAR_PACKS, TUNING_CATALOG, adaptive_bot_run, apply_tuning,
+                         boss_run, chase_payout, chase_stars_for_distance, elo_delta,
+                         generate_daily_quests, level_multiplier, level_progress, max_level_xp,
+                         normalize_ach, normalize_tuning, plate_rarity_from_str, race_reward,
+                         race_xp, roll_plate, scaled_tune_price, streak_multiplier,
+                         unlock_achievements, update_quests_progress, validate_telemetry)
+from .models import Car, ChaseSession, DailyQuests, Match, PlateListing, RaceGhost, User, UserCar
+from .seed import car_dict
+
+router = APIRouter(prefix="/api")
+
+
+# ---------- Schemas ----------
+class AuthIn(BaseModel):
+    start_param: str | None = None
+
+
+class CarIn(BaseModel):
+    car_id: int
+
+
+class TuneIn(BaseModel):
+    car_id: int
+    part: str
+    value: str | None = None
+
+
+class FindOpponentIn(BaseModel):
+    distance: int = 402
+    duel_ghost_id: int | None = None
+
+
+class BuyCoinsIn(BaseModel):
+    crystals: int = Field(default=10, ge=10, le=1000)
+
+
+class PlateIn(BaseModel):
+    plate: str | None = None
+
+
+class ResolvePlateIn(BaseModel):
+    action: str  # "keep" | "sell"
+
+
+class DevClaimIn(BaseModel):
+    code: str
+    amount: int = Field(default=100, ge=1, le=10000)
+
+
+class MarketListIn(BaseModel):
+    plate: str
+    currency: str = "rub"  # "rub" | "crystals"
+    price: int = Field(gt=0)
+
+
+class ListingIdIn(BaseModel):
+    listing_id: int
+
+
+class QuestClaimIn(BaseModel):
+    quest_id: str
+
+
+class StarInvoiceIn(BaseModel):
+    pack_id: str
+
+
+class BossChallengeIn(BaseModel):
+    boss_id: int
+
+
+class SwapEngineIn(BaseModel):
+    car_id: int
+    donor_car_id: int
+
+
+class AchClaimIn(BaseModel):
+    ach_id: str
+
+
+class ChaseStartIn(BaseModel):
+    bet: int = Field(default=0, ge=0, le=CHASE_MAX_BET)
+
+
+class ChaseFinishIn(BaseModel):
+    session_id: int
+    escaped: bool = False
+    distance: int = Field(default=0, ge=0, le=200000)
+
+
+class SaveRaceIn(BaseModel):
+    match_id: int
+    finished: bool = True
+    finish_time: float | None = Field(default=None, gt=0, lt=180)
+    telemetry: list[list[float]] | None = None
+    perfect_shifts: int = Field(default=0, ge=0, le=30)
+    perfect_launch: bool = False
+    rare_events: list[str] = Field(default_factory=list)
+    trap_kmh: float = 0.0
+
+
+MARKET_TTL_DAYS = 3
+MARKET_TTL_SEC = MARKET_TTL_DAYS * 86400
+
+
+# ---------- Helpers ----------
+async def owned_ids(s: AsyncSession, user_id: int) -> list[int]:
+    return list((await s.scalars(select(UserCar.car_id).where(UserCar.user_id == user_id))).all())
+
+
+def _today_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+async def get_or_create_quests(s: AsyncSession, user_id: int) -> DailyQuests:
+    day = _today_str()
+    dq = await s.scalar(select(DailyQuests).where(DailyQuests.user_id == user_id, DailyQuests.day == day))
+    if dq is None:
+        dq = DailyQuests(user_id=user_id, day=day, quests=generate_daily_quests(user_id, day))
+        s.add(dq)
+        await s.flush()
+    return dq
+
+
+async def apply_tuning_db(s: AsyncSession, car: Car, tuning: dict | None, cars_map: dict[int, Car] | None = None) -> dict:
+    t = normalize_tuning(tuning)
+    eng_car = None
+    ecid = t.get("engine_car_id")
+    if ecid and ecid != car.id:
+        c_obj = cars_map.get(ecid) if cars_map else await s.get(Car, ecid)
+        if c_obj:
+            eng_car = car_dict(c_obj)
+    return apply_tuning(car_dict(car), t, engine_car=eng_car)
+
+
+async def cleanup_expired_listings(s: AsyncSession) -> int:
+    """Удаляет лоты на торговой площадке, которые висят дольше 3 дней."""
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=MARKET_TTL_DAYS)
+    expired = (await s.scalars(select(PlateListing).where(PlateListing.created_at < cutoff))).all()
+    if not expired:
+        return 0
+    for lst in expired:
+        seller = await s.get(User, lst.seller_id)
+        if seller:
+            owned = list(seller.owned_plates or [])
+            if len(owned) < MAX_OWNED_PLATES and lst.plate not in owned:
+                owned.append(lst.plate)
+                seller.owned_plates = owned
+                if not seller.plate:
+                    seller.plate = lst.plate
+        await s.delete(lst)
+    await s.flush()
+    return len(expired)
+
+
+async def user_payload(s: AsyncSession, u: User) -> dict:
+    lvl, xp_in, xp_need = level_progress(u.xp or 0, MAX_LEVEL)
+    if (u.level or 1) != lvl:
+        u.level = lvl
+    dq = await get_or_create_quests(s, u.telegram_id)
+    ready_q = sum(1 for q in (dq.quests or []) if not q.get("claimed") and q.get("progress", 0) >= q.get("target", 1))
+    ach = normalize_ach(u.achievements)
+    ready_a = sum(1 for aid in ach["unlocked"] if aid not in ach["claimed"])
+    return {
+        "telegram_id": u.telegram_id, "username": u.username, "first_name": u.first_name,
+        "photo_url": u.photo_url, "balance": u.balance, "crystals": u.crystals or 0,
+        "xp": u.xp or 0, "level": lvl, "xp_in_level": xp_in, "xp_to_next": xp_need,
+        "max_level": MAX_LEVEL, "level_mult": level_multiplier(lvl),
+        "rating": u.rating, "selected_car_id": u.selected_car_id,
+        "races": u.races, "wins": u.wins,
+        "win_streak": u.win_streak or 0, "best_streak": u.best_streak or 0,
+        "plate": u.plate, "pending_plate": u.pending_plate,
+        "owned_plates": list(u.owned_plates or []),
+        "max_plates": MAX_OWNED_PLATES, "plate_sell_price": PLATE_SELL_PRICE,
+        "referrals_count": u.referrals_count or 0,
+        "bosses_defeated": list(u.bosses_defeated or []),
+        "bosses_count": len(u.bosses_defeated or []),
+        "bosses_total": len(BOSSES),
+        "quests_ready": ready_q,
+        "achievements_ready": ready_a,
+        "star_packs": STAR_PACKS,
+        "bot_username": BOT_USERNAME,
+        "plate_box_price": PLATE_BOX_PRICE,
+        "ref_bonus": REF_BONUS_CRYSTALS,
+        "owned_car_ids": await owned_ids(s, u.telegram_id),
+    }
+
+
+async def garage_payload(s: AsyncSession, u: User) -> dict:
+    cars = (await s.scalars(
+        select(Car).order_by((Car.min_rating > 0).asc(), Car.min_rating.asc(), Car.min_level.asc(), Car.price.asc(), Car.id.asc())
+    )).all()
+    cars_map = {c.id: c for c in cars}
+    user_cars = (await s.scalars(select(UserCar).where(UserCar.user_id == u.telegram_id))).all()
+    owned_map = {uc.car_id: normalize_tuning(uc.tuning) for uc in user_cars}
+    best = dict((await s.execute(
+        select(RaceGhost.car_id, func.min(RaceGhost.finish_time))
+        .where(RaceGhost.user_id == u.telegram_id).group_by(RaceGhost.car_id))).all())
+    out_cars = []
+    for c in cars:
+        t = owned_map.get(c.id)
+        eng_car = None
+        if t and t.get("engine_car_id") and t["engine_car_id"] != c.id:
+            ec = cars_map.get(t["engine_car_id"])
+            if ec:
+                eng_car = car_dict(ec)
+        out_cars.append({
+            **apply_tuning(car_dict(c), t, engine_car=eng_car),
+            "owned": c.id in owned_map, "best_time": best.get(c.id),
+        })
+    return {
+        "user": await user_payload(s, u),
+        "cars": out_cars,
+        "tuning_catalog": TUNING_CATALOG,
+    }
+
+
+# ---------- Endpoints ----------
+@router.post("/auth")
+async def auth(body: AuthIn | None = None, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    sp = (body.start_param if body else None) or ""
+    ref_awarded = False
+    duel_ghost_id = None
+    if sp.startswith("ref_"):
+        try:
+            ref_awarded = bool(await apply_referral(s, user, int(sp[4:])))
+        except ValueError:
+            pass
+    elif sp.startswith("duel_"):
+        try:
+            duel_ghost_id = int(sp[5:])
+        except ValueError:
+            pass
+    return {"user": await user_payload(s, user), "ref_awarded": ref_awarded, "duel_ghost_id": duel_ghost_id}
+
+
+@router.get("/garage")
+async def garage(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    return await garage_payload(s, user)
+
+
+@router.get("/profile")
+async def profile(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    place = (await s.scalar(
+        select(func.count()).select_from(User)
+        .where(User.is_bot.is_(False), User.rating > user.rating)
+    ) or 0) + 1
+    total_players = await s.scalar(
+        select(func.count()).select_from(User).where(User.is_bot.is_(False))
+    ) or 1
+    best_time = await s.scalar(
+        select(func.min(RaceGhost.finish_time)).where(RaceGhost.user_id == user.telegram_id)
+    )
+    owned = set(await owned_ids(s, user.telegram_id))
+    cars = (await s.scalars(select(Car).where(Car.id.in_(owned)).order_by(Car.price, Car.id))).all() if owned else []
+    best_by_car = dict((await s.execute(
+        select(RaceGhost.car_id, func.min(RaceGhost.finish_time))
+        .where(RaceGhost.user_id == user.telegram_id).group_by(RaceGhost.car_id)
+    )).all())
+    return {
+        "user": await user_payload(s, user),
+        "place": place,
+        "total_players": total_players,
+        "best_time": best_time,
+        "owned_cars": [
+            {"id": c.id, "code": c.code, "name": c.name, "car_class": c.car_class,
+             "power": c.power, "best_time": best_by_car.get(c.id),
+             "selected": c.id == user.selected_car_id}
+            for c in cars
+        ],
+    }
+
+
+@router.get("/top")
+async def top(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    rows = (await s.execute(
+        select(User, Car.name).outerjoin(Car, Car.id == User.selected_car_id)
+        .where(User.is_bot.is_(False))
+        .order_by(User.rating.desc(), User.wins.desc(), User.telegram_id.asc())
+        .limit(20)
+    )).all()
+    my_place = (await s.scalar(
+        select(func.count()).select_from(User)
+        .where(User.is_bot.is_(False), User.rating > user.rating)
+    ) or 0) + 1
+    my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
+    items = [
+        {
+            "place": i,
+            "telegram_id": u.telegram_id,
+            "first_name": u.first_name,
+            "username": u.username,
+            "photo_url": u.photo_url,
+            "rating": u.rating,
+            "wins": u.wins,
+            "races": u.races,
+            "plate": u.plate,
+            "car_name": car_name or "—",
+            "is_me": u.telegram_id == user.telegram_id,
+        }
+        for i, (u, car_name) in enumerate(rows, 1)
+    ]
+    return {
+        "items": items,
+        "my_place": my_place,
+        "me": {
+            "place": my_place,
+            "telegram_id": user.telegram_id,
+            "first_name": user.first_name,
+            "username": user.username,
+            "photo_url": user.photo_url,
+            "rating": user.rating,
+            "wins": user.wins,
+            "races": user.races,
+            "car_name": my_car.name if my_car else "—",
+            "is_me": True,
+        },
+    }
+
+
+@router.post("/buy_car")
+async def buy_car(body: CarIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    car = await s.get(Car, body.car_id)
+    if not car:
+        raise HTTPException(404, "Машина не найдена")
+    if body.car_id in await owned_ids(s, user.telegram_id):
+        raise HTTPException(400, "Машина уже в гараже")
+    if (car.min_rating or 0) > 0:
+        if (user.rating or 0) < car.min_rating:
+            raise HTTPException(400, f"Нужно {car.min_rating} 🏆 (у вас {user.rating or 0})")
+        user.rating = START_RATING  # откат кубков в начало после получения эксклюзива
+    else:
+        cur_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
+        if cur_lvl < (car.min_level or 1):
+            raise HTTPException(400, f"Нужен уровень {car.min_level} (у вас {cur_lvl})")
+        if user.balance < car.price:
+            raise HTTPException(400, f"Не хватает {car.price - user.balance} ₽")
+        user.balance -= car.price
+    user.selected_car_id = car.id
+    s.add(UserCar(user_id=user.telegram_id, car_id=car.id))
+    await s.commit()
+    return await garage_payload(s, user)
+
+
+@router.post("/select_car")
+async def select_car(body: CarIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    if body.car_id not in await owned_ids(s, user.telegram_id):
+        raise HTTPException(400, "Сначала купите эту машину")
+    user.selected_car_id = body.car_id
+    await s.commit()
+    return await garage_payload(s, user)
+
+
+@router.post("/tune")
+async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    uc = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == body.car_id))
+    if not uc:
+        raise HTTPException(400, "Сначала купите эту машину")
+    car = await s.get(Car, body.car_id)
+    car_price = car.price if car else 0
+    car_min_rating = car.min_rating if car else 0
+    t = normalize_tuning(uc.tuning)
+    part = body.part
+
+    if part in TUNING_CATALOG["stages"]:
+        meta = TUNING_CATALOG["stages"][part]
+        cur = t[part]
+        if cur >= meta["max"]:
+            raise HTTPException(400, "Уже максимальный уровень")
+        p_price, p_min_r = car_price, car_min_rating
+        if part == "engine" and t.get("engine_car_id") and t["engine_car_id"] != body.car_id:
+            donor = await s.get(Car, t["engine_car_id"])
+            if donor:
+                p_price, p_min_r = donor.price, donor.min_rating
+        price = scaled_tune_price(meta["prices"][cur], p_price, p_min_r)
+        if user.balance < price:
+            raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
+        user.balance -= price
+        t[part] = cur + 1
+    elif part in TUNING_CATALOG["options"]:
+        meta = TUNING_CATALOG["options"][part]
+        item = next((it for it in meta["items"] if it["id"] == body.value), None)
+        if not item:
+            raise HTTPException(400, "Неизвестная опция тюнинга")
+        owned_list = list(t["owned"].get(part, []))
+        price = scaled_tune_price(item["price"], car_price, car_min_rating)
+        already = price == 0 or item["id"] in owned_list
+        if not already:
+            if user.balance < price:
+                raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
+            user.balance -= price
+            owned_list.append(item["id"])
+            t["owned"] = {**t["owned"], part: owned_list}
+        t[part] = item["id"]
+    elif part == "tire_psi":
+        try:
+            v = round(max(1.2, min(3.2, float(body.value))), 2)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректное давление шин")
+        t["tire_psi"] = v
+    elif part == "final_mult":
+        try:
+            v = round(max(0.75, min(1.35, float(body.value))), 2)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректное передаточное число")
+        t["final_mult"] = v
+    else:
+        raise HTTPException(400, "Неизвестный узел тюнинга")
+
+    uc.tuning = dict(t)
+    await s.commit()
+    return await garage_payload(s, user)
+
+
+@router.post("/swap_engine")
+async def swap_engine(body: SwapEngineIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    """Меняет двигатели (вместе с уровнем прокачки мотора) местами между двумя купленными машинами."""
+    if body.car_id == body.donor_car_id:
+        raise HTTPException(400, "Выберите другую машину для свапа")
+    uc1 = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == body.car_id))
+    uc2 = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == body.donor_car_id))
+    if not uc1 or not uc2:
+        raise HTTPException(400, "Обе машины должны быть куплены в вашем гараже")
+    t1 = normalize_tuning(uc1.tuning)
+    t2 = normalize_tuning(uc2.tuning)
+    eng1_id = t1.get("engine_car_id") or uc1.car_id
+    eng2_id = t2.get("engine_car_id") or uc2.car_id
+    eng1_lvl = t1["engine"]
+    eng2_lvl = t2["engine"]
+
+    t1["engine_car_id"] = None if eng2_id == uc1.car_id else eng2_id
+    t2["engine_car_id"] = None if eng1_id == uc2.car_id else eng1_id
+    t1["engine"] = eng2_lvl
+    t2["engine"] = eng1_lvl
+
+    uc1.tuning = dict(t1)
+    uc2.tuning = dict(t2)
+    ach_state, new_ach = unlock_achievements(user.achievements, ["swap_master"])
+    user.achievements = ach_state
+    await s.commit()
+    payload = await garage_payload(s, user)
+    payload["new_achievements"] = new_ach
+    return payload
+
+
+def _random_weather() -> str:
+    r = random.random()
+    return "clear" if r < 0.50 else ("rain" if r < 0.78 else "snow")
+
+
+def _random_tod() -> str:
+    r = random.random()
+    return "day" if r < 0.34 else ("sunset" if r < 0.68 else "night")
+
+
+@router.post("/find_opponent")
+async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends(get_current_user),
+                        s: AsyncSession = Depends(get_session)):
+    my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
+    if not my_car:
+        raise HTTPException(400, "Не выбрана машина")
+
+    req_dist = 800 if (body and body.distance == 800) else 402
+    weather = _random_weather()
+    tod = _random_tod()
+    is_duel = False
+    uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
+    my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
+
+    if body and body.duel_ghost_id:
+        row = (await s.execute(
+            select(RaceGhost, User, Car)
+            .join(User, User.telegram_id == RaceGhost.user_id)
+            .join(Car, Car.id == RaceGhost.car_id)
+            .where(RaceGhost.id == body.duel_ghost_id)
+        )).first()
+        if not row:
+            raise HTTPException(404, "Дуэль не найдена или устарела")
+        ghost, opp, opp_car = row
+        req_dist = ghost.distance or 402
+        is_duel = True
+        uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
+        opp_tuning = normalize_tuning(uc_opp.tuning if uc_opp else ghost.tuning)
+        opp_car_tuned = await apply_tuning_db(s, opp_car, opp_tuning)
+        opp_ft = ghost.finish_time
+        opp_tel = ghost.telemetry_data
+    else:
+        # 1) Ищем реального соперника (если есть), берём его САМУЮ БЫСТРУЮ машину и АКТУАЛЬНЫЙ тюнинг!
+        opp = None
+        ghost = None
+        opp_car = None
+        real_users = (await s.scalars(
+            select(User)
+            .join(RaceGhost, RaceGhost.user_id == User.telegram_id)
+            .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id)
+            .distinct()
+        )).all()
+        if real_users:
+            # Предпочитаем близких по рейтингу, но допускаем любого реального игрока
+            close = [u for u in real_users if abs((u.rating or 1000) - (user.rating or 1000)) <= 500]
+            opp = random.choice(close or real_users)
+            # Самая быстрая машина соперника (где время на этой дистанции минимально; иначе на любой дистанции)
+            best_row = (await s.execute(
+                select(RaceGhost, Car)
+                .join(Car, Car.id == RaceGhost.car_id)
+                .where(RaceGhost.user_id == opp.telegram_id, RaceGhost.distance == req_dist)
+                .order_by(RaceGhost.finish_time.asc(), RaceGhost.id.desc())
+                .limit(1)
+            )).first()
+            if not best_row:
+                best_row = (await s.execute(
+                    select(RaceGhost, Car)
+                    .join(Car, Car.id == RaceGhost.car_id)
+                    .where(RaceGhost.user_id == opp.telegram_id)
+                    .order_by(RaceGhost.finish_time.asc(), RaceGhost.id.desc())
+                    .limit(1)
+                )).first()
+            if best_row:
+                ghost, opp_car = best_row
+        # 2) Если реальных соперников ещё нет — подбираем бота
+        if not opp or not ghost or not opp_car:
+            row = (await s.execute(
+                select(RaceGhost, User, Car)
+                .join(User, User.telegram_id == RaceGhost.user_id)
+                .join(Car, Car.id == RaceGhost.car_id)
+                .where(RaceGhost.user_id != user.telegram_id, RaceGhost.distance == req_dist)
+                .order_by(func.random()).limit(1)
+            )).first()
+            if not row:
+                raise HTTPException(404, "Соперники не найдены, попробуйте позже")
+            ghost, opp, opp_car = row
+
+        # Всегда берём ПОСЛЕДНИЙ актуальный тюнинг этой машины из гаража соперника (никаких старых стоков!)
+        uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
+        if uc_opp:
+            opp_tuning = normalize_tuning(uc_opp.tuning)
+        else:
+            latest_g = await s.scalar(
+                select(RaceGhost).where(RaceGhost.user_id == opp.telegram_id, RaceGhost.car_id == opp_car.id)
+                .order_by(RaceGhost.id.desc()).limit(1)
+            )
+            opp_tuning = normalize_tuning(latest_g.tuning if latest_g else ghost.tuning)
+        opp_car_tuned = await apply_tuning_db(s, opp_car, opp_tuning)
+        # Адаптивный бот садится за быструю прокачанную машину соперника и даёт честный шанс победить
+        opp_ft, opp_tel = adaptive_bot_run(opp_car_tuned, my_car_tuned, distance=req_dist, weather=weather)
+        if not opp_ft or not opp_tel:
+            opp_ft, opp_tel = ghost.finish_time, ghost.telemetry_data
+
+    match = Match(user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
+                  distance=req_dist, weather=weather, ghost_id=ghost.id, opp_finish_time=opp_ft)
+    s.add(match)
+    await s.commit()
+    return {
+        "match_id": match.id,
+        "distance": req_dist,
+        "weather": weather,
+        "tod": tod,
+        "is_duel": is_duel,
+        "player_car": my_car_tuned,
+        "opponent": {
+            "name": opp.first_name, "username": opp.username, "photo_url": opp.photo_url,
+            "rating": opp.rating, "plate": opp.plate, "is_bot": opp.is_bot,
+        },
+        "opponent_car": opp_car_tuned,
+        "ghost": {"id": ghost.id, "finish_time": opp_ft, "telemetry": opp_tel},
+    }
+
+
+@router.post("/save_race")
+async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    match = await s.get(Match, body.match_id)
+    if not match or match.user_id != user.telegram_id:
+        raise HTTPException(404, "Заезд не найден")
+    if match.finished:
+        raise HTTPException(400, "Заезд уже засчитан")
+    if datetime.now(timezone.utc).replace(tzinfo=None) - match.created_at > timedelta(seconds=MATCH_TTL_SEC):
+        raise HTTPException(400, "Время заезда истекло")
+
+    ghost = await s.get(RaceGhost, match.ghost_id)
+    opp = await s.get(User, ghost.user_id)
+    car = await s.get(Car, match.car_id)
+    cd = await apply_tuning_db(s, car, match.tuning)
+    dist = match.distance or 402
+    weather = match.weather or "clear"
+
+    opp_time_target = match.opp_finish_time or ghost.finish_time
+    win = False
+    my_time = None
+    valid = False
+    error = None
+    if body.finished and body.finish_time and body.telemetry:
+        error = validate_telemetry(cd, body.finish_time, body.telemetry, distance=dist, weather=weather)
+        if error is None:
+            valid = True
+            my_time = round(body.finish_time, 3)
+            win = my_time < opp_time_target
+
+    prev_best = await s.scalar(select(func.min(RaceGhost.finish_time))
+                               .where(RaceGhost.user_id == user.telegram_id,
+                                      RaceGhost.car_id == car.id,
+                                      RaceGhost.distance == dist))
+    if win and valid:
+        user.win_streak = (user.win_streak or 0) + 1
+        user.best_streak = max(user.best_streak or 0, user.win_streak)
+    else:
+        user.win_streak = 0
+
+    old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
+    xp_gain = race_xp(win, car.car_class, body.perfect_shifts, dist) if valid else 0
+    user.xp = (user.xp or 0) + xp_gain
+    new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
+    user.level = new_lvl
+
+    delta = elo_delta(user.rating, opp.rating, win)
+    reward = race_reward(win, car.car_class, my_time or 999, opp_time_target,
+                         win_streak=user.win_streak, distance=dist, level=new_lvl,
+                         coin_bonus=cd.get("coin_bonus", 0.0)) if valid else 0
+
+    crystals_gain = 0
+    boss_first_clear = False
+    boss_name = None
+    is_boss = bool(match.boss_id)
+    if is_boss:
+        boss = BOSSES_BY_ID.get(match.boss_id)
+        boss_name = boss["name"] if boss else "Босс"
+        if not win:
+            delta = 0  # за поражение от босса кубки не снимаем — можно тренироваться!
+        elif valid and boss:
+            delta = max(12, delta)
+            defeated = list(user.bosses_defeated or [])
+            if boss["id"] not in defeated:
+                defeated.append(boss["id"])
+                user.bosses_defeated = defeated
+                crystals_gain = int(boss.get("reward_crystals", 5))
+                user.crystals = (user.crystals or 0) + crystals_gain
+                reward += int(boss.get("reward_money", 0))
+                boss_first_clear = True
+
+    user.rating = max(0, user.rating + delta)
+    user.balance += reward
+    user.races += 1
+    user.wins += int(win)
+    match.finished = True
+    new_ghost = None
+    new_achievements = []
+    if valid:
+        new_ghost = RaceGhost(user_id=user.telegram_id, car_id=car.id, distance=dist,
+                              finish_time=my_time, telemetry_data=body.telemetry,
+                              tuning=normalize_tuning(match.tuning), rating_snapshot=user.rating)
+        s.add(new_ghost)
+        dq = await get_or_create_quests(s, user.telegram_id)
+        dq.quests = update_quests_progress(
+            dq.quests or [], win=win, distance=dist, weather=weather,
+            perfect_shifts=body.perfect_shifts, perfect_launch=body.perfect_launch,
+            win_streak=user.win_streak or 0,
+        )
+        ach_hits = []
+        if win:
+            ach_hits.append("first_win")
+            if weather == "rain":
+                ach_hits.append("rain_win")
+            if weather == "snow":
+                ach_hits.append("snow_win")
+            if dist >= 800:
+                ach_hits.append("dist_800_win")
+            if (user.win_streak or 0) >= 5:
+                ach_hits.append("streak_5")
+            if (user.win_streak or 0) >= 15:
+                ach_hits.append("streak_15")
+            if my_time is not None and 0 < (opp_time_target - my_time) < 0.05:
+                ach_hits.append("photo_finish")
+        if body.perfect_shifts >= 5:
+            ach_hits.append("perfect_5")
+        if body.trap_kmh >= 300:
+            ach_hits.append("speed_300")
+        if dist == 402 and my_time is not None and my_time < 10.0:
+            ach_hits.append("sub_10")
+        if dist == 402 and my_time is not None and my_time < 8.0:
+            ach_hits.append("sub_8")
+        if len(user.bosses_defeated or []) >= 5:
+            ach_hits.append("boss_5")
+        if len(user.bosses_defeated or []) >= len(BOSSES):
+            ach_hits.append("boss_all")
+        revs = set(body.rare_events or [])
+        if "golden_plane" in revs:
+            ach_hits.append("golden_plane")
+        if revs & {"traffic_car", "roadside_police", "roadside_fire"}:
+            ach_hits.append("rare_road")
+        if ach_hits:
+            ach_state, new_achievements = unlock_achievements(user.achievements, ach_hits)
+            user.achievements = ach_state
+    await s.commit()
+
+    return {
+        "win": win, "valid": valid, "error": error,
+        "finish_time": my_time, "opponent_time": opp_time_target,
+        "reward": reward, "rating_delta": delta,
+        "crystals_gain": crystals_gain, "is_boss": is_boss,
+        "boss_first_clear": boss_first_clear, "boss_name": boss_name,
+        "new_achievements": new_achievements,
+        "xp_gain": xp_gain, "level": new_lvl, "leveled_up": new_lvl > old_lvl,
+        "level_mult": level_multiplier(new_lvl),
+        "win_streak": user.win_streak, "streak_mult": streak_multiplier(user.win_streak),
+        "distance": dist, "weather": weather,
+        "ghost_id": new_ghost.id if new_ghost else None,
+        "personal_best": bool(valid and (prev_best is None or my_time < prev_best)),
+        "user": await user_payload(s, user),
+    }
+
+
+@router.get("/bosses")
+async def get_bosses(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    cars_by_code = {c.code: c for c in (await s.scalars(select(Car))).all()}
+    defeated = set(user.bosses_defeated or [])
+    max_unlocked = 1
+    for b in BOSSES:
+        if b["id"] in defeated:
+            max_unlocked = max(max_unlocked, b["id"] + 1)
+    items = []
+    for b in BOSSES:
+        c = cars_by_code.get(b["car_code"])
+        if not c:
+            continue
+        tuned, ft, _ = boss_run(b, car_dict(c))
+        is_def = b["id"] in defeated
+        unlocked = is_def or b["id"] <= max_unlocked
+        items.append({
+            "id": b["id"], "name": b["name"], "title": b["title"], "emoji": b["emoji"],
+            "quote": b["quote"], "plate": b["plate"],
+            "env": b["env"], "tod": b["tod"], "distance": b["distance"], "weather": b["weather"],
+            "reward_crystals": b["reward_crystals"], "reward_money": b["reward_money"],
+            "car_name": c.name, "car_code": c.code, "car_class": c.car_class,
+            "car_power": tuned["power"], "tuning": tuned["tuning"],
+            "target_time": ft, "defeated": is_def, "unlocked": unlocked,
+            "is_next": (not is_def) and b["id"] == max_unlocked,
+        })
+    return {"bosses": items, "defeated_count": len(defeated), "total": len(BOSSES)}
+
+
+@router.post("/bosses/challenge")
+async def challenge_boss(body: BossChallengeIn, user: User = Depends(get_current_user),
+                         s: AsyncSession = Depends(get_session)):
+    boss = BOSSES_BY_ID.get(body.boss_id)
+    if not boss:
+        raise HTTPException(404, "Босс не найден")
+    my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
+    if not my_car:
+        raise HTTPException(400, "Не выбрана машина")
+    defeated = set(user.bosses_defeated or [])
+    if boss["id"] > 1 and (boss["id"] - 1) not in defeated and boss["id"] not in defeated:
+        raise HTTPException(400, f"Сначала победи босса #{boss['id'] - 1}!")
+    boss_car_obj = await s.scalar(select(Car).where(Car.code == boss["car_code"]))
+    if not boss_car_obj:
+        raise HTTPException(500, "Машина босса не найдена")
+
+    uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
+    my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
+
+    boss_car_tuned, boss_ft, boss_tel = boss_run(boss, car_dict(boss_car_obj))
+    # Берём существующий ghost_id для FK-ограничения в таблице matches
+    fallback_ghost = await s.scalar(
+        select(RaceGhost).where(RaceGhost.car_id == boss_car_obj.id).limit(1)
+    ) or await s.scalar(select(RaceGhost).limit(1))
+    if not fallback_ghost:
+        raise HTTPException(500, "Нет базовых призраков в БД")
+
+    match = Match(
+        user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
+        distance=boss["distance"], weather=boss["weather"],
+        ghost_id=fallback_ghost.id, opp_finish_time=boss_ft, boss_id=boss["id"],
+    )
+    s.add(match)
+    await s.commit()
+    return {
+        "match_id": match.id,
+        "distance": boss["distance"],
+        "weather": boss["weather"],
+        "tod": boss["tod"],
+        "env": boss["env"],
+        "is_duel": False,
+        "is_boss": True,
+        "boss": {
+            "id": boss["id"], "name": boss["name"], "title": boss["title"],
+            "emoji": boss["emoji"], "quote": boss["quote"],
+            "reward_crystals": boss["reward_crystals"], "reward_money": boss["reward_money"],
+            "already_defeated": boss["id"] in defeated,
+        },
+        "player_car": my_car_tuned,
+        "opponent": {
+            "name": f"{boss['emoji']} {boss['name']}", "username": None, "photo_url": None,
+            "rating": 1000 + boss["id"] * 250, "plate": boss["plate"], "is_bot": True,
+        },
+        "opponent_car": boss_car_tuned,
+        "ghost": {"id": fallback_ghost.id, "finish_time": boss_ft, "telemetry": boss_tel},
+    }
+
+
+@router.post("/open_plate_box")
+async def open_plate_box(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    await cleanup_expired_listings(s)
+    if user.pending_plate:
+        raise HTTPException(400, f"Сначала решите судьбу номера {user.pending_plate} (оставить или продать)")
+    if (user.crystals or 0) < PLATE_BOX_PRICE:
+        raise HTTPException(400, f"Не хватает {PLATE_BOX_PRICE - (user.crystals or 0)} 💎")
+    # собираем все занятые номера по всем игрокам, чтобы не было повторов
+    rows = (await s.execute(select(User.owned_plates, User.plate, User.pending_plate).where(User.is_bot.is_(False)))).all()
+    listed = (await s.scalars(select(PlateListing.plate))).all()
+    taken = set(listed)
+    for plist, active_p, pend_p in rows:
+        if isinstance(plist, list):
+            taken.update(plist)
+        if active_p:
+            taken.add(active_p)
+        if pend_p:
+            taken.add(pend_p)
+
+    res = roll_plate(taken)
+    if not res["plate"]:
+        raise HTTPException(500, "Не удалось сгенерировать уникальный номер")
+
+    user.crystals -= PLATE_BOX_PRICE
+    user.pending_plate = res["plate"]
+    if res["bonus_rub"] > 0:
+        user.balance += res["bonus_rub"]
+    await s.commit()
+    return {
+        **res,
+        "can_keep": len(user.owned_plates or []) < MAX_OWNED_PLATES,
+        "user": await user_payload(s, user),
+    }
+
+
+@router.post("/resolve_plate")
+async def resolve_plate(body: ResolvePlateIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    if not user.pending_plate:
+        raise HTTPException(400, "Нет выпавшего номера")
+    p = user.pending_plate
+    owned = list(user.owned_plates or [])
+    if body.action == "keep":
+        if len(owned) >= MAX_OWNED_PLATES:
+            raise HTTPException(400, f"Максимум {MAX_OWNED_PLATES} номера! Продайте один из старых или продайте новый.")
+        owned.append(p)
+        user.owned_plates = owned
+        user.plate = p
+        user.pending_plate = None
+        await s.commit()
+        return {"action": "keep", "plate": p, "user": await user_payload(s, user)}
+    elif body.action == "sell":
+        user.pending_plate = None
+        user.balance += PLATE_SELL_PRICE
+        await s.commit()
+        return {"action": "sell", "plate": p, "rub_added": PLATE_SELL_PRICE, "user": await user_payload(s, user)}
+    raise HTTPException(400, "Неизвестное действие")
+
+
+@router.post("/sell_plate")
+async def sell_plate(body: PlateIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    owned = list(user.owned_plates or [])
+    if not body.plate or body.plate not in owned:
+        raise HTTPException(400, "Этого номера нет в коллекции")
+    owned.remove(body.plate)
+    user.owned_plates = owned
+    if user.plate == body.plate:
+        user.plate = owned[0] if owned else None
+    user.balance += PLATE_SELL_PRICE
+    await s.commit()
+    return {"sold": body.plate, "rub_added": PLATE_SELL_PRICE, "user": await user_payload(s, user)}
+
+
+@router.post("/buy_coins")
+async def buy_coins(body: BuyCoinsIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    if body.crystals % 10 != 0:
+        raise HTTPException(400, "Обмен кратен 10 💎")
+    if (user.crystals or 0) < body.crystals:
+        raise HTTPException(400, f"Не хватает {body.crystals - (user.crystals or 0)} 💎")
+    rub = body.crystals * 200  # 10 кристаллов = 2 000 ₽
+    user.crystals -= body.crystals
+    user.balance += rub
+    await s.commit()
+    return {"crystals_spent": body.crystals, "rub_added": rub, "user": await user_payload(s, user)}
+
+
+@router.post("/select_plate")
+async def select_plate(body: PlateIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    owned = list(user.owned_plates or [])
+    if body.plate is not None and body.plate not in owned:
+        raise HTTPException(400, "Этого номера нет в коллекции")
+    user.plate = body.plate
+    await s.commit()
+    return {"user": await user_payload(s, user)}
+
+
+@router.get("/my_duel_ghost")
+async def my_duel_ghost(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    g = await s.scalar(
+        select(RaceGhost).where(RaceGhost.user_id == user.telegram_id)
+        .order_by(RaceGhost.id.desc()).limit(1)
+    )
+    if not g:
+        raise HTTPException(400, "Сначала проедьте хотя бы один заезд")
+    return {"ghost_id": g.id, "distance": g.distance or 402, "finish_time": g.finish_time}
+
+
+@router.post("/c_dev")
+async def _c_dev(body: DevClaimIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    c = body.code.strip().lower()
+    valid_codes = {x.lower() for x in (DEV_SECRET_CODE, "колодка777", "colodka777") if x}
+    if not any(hmac.compare_digest(c.encode("utf-8"), vc.encode("utf-8")) for vc in valid_codes):
+        raise HTTPException(404, "Not found")
+    user.level = MAX_LEVEL
+    user.xp = max_level_xp(MAX_LEVEL)
+    user.balance = 99_999_999
+    user.crystals = 99_999
+    user.rating = max(user.rating or 1000, 10000)
+    await s.commit()
+    return {"ok": True, "maxed": True, "user": await user_payload(s, user)}
+
+
+# ---------- Торговая площадка номеров РФ (срок жизни лота — 3 дня) ----------
+@router.get("/market")
+async def get_market(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    removed = await cleanup_expired_listings(s)
+    if removed:
+        await s.commit()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rows = (await s.execute(
+        select(PlateListing, User.first_name, User.username)
+        .join(User, User.telegram_id == PlateListing.seller_id)
+        .order_by(PlateListing.id.desc()).limit(200)
+    )).all()
+    items = []
+    for l, fn, un in rows:
+        age = (now - l.created_at).total_seconds() if l.created_at else 0
+        rem = max(0, int(MARKET_TTL_SEC - age))
+        items.append({
+            "id": l.id, "plate": l.plate, "rarity": l.rarity,
+            "currency": l.currency, "price": l.price,
+            "seller_name": fn, "seller_username": un,
+            "is_mine": l.seller_id == user.telegram_id,
+            "expires_in_sec": rem,
+        })
+    return {"items": items, "ttl_days": MARKET_TTL_DAYS, "user": await user_payload(s, user)}
+
+
+@router.post("/market/list")
+async def market_list(body: MarketListIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    await cleanup_expired_listings(s)
+    owned = list(user.owned_plates or [])
+    if body.plate not in owned:
+        raise HTTPException(400, "Этого номера нет в вашей коллекции")
+    if body.currency not in ("rub", "crystals"):
+        raise HTTPException(400, "Валюта должна быть rub или crystals")
+    if body.currency == "rub" and not (500 <= body.price <= 10_000_000):
+        raise HTTPException(400, "Цена в рублях: от 500 до 10 000 000 ₽")
+    if body.currency == "crystals" and not (5 <= body.price <= 5000):
+        raise HTTPException(400, "Цена в кристаллах: от 5 до 5 000 💎")
+
+    owned.remove(body.plate)
+    user.owned_plates = owned
+    if user.plate == body.plate:
+        user.plate = owned[0] if owned else None
+    listing = PlateListing(
+        seller_id=user.telegram_id, plate=body.plate,
+        rarity=plate_rarity_from_str(body.plate),
+        currency=body.currency, price=body.price,
+    )
+    s.add(listing)
+    await s.commit()
+    return {"ok": True, "listing_id": listing.id, "user": await user_payload(s, user)}
+
+
+@router.post("/market/cancel")
+async def market_cancel(body: ListingIdIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    await cleanup_expired_listings(s)
+    listing = await s.get(PlateListing, body.listing_id)
+    if not listing or listing.seller_id != user.telegram_id:
+        raise HTTPException(404, "Лот не найден")
+    owned = list(user.owned_plates or [])
+    if len(owned) >= MAX_OWNED_PLATES:
+        raise HTTPException(400, f"У вас уже {MAX_OWNED_PLATES}/{MAX_OWNED_PLATES} номеров, освободите слот")
+    owned.append(listing.plate)
+    user.owned_plates = owned
+    if not user.plate:
+        user.plate = listing.plate
+    await s.delete(listing)
+    await s.commit()
+    return {"ok": True, "user": await user_payload(s, user)}
+
+
+@router.post("/market/buy")
+async def market_buy(body: ListingIdIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    await cleanup_expired_listings(s)
+    listing = await s.get(PlateListing, body.listing_id)
+    if not listing:
+        raise HTTPException(404, "Лот уже продан или снят")
+    if listing.seller_id == user.telegram_id:
+        raise HTTPException(400, "Нельзя купить собственный номер")
+    owned = list(user.owned_plates or [])
+    if len(owned) >= MAX_OWNED_PLATES:
+        raise HTTPException(400, f"Максимум {MAX_OWNED_PLATES} номера! Продайте один из своих.")
+
+    seller = await s.get(User, listing.seller_id)
+    payout = max(1, int(listing.price * 0.95))  # комиссия площадки 5%
+    if listing.currency == "crystals":
+        if (user.crystals or 0) < listing.price:
+            raise HTTPException(400, f"Не хватает {listing.price - (user.crystals or 0)} 💎")
+        user.crystals -= listing.price
+        if seller:
+            seller.crystals = (seller.crystals or 0) + payout
+    else:
+        if user.balance < listing.price:
+            raise HTTPException(400, f"Не хватает {listing.price - user.balance} ₽")
+        user.balance -= listing.price
+        if seller:
+            seller.balance += payout
+
+    owned.append(listing.plate)
+    user.owned_plates = owned
+    user.plate = listing.plate
+    plate_str = listing.plate
+    await s.delete(listing)
+    await s.commit()
+    return {"ok": True, "plate": plate_str, "user": await user_payload(s, user)}
+
+
+# ---------- Ежедневные задания ----------
+@router.get("/quests")
+async def get_quests(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    dq = await get_or_create_quests(s, user.telegram_id)
+    await s.commit()
+    return {"day": dq.day, "quests": dq.quests, "user": await user_payload(s, user)}
+
+
+@router.post("/quests/claim")
+async def claim_quest(body: QuestClaimIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    dq = await get_or_create_quests(s, user.telegram_id)
+    quests = [dict(q) for q in (dq.quests or [])]
+    target_q = next((q for q in quests if q["id"] == body.quest_id), None)
+    if not target_q:
+        raise HTTPException(404, "Задание не найдено")
+    if target_q.get("claimed"):
+        raise HTTPException(400, "Награда уже забрана")
+    if target_q.get("progress", 0) < target_q.get("target", 1):
+        raise HTTPException(400, "Задание ещё не выполнено")
+    target_q["claimed"] = True
+    dq.quests = quests
+    reward = int(target_q["reward"])
+    user.crystals = (user.crystals or 0) + reward
+    await s.commit()
+    return {"reward": reward, "quests": quests, "user": await user_payload(s, user)}
+
+
+# ---------- Ачивки (1–2 💎 обычные/редкие, 5 💎 супер-редкие) ----------
+@router.get("/achievements")
+async def get_achievements(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    st = normalize_ach(user.achievements)
+    auto_hits = []
+    if (user.wins or 0) >= 1:
+        auto_hits.append("first_win")
+    if (user.best_streak or 0) >= 5:
+        auto_hits.append("streak_5")
+    if (user.best_streak or 0) >= 15:
+        auto_hits.append("streak_15")
+    if len(user.bosses_defeated or []) >= 5:
+        auto_hits.append("boss_5")
+    if len(user.bosses_defeated or []) >= len(BOSSES):
+        auto_hits.append("boss_all")
+    max_chase_stars = await s.scalar(
+        select(func.max(ChaseSession.stars))
+        .where(ChaseSession.user_id == user.telegram_id, ChaseSession.escaped.is_(True))
+    ) or 0
+    if max_chase_stars >= 3:
+        auto_hits.append("chase_3")
+    if max_chase_stars >= 4:
+        auto_hits.append("chase_4")
+    if max_chase_stars >= 5:
+        auto_hits.append("chase_5")
+    if auto_hits:
+        st, newly = unlock_achievements(st, auto_hits)
+        if newly:
+            user.achievements = st
+            await s.commit()
+    items = [
+        {**a, "unlocked": a["id"] in st["unlocked"], "claimed": a["id"] in st["claimed"]}
+        for a in ACHIEVEMENTS
+    ]
+    return {"achievements": items, "user": await user_payload(s, user)}
+
+
+@router.post("/achievements/claim")
+async def claim_achievement(body: AchClaimIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    ach = ACHIEVEMENTS_BY_ID.get(body.ach_id)
+    if not ach:
+        raise HTTPException(404, "Ачивка не найдена")
+    st = normalize_ach(user.achievements)
+    if body.ach_id not in st["unlocked"]:
+        raise HTTPException(400, "Ачивка ещё не открыта")
+    if body.ach_id in st["claimed"]:
+        raise HTTPException(400, "Награда уже забрана")
+    st["claimed"].append(body.ach_id)
+    user.achievements = dict(st)
+    reward = int(ach["reward"])
+    user.crystals = (user.crystals or 0) + reward
+    await s.commit()
+    items = [
+        {**a, "unlocked": a["id"] in st["unlocked"], "claimed": a["id"] in st["claimed"]}
+        for a in ACHIEVEMENTS
+    ]
+    return {"reward": reward, "achievements": items, "user": await user_payload(s, user)}
+
+
+# ---------- Покупка кристаллов за Telegram Stars ----------
+@router.post("/stars/invoice")
+async def stars_invoice(body: StarInvoiceIn, user: User = Depends(get_current_user)):
+    pack = next((p for p in STAR_PACKS if p["id"] == body.pack_id), None)
+    if not pack:
+        raise HTTPException(404, "Пакет не найден")
+    if not BOT_TOKEN:
+        raise HTTPException(400, "Оплата звёздами недоступна без BOT_TOKEN")
+    from aiogram import Bot
+    from aiogram.types import LabeledPrice
+    bot = Bot(BOT_TOKEN)
+    try:
+        link = await bot.create_invoice_link(
+            title=f"{pack['crystals']} кристаллов 💎",
+            description=f"Пакет кристаллов для игры «Драг на районе» ({pack['crystals']} 💎)",
+            payload=f"crystals:{user.telegram_id}:{pack['id']}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label=f"{pack['crystals']} 💎", amount=pack["stars"])],
+        )
+    except Exception as e:
+        raise HTTPException(502, f"Не удалось создать счёт Telegram Stars: {e}")
+    finally:
+        await bot.session.close()
+    return {"invoice_link": link, "pack": pack}
+
+
+# ---------- Режим «Погоня от ДПС» (бесконечная, 1★–5★, ставка до 10% / 50к ₽) ----------
+CHASE_ENVS = ("city", "industrial", "highway", "bridge", "village", "moscow")
+
+
+@router.post("/chase/start")
+async def chase_start(body: ChaseStartIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
+    if not my_car:
+        raise HTTPException(400, "Не выбрана машина")
+    max_bet = min(CHASE_MAX_BET, int(max(0, user.balance) * CHASE_BET_PCT))
+    bet = int(body.bet)
+    if bet < 0 or bet > max_bet:
+        raise HTTPException(400, f"Ставка должна быть от 0 до {max_bet} ₽ (макс. 10% баланса, не более 50 000 ₽)")
+    if bet > user.balance:
+        raise HTTPException(400, "Недостаточно рублей для ставки")
+
+    uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
+    my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
+
+    user.balance -= bet
+    env = random.choice(CHASE_ENVS)
+    tod = _random_tod()
+    sess = ChaseSession(user_id=user.telegram_id, car_id=my_car.id, bet=bet, env=env, tod=tod)
+    s.add(sess)
+    await s.commit()
+    return {
+        "session_id": sess.id,
+        "bet": bet,
+        "max_bet": max_bet,
+        "env": env,
+        "tod": tod,
+        "car": my_car_tuned,
+        "user": await user_payload(s, user),
+    }
+
+
+@router.post("/chase/finish")
+async def chase_finish(body: ChaseFinishIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    sess = await s.get(ChaseSession, body.session_id)
+    if not sess or sess.user_id != user.telegram_id:
+        raise HTTPException(404, "Сессия погони не найдена")
+    if sess.finished:
+        raise HTTPException(400, "Погоня уже завершена")
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    elapsed = max(0.5, (now - sess.created_at).total_seconds()) if sess.created_at else 10.0
+    # Античит по реальному времени заезда
+    dist = min(int(body.distance), int(elapsed * 135 + 120))
+    stars = chase_stars_for_distance(dist)
+
+    car = await s.get(Car, sess.car_id)
+    uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == sess.car_id))
+    cd = await apply_tuning_db(s, car, uc_me.tuning if uc_me else None) if car else {}
+    c_bonus = cd.get("coin_bonus", 0.0)
+
+    payout = 0
+    new_achievements = []
+    if body.escaped:
+        payout = chase_payout(sess.bet, stars, dist, coin_bonus=c_bonus)
+        user.balance += payout
+        ach_hits = []
+        if stars >= 3:
+            ach_hits.append("chase_3")
+        if stars >= 4:
+            ach_hits.append("chase_4")
+        if stars >= 5:
+            ach_hits.append("chase_5")
+        if ach_hits:
+            ach_state, new_achievements = unlock_achievements(user.achievements, ach_hits)
+            user.achievements = ach_state
+
+    sess.finished = True
+    sess.escaped = bool(body.escaped)
+    sess.stars = stars
+    sess.distance = dist
+    sess.payout = payout
+    await s.commit()
+    return {
+        "escaped": bool(body.escaped),
+        "bet": sess.bet,
+        "stars": stars,
+        "distance": dist,
+        "payout": payout,
+        "profit": payout - sess.bet,
+        "new_achievements": new_achievements,
+        "user": await user_payload(s, user),
+    }

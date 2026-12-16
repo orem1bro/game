@@ -1,0 +1,51 @@
+"""Точка входа: FastAPI (API + раздача фронтенда) и бот в одном процессе.
+Запуск:  python -m backend.main"""
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+
+from .api import router as api_router
+from .bot import run_bot
+from .config import BOT_TOKEN, FRONTEND_DIR, HOST, PORT, RUN_BOT
+from .seed import init_db
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    bot_task = asyncio.create_task(run_bot()) if (BOT_TOKEN and RUN_BOT) else None
+    yield
+    if bot_task:
+        bot_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await bot_task
+
+
+app = FastAPI(title="Drag na Rayone TMA", lifespan=lifespan)
+app.include_router(api_router)
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    # WebView Telegram агрессивно кэширует статику — на время разработки отключаем
+    response = await call_next(request)
+    if not request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+
+if __name__ == "__main__":
+    uvicorn.run("backend.main:app", host=HOST, port=PORT, reload=False)

@@ -1,0 +1,18 @@
+# Секреты и локальные базы (НИКОГДА не заливать на GitHub!)
+.env
+.admin_neon_url
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+backups/
+
+# Виртуальное окружение и кэш Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.DS_Store
+Thumbs.db

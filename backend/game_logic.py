@@ -1,0 +1,1012 @@
+"""Серверная игровая логика:
+- порт физической модели фронтенда (frontend/js/physics.js) 1-в-1 — для генерации
+  призраков-ботов и расчёта «теоретически лучшего» времени (античит);
+- валидация телеметрии, рейтинг Эло, награды.
+ВАЖНО: при изменении physics.js синхронизируйте этот файл."""
+import math
+import random
+from functools import lru_cache
+
+G = 9.81
+RHO = 1.225
+DRIVER = 80
+EFF = 0.85
+ROLL = 0.012
+TRACK = 402.336          # 1/4 мили
+TRACKS = {402: 402.336, 800: 804.672}
+WEATHER_GRIP = {"clear": 1.0, "rain": 0.92, "snow": 0.85}
+NITRO_SPECS = {
+    0: (0.0, 1.0),
+    1: (1.8, 1.32),
+    2: (2.6, 1.44),
+    3: (3.6, 1.56),
+}
+DT = 1 / 120
+SAMPLE = 0.05            # шаг записи телеметрии, сек
+GREEN_LO, GREEN_HI = 0.85, 0.97
+LAUNCH_LO, LAUNCH_HI = 0.45, 0.65
+
+
+def shift_zone_for_car(car: dict) -> tuple[float, float, str]:
+    """Разная сложность зелёной зоны переключения в зависимости от класса/машины.
+    Возвращает (green_lo, green_hi, difficulty_label)."""
+    cls = str(car.get("car_class") or "D").upper()
+    code = str(car.get("code") or "")
+    min_r = int(car.get("min_rating") or 0)
+    if cls == "X" or min_r >= 9000:
+        return 0.925, 0.97, "Хардкор"
+    if cls == "S":
+        if code.startswith("kamaz"):
+            return 0.855, 0.97, "Средняя"
+        return 0.91, 0.97, "Эксперт"
+    if cls == "A":
+        return 0.895, 0.97, "Сложная"
+    if cls == "B":
+        return (0.88, 0.97, "Сложная") if min_r > 0 else (0.865, 0.97, "Усложнённая")
+    if cls == "C":
+        return 0.84, 0.97, "Средняя"
+    return 0.80, 0.97, "Лёгкая"
+
+
+def curve(x: float) -> float:
+    return max(0.3, 1 - 1.56 * (x - 0.6) ** 2)
+
+
+class CarSim:
+    def __init__(self, car: dict, distance: int = 402, weather: str = "clear"):
+        self.c = car
+        self.track = TRACKS.get(distance, TRACK)
+        self.w_grip = WEATHER_GRIP.get(weather, 1.0)
+        self.mass = car["weight"] + DRIVER
+        self.max_rpm = car["max_rpm"]
+        self.idle = car["idle_rpm"]
+        self.gears = car["gear_ratios"]
+        self.final = car["final_drive"]
+        self.R = car["wheel_radius"]
+        self.shift_mult = float(car.get("shift_mult", 1.0))
+        self.eff = EFF + float(car.get("eff_bonus", 0.0))
+        self.roll_mult = float(car.get("roll_mult", 1.0))
+        n_lvl = int(car.get("nitro_lvl", 0))
+        self.nitro_left, self.nitro_mul = NITRO_SPECS.get(n_lvl, (0.0, 1.0))
+        glo, ghi, _ = shift_zone_for_car(car)
+        self.green_lo = float(car.get("green_lo", glo))
+        self.green_hi = float(car.get("green_hi", ghi))
+        best = max(curve(i / 100) * (i / 100) for i in range(10, 101))
+        self.t_peak = car["power"] * 735.5 / (best * self.max_rpm * math.pi / 30)
+        self.t = self.v = self.d = 0.0
+        self.rpm = float(self.idle)
+        self.gear = 0
+        self.shift_timer = 0.0
+        self.pending = 0
+        self.boost_timer = 0.0
+        self.boost_mul = 1.0
+        self.grip_penalty = 0.0
+        self.clutch_rpm = 0.0
+        self.finished = False
+        self.finish_time: float | None = None
+
+    def torque(self, rpm):
+        return self.t_peak * curve(rpm / self.max_rpm)
+
+    def ratio(self, g):
+        return self.gears[g - 1] * self.final
+
+    def wheel_rpm(self, g):
+        return self.v / self.R * self.ratio(g) * 30 / math.pi
+
+    def launch_now(self):
+        x = self.rpm / self.max_rpm
+        if LAUNCH_LO <= x <= LAUNCH_HI:
+            self.boost_timer, self.boost_mul = 1.0, 1.10
+        elif x > 0.8:
+            self.grip_penalty = 1.5
+        self.gear = 1
+        self.clutch_rpm = max(self.rpm, self.idle * 1.1)
+
+    def shift_up(self):
+        if self.shift_timer > 0 or self.gear >= len(self.gears):
+            return
+        x = self.rpm / self.max_rpm
+        if self.green_lo <= x <= self.green_hi:
+            dur = 0.12
+            self.boost_timer, self.boost_mul = 0.9, 1.12
+        elif x > self.green_hi:
+            dur = 0.25
+        elif x >= 0.7:
+            dur = 0.2
+        else:
+            dur = 0.3
+        self.pending = self.gear + 1
+        self.shift_timer = dur * self.shift_mult
+
+    def step(self, dt, gas: bool, nitro: bool = False):
+        F = 0.0
+        thr = 1.0 if gas else 0.0
+        if self.shift_timer > 0:
+            self.shift_timer -= dt
+            target = self.wheel_rpm(self.pending)
+            self.rpm += (target - self.rpm) * min(1.0, dt * 12)
+            if self.shift_timer <= 0:
+                self.gear = self.pending
+                self.shift_timer = 0.0
+                self.clutch_rpm = 0.0
+        else:
+            wr = self.wheel_rpm(self.gear)
+            floor = self.idle * 1.1
+            if self.clutch_rpm > wr or wr < floor:
+                self.clutch_rpm = max(floor, self.clutch_rpm - (1800 if gas else 4000) * dt)
+                self.rpm = max(self.clutch_rpm, wr)
+            else:
+                self.clutch_rpm = 0.0
+                self.rpm = wr
+            if self.rpm >= self.max_rpm:
+                self.rpm = float(self.max_rpm)
+                if math.floor(self.t * 20) % 2 == 0:
+                    thr = 0.0
+            F = self.torque(self.rpm) * thr * self.ratio(self.gear) * self.eff / self.R
+            if self.boost_timer > 0:
+                F *= self.boost_mul
+            if nitro and gas and self.nitro_left > 0:
+                F *= self.nitro_mul
+                self.nitro_left = max(0.0, self.nitro_left - dt)
+            f_max = self.c["grip"] * self.w_grip * (0.7 if self.grip_penalty > 0 else 1.0) * self.mass * G * self.c["drive_factor"]
+            if F > f_max:
+                F = f_max * 0.9
+
+        v = self.v
+        drag = 0.5 * RHO * self.c["drag_area"] * v * v + (ROLL * self.roll_mult * self.mass * G if v > 0.1 else 0.0)
+        a = (F - drag) / self.mass
+        prev_d, prev_t = self.d, self.t
+        self.v = max(0.0, v + a * dt)
+        self.d += self.v * dt
+        self.t += dt
+        if self.boost_timer > 0:
+            self.boost_timer -= dt
+        if self.grip_penalty > 0:
+            self.grip_penalty -= dt
+        if not self.finished and self.d >= self.track:
+            frac = (self.track - prev_d) / (self.d - prev_d)
+            self.finish_time = prev_t + frac * dt
+            self.finished = True
+
+
+def simulate(car: dict, launch_x: float, shift_x: float, noise: float = 0.0,
+             rng: random.Random | None = None, max_time: float = 110.0,
+             distance: int = 402, weather: str = "clear", use_nitro: bool = False):
+    """Заезд бота/симуляция. Возвращает (finish_time, telemetry)."""
+    rng = rng or random.Random()
+    s = CarSim(car, distance=distance, weather=weather)
+    s.rpm = max(s.idle, min(1.0, launch_x) * s.max_rpm)
+    s.launch_now()
+    tel = [[0, 0.0]]
+    next_sample = SAMPLE
+    target = min(1.0, shift_x + rng.uniform(-noise, noise))
+    while not s.finished and s.t < max_time:
+        if s.shift_timer <= 0 and s.gear < len(s.gears) and s.rpm >= target * s.max_rpm:
+            s.shift_up()
+            target = min(1.0, shift_x + rng.uniform(-noise, noise))
+        s.step(DT, True, nitro=use_nitro and s.gear >= 2)
+        if not s.finished and s.t >= next_sample - 1e-9:
+            tel.append([round(s.t * 1000), round(s.d, 2)])
+            next_sample += SAMPLE
+    if not s.finished:
+        return None, tel
+    ft_ms = round(s.finish_time * 1000)
+    if tel[-1][0] >= ft_ms:
+        tel.pop()
+    tel.append([ft_ms, round(s.track, 2)])
+    return round(s.finish_time, 3), tel
+
+
+def _scale_tel(tel: list, scale: float):
+    new_tel = [[round(pt[0] * scale), pt[1]] for pt in tel]
+    for i in range(1, len(new_tel)):
+        if new_tel[i][0] <= new_tel[i - 1][0]:
+            new_tel[i][0] = new_tel[i - 1][0] + 1
+    return round(new_tel[-1][0] / 1000.0, 3), new_tel
+
+
+def bot_run(car: dict, skill: float, rng: random.Random, distance: int = 402, weather: str = "clear",
+            use_nitro: bool = False):
+    """skill 0..1 — чем выше, тем точнее старт и переключения."""
+    launch = 0.55 + rng.gauss(0, 0.20 * (1 - skill))
+    launch = max(0.2, min(0.95, launch))
+    glo, ghi, _ = shift_zone_for_car(car)
+    glo = float(car.get("green_lo", glo))
+    ghi = float(car.get("green_hi", ghi))
+    shift = (glo - 0.05) + (ghi - glo + 0.04) * skill
+    return simulate(car, launch, shift, noise=0.06 * (1 - skill) + 0.008, rng=rng,
+                    distance=distance, weather=weather, use_nitro=use_nitro)
+
+
+def adaptive_bot_run(opp_car: dict, my_car: dict, distance: int = 402, weather: str = "clear",
+                     rng: random.Random | None = None):
+    """Сначала оценивает реальные характеристики машин (best_time).
+    В ~20% заездов бот незаметно допускает реалистичную «человеческую» помарку
+    (чуть пробуксовал или чуть позже переключился — финиш на 1.5–5% слабее идеала игрока),
+    в остальных ~80% едет плотно и конкурентно по характеристикам своей машины."""
+    rng = rng or random.Random()
+    my_bt = best_time(my_car, distance=distance, weather=weather)
+    opp_bt = best_time(opp_car, distance=distance, weather=weather)
+    has_opp_nitro = int(opp_car.get("nitro_lvl", 0)) > 0
+    ratio = opp_bt / max(0.1, my_bt)
+    mercy = rng.random() < 0.20  # 20% незаметного подыгрыша (близкая плотная гонка)
+
+    if mercy:
+        # Выглядит как живой соперник с мелкой ошибкой на старте/переключении (едет плотно!)
+        ft, tel = bot_run(opp_car, rng.uniform(0.56, 0.78), rng, distance=distance, weather=weather)
+        if not ft or not tel:
+            return ft, tel
+        target = my_bt * rng.uniform(1.015, 1.052)
+        if ft < target * 0.99 or ft > target * 1.06:
+            ft, tel = _scale_tel(tel, target / ft)
+        return ft, tel
+
+    if ratio < 0.94:
+        # Соперник мощнее по характеристикам — серьёзный заезд, но чуть мягче крайние разрывы
+        ft, tel = bot_run(opp_car, rng.uniform(0.70, 0.89), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro)
+        if ft and tel and ft < my_bt * 0.96:
+            target = my_bt * rng.uniform(0.97, 1.028)
+            ft, tel = _scale_tel(tel, target / ft)
+        return ft, tel
+    if ratio <= 1.07:
+        # Близкие характеристики — честная плотная гонка
+        return bot_run(opp_car, rng.uniform(0.66, 0.89), rng, distance=distance,
+                       weather=weather, use_nitro=has_opp_nitro)
+    # Соперник слабее — старается держаться близко, чтобы победа ощущалась заслуженной
+    ft, tel = bot_run(opp_car, rng.uniform(0.78, 0.93), rng, distance=distance,
+                      weather=weather, use_nitro=has_opp_nitro)
+    if ft and tel and ft > my_bt * 1.10:
+        target = my_bt * rng.uniform(1.005, 1.06)
+        ft, tel = _scale_tel(tel, target / ft)
+    return ft, tel
+
+
+@lru_cache(maxsize=128)
+def _best_time_cached(key: tuple, distance: int, weather: str) -> float:
+    car = dict(key)
+    car["gear_ratios"] = list(car["gear_ratios"])
+    best = 999.0
+    has_nitro = int(car.get("nitro_lvl", 0)) > 0
+    for lx in (0.5, 0.55, 0.6, 0.65):
+        for sx in (0.86, 0.89, 0.92, 0.94, 0.955, 0.968):
+            ft, _ = simulate(car, lx, sx, rng=random.Random(0), distance=distance,
+                             weather=weather, use_nitro=has_nitro)
+            if ft:
+                best = min(best, ft)
+    return best
+
+
+PHYS_FIELDS = ("power", "weight", "max_rpm", "idle_rpm", "gear_ratios", "final_drive",
+               "wheel_radius", "grip", "drive_factor", "drag_area", "shift_mult", "eff_bonus",
+               "nitro_lvl", "roll_mult", "green_lo", "green_hi")
+
+
+def best_time(car: dict, distance: int = 402, weather: str = "clear") -> float:
+    glo, ghi, _ = shift_zone_for_car(car)
+    defaults = {"shift_mult": 1.0, "eff_bonus": 0.0, "nitro_lvl": 0, "roll_mult": 1.0,
+                "green_lo": glo, "green_hi": ghi}
+    key = tuple((k, tuple(car[k]) if k == "gear_ratios" else car.get(k, defaults.get(k, 0.0)))
+                for k in PHYS_FIELDS)
+    return _best_time_cached(key, distance, weather)
+
+
+# ---------- Тюнинг ----------
+TUNING_CATALOG = {
+    "stages": {
+        "engine": {
+            "name": "Двигатель", "icon": "🔧", "max": 3,
+            "desc": "+12% мощности и +250 об/мин за уровень",
+            "prices": [1200, 3500, 9000],
+            "labels": ["Сток", "Чип + распредвал", "Расточка + дроссели", "Ковка Stage 3"],
+        },
+        "turbo": {
+            "name": "Турбина", "icon": "🌀", "max": 3,
+            "desc": "+16% мощности и пшик блоу-оффа за уровень",
+            "prices": [2000, 5500, 14000],
+            "labels": ["Атмо", "Турбо 0.6 бар", "Гарретт 1.2 бар", "Би-турбо 2.0 бар"],
+        },
+        "gearbox": {
+            "name": "Коробка и сцепление", "icon": "⚙️", "max": 3,
+            "desc": "−16% время переключения, +2% КПД за уровень",
+            "prices": [1000, 2800, 7500],
+            "labels": ["Сток КПП", "Короткая кулиса", "Керамика + ряд", "Кулачковая КПП"],
+        },
+        "tires": {
+            "name": "Резина (слики)", "icon": "🛞", "max": 3,
+            "desc": "+0.08 к зацепу на старте за уровень",
+            "prices": [900, 2500, 6500],
+            "labels": ["Кама Евро", "Полуслики", "Драг-слики", "Липкие Хузьеры"],
+        },
+        "weight": {
+            "name": "Облегчение", "icon": "🪶", "max": 3,
+            "desc": "−5% веса кузова за уровень",
+            "prices": [800, 2200, 5500],
+            "labels": ["Сток салон", "Минус запаска", "Пластик + ковш", "Каркас и карбон"],
+        },
+        "intake": {
+            "name": "Впуск / Нулевик", "icon": "💨", "max": 3,
+            "desc": "+6% мощности и +150 об/мин за уровень",
+            "prices": [700, 1900, 4800],
+            "labels": ["Сток фильтр", "Нулевик K&N", "Холодный впуск", "Ресивер + дроссели"],
+        },
+        "exhaust": {
+            "name": "Выхлоп / Прямоток", "icon": "🔊", "max": 3,
+            "desc": "+7% мощности и прострелы огнём за уровень",
+            "prices": [850, 2400, 6200],
+            "labels": ["Сток банка", "Прямоток Stinger", "Паук 4-2-1", "Титан без ката"],
+        },
+        "ecu": {
+            "name": "Чип-тюнинг ЭБУ", "icon": "💻", "max": 3,
+            "desc": "+5% мощности и +100 об/мин за уровень",
+            "prices": [950, 2700, 6800],
+            "labels": ["Заводская прошивка", "Январь 7.2", "Онлайн-откатка", "Спорт ЭБУ + лаунч"],
+        },
+        "nitro": {
+            "name": "Закись азота (NOS)", "icon": "🔥", "max": 3,
+            "desc": "Мощнейший рывок кнопкой NITRO в заезде + синее пламя",
+            "prices": [4500, 12000, 28000],
+            "labels": ["Нет", "NOS 50 л.с. (1.8с)", "NOS 100 л.с. (2.6с)", "NOS 180 л.с. (3.6с)"],
+        },
+    },
+    "options": {
+        "suspension": {
+            "name": "Подвеска", "icon": "⬇️",
+            "items": [
+                {"id": "low2", "label": "БПАН в пол", "price": 700},
+                {"id": "low1", "label": "Занижение", "price": 400},
+                {"id": "stock", "label": "Сток", "price": 0},
+                {"id": "high1", "label": "Завышение", "price": 400},
+                {"id": "high2", "label": "Лифт +12 см", "price": 700},
+            ],
+        },
+        "rims": {
+            "name": "Диски", "icon": "⭕",
+            "items": [
+                {"id": "stock", "label": "Сток", "price": 0},
+                {"id": "black_steel", "label": "Чёрные штампы", "price": 500},
+                {"id": "arbuz", "label": "Арбузы", "price": 900},
+                {"id": "vossen", "label": "Vossen 10 спиц", "price": 1300},
+                {"id": "bbs_gold", "label": "BBS Золото", "price": 1500},
+                {"id": "te37", "label": "Volk TE37 Бронза", "price": 1700},
+                {"id": "sport_red", "label": "Спорт (красный кант)", "price": 1800},
+                {"id": "amg_mono", "label": "AMG Monoblock", "price": 2000},
+                {"id": "chrome_deep", "label": "Разварки хром", "price": 2200},
+                {"id": "white_wall", "label": "Вайтволлы ретро", "price": 2400},
+                {"id": "neon_rim", "label": "Неоновый обод", "price": 3200},
+            ],
+        },
+        "bodykit": {
+            "name": "Внешний обвес", "icon": "🛡️",
+            "items": [
+                {"id": "none", "label": "Сток", "price": 0},
+                {"id": "street", "label": "Сплиттер + пороги", "price": 3000},
+                {"id": "widebody", "label": "Widebody + ковш", "price": 6500},
+                {"id": "drag_pro", "label": "Drag Pro (вилли-бар + парашют)", "price": 12000},
+            ],
+        },
+        "headlights": {
+            "name": "Цвет фар", "icon": "💡",
+            "items": [
+                {"id": "stock", "label": "Галоген", "price": 0, "hex": "#fff4c2"},
+                {"id": "xenon", "label": "Ксенон", "price": 600, "hex": "#d9f2ff"},
+                {"id": "yellow", "label": "Жёлтые ПТФ", "price": 700, "hex": "#ffd83d"},
+                {"id": "blue", "label": "Синие LED", "price": 900, "hex": "#4da6ff"},
+                {"id": "pink", "label": "Розовые", "price": 1100, "hex": "#ff5ec4"},
+                {"id": "green", "label": "Зелёные", "price": 1100, "hex": "#38ff7a"},
+                {"id": "red", "label": "Красные", "price": 1400, "hex": "#ff2e3d"},
+            ],
+        },
+        "spoiler": {
+            "name": "Спойлер", "icon": "🪽",
+            "items": [
+                {"id": "none", "label": "Нет", "price": 0},
+                {"id": "lip", "label": "Лип-спойлер", "price": 650},
+                {"id": "gt", "label": "GT-крыло карбон", "price": 1600},
+            ],
+        },
+        "siren": {
+            "name": "Мигалки", "icon": "🚨",
+            "items": [
+                {"id": "none", "label": "Нет", "price": 0},
+                {"id": "police", "label": "ДПС (СГУ)", "price": 1800},
+                {"id": "amber", "label": "Жёлтая", "price": 900},
+            ],
+        },
+        "neon": {
+            "name": "Неон под днищем", "icon": "✨",
+            "items": [
+                {"id": "none", "label": "Нет", "price": 0},
+                {"id": "pink", "label": "Розовый", "price": 800, "hex": "#ff3eb5"},
+                {"id": "cyan", "label": "Бирюза", "price": 800, "hex": "#00f0ff"},
+                {"id": "red", "label": "Красный", "price": 800, "hex": "#ff2a2a"},
+                {"id": "green", "label": "Зелёный", "price": 800, "hex": "#2ee07a"},
+                {"id": "purple", "label": "Фиолет", "price": 800, "hex": "#a855f7"},
+            ],
+        },
+        "tint": {
+            "name": "Тонировка", "icon": "🕶️",
+            "items": [
+                {"id": "none", "label": "Сток", "price": 0},
+                {"id": "dark", "label": "Полукруг 15%", "price": 300},
+                {"id": "bunker", "label": "Бункер 5%", "price": 600},
+            ],
+        },
+        "color": {
+            "name": "Покраска", "icon": "🎨",
+            "items": [
+                {"id": "stock", "label": "Завод", "price": 0},
+                {"id": "#15171b", "label": "Чёрный", "price": 400, "hex": "#15171b"},
+                {"id": "#e8ecf2", "label": "Белый", "price": 400, "hex": "#e8ecf2"},
+                {"id": "#c82828", "label": "Красный", "price": 400, "hex": "#c82828"},
+                {"id": "#1d5fd0", "label": "Синий", "price": 400, "hex": "#1d5fd0"},
+                {"id": "#2ecc71", "label": "Кислота", "price": 500, "hex": "#2ecc71"},
+                {"id": "#8e44ad", "label": "Баклажан", "price": 500, "hex": "#8e44ad"},
+                {"id": "#e6a800", "label": "Золото", "price": 700, "hex": "#e6a800"},
+                {"id": "#ff5fa2", "label": "Розовый", "price": 600, "hex": "#ff5fa2"},
+            ],
+        },
+    },
+}
+
+# ---------- Уникальный АДМИН-ТЮНИНГ (НЕ продаётся в игре, выдаётся ТОЛЬКО через admin_panel.py!) ----------
+ADMIN_EXCLUSIVE_OPTIONS = {
+    "admin_paint": {
+        "name": "Эксклюзивная краска", "icon": "🌈",
+        "items": [
+            {"id": "none", "label": "Нет (обычная)"},
+            {"id": "chrome", "label": "🪞 Зеркальный Хром"},
+            {"id": "gold", "label": "👑 Жидкое Золото"},
+            {"id": "rainbow", "label": "🌈 Хамелеон RGB"},
+            {"id": "carbon", "label": "⬛ Кованый Карбон"},
+            {"id": "galaxy", "label": "🌌 Космос со звёздами"},
+        ],
+    },
+    "admin_aura": {
+        "name": "Аура вокруг машины", "icon": "✨",
+        "items": [
+            {"id": "none", "label": "Нет"},
+            {"id": "fire", "label": "🔥 Огненная аура"},
+            {"id": "lightning", "label": "⚡ Электрические молнии"},
+            {"id": "matrix", "label": "💚 Кибер-импульс"},
+            {"id": "royal", "label": "👑 Золотое сияние VIP"},
+        ],
+    },
+    "admin_roof": {
+        "name": "Декор на крыше", "icon": "👑",
+        "items": [
+            {"id": "none", "label": "Нет"},
+            {"id": "crown", "label": "👑 Золотая корона"},
+            {"id": "horns", "label": "😈 Дьявольские рога"},
+            {"id": "halo", "label": "😇 Золотой нимб"},
+            {"id": "vip_siren", "label": "🚨 VIP-балка ФСО + стробоскопы"},
+        ],
+    },
+    "admin_wheels": {
+        "name": "Эксклюзивные колёса", "icon": "💫",
+        "items": [
+            {"id": "none", "label": "Нет (обычные диски)"},
+            {"id": "rgb_rim", "label": "🌈 RGB-диски"},
+            {"id": "gold_spin", "label": "👑 Золотые диски VIP"},
+            {"id": "fire_wheels", "label": "🔥 Огненные колёса"},
+        ],
+    },
+}
+
+DEFAULT_TUNING = {
+    "engine": 0, "turbo": 0, "gearbox": 0, "tires": 0, "weight": 0,
+    "intake": 0, "exhaust": 0, "ecu": 0, "nitro": 0,
+    "tire_psi": 2.2, "final_mult": 1.0,
+    "engine_car_id": None,
+    "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
+    "spoiler": "none", "siren": "none", "neon": "none", "tint": "none", "color": "stock",
+    "admin_paint": "none", "admin_aura": "none", "admin_roof": "none", "admin_wheels": "none",
+    "owned": {},
+}
+
+
+def tuning_price_mult(car_price: int, min_rating: int = 0) -> float:
+    """Множитель цены тюнинга пропорционально стоимости авто (или рейтингу эксклюзива)."""
+    excl_val = min(4_500_000, max(300_000, (min_rating - 1800) * 550)) if min_rating > 0 else 0
+    eff_price = max(car_price, excl_val)
+    if eff_price <= 8000:
+        return 1.0
+    return round(0.65 + (eff_price / 38000.0) ** 0.68, 2)
+
+
+def car_coin_bonus(car_price: int, min_rating: int = 0) -> float:
+    """Небольшой бонус к монетам (₽) для каждой машины по возрастанию стоимости/эксклюзивности."""
+    if min_rating > 0:
+        if min_rating >= 9000:
+            return 0.55  # Bugatti Chiron: +55%
+        # Эксклюзивы 2150..3500 🏆: плавно от +24% до +42%
+        k = max(0.0, min(1.0, (min_rating - 2150) / 1350.0))
+        return round(0.24 + 0.18 * k, 2)
+    if car_price <= 0:
+        return 0.0
+    # Обычные машины 8 000..2 800 000 ₽: плавно от +2% до +32%
+    k = math.log1p(car_price / 8000.0) / math.log1p(2_800_000.0 / 8000.0)
+    return round(max(0.02, min(0.32, 0.02 + 0.30 * (k ** 1.35))), 2)
+
+
+def scaled_tune_price(base_price: int, car_price: int, min_rating: int = 0) -> int:
+    if base_price <= 0:
+        return 0
+    return max(50, int(round(base_price * tuning_price_mult(car_price, min_rating) / 50.0) * 50))
+
+
+def normalize_tuning(t: dict | None) -> dict:
+    res = {**DEFAULT_TUNING, "owned": {}}
+    if not isinstance(t, dict):
+        return res
+    for k, meta in TUNING_CATALOG["stages"].items():
+        v = t.get(k, 0)
+        res[k] = max(0, min(meta["max"], int(v))) if isinstance(v, (int, float)) else 0
+    for k, meta in TUNING_CATALOG["options"].items():
+        valid = {it["id"] for it in meta["items"]}
+        v = t.get(k)
+        res[k] = v if v in valid else DEFAULT_TUNING[k]
+    for k, meta in ADMIN_EXCLUSIVE_OPTIONS.items():
+        valid = {it["id"] for it in meta["items"]}
+        v = t.get(k)
+        res[k] = v if v in valid else "none"
+    psi = t.get("tire_psi", 2.2)
+    res["tire_psi"] = round(max(1.2, min(3.2, float(psi))), 2) if isinstance(psi, (int, float)) else 2.2
+    fm = t.get("final_mult", 1.0)
+    res["final_mult"] = round(max(0.75, min(1.35, float(fm))), 2) if isinstance(fm, (int, float)) else 1.0
+    ecid = t.get("engine_car_id")
+    res["engine_car_id"] = int(ecid) if isinstance(ecid, (int, float)) and int(ecid) > 0 else None
+    owned = t.get("owned")
+    if isinstance(owned, dict):
+        res["owned"] = {k: list(v) for k, v in owned.items() if isinstance(v, list)}
+    return res
+
+
+def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None) -> dict:
+    """Возвращает копию характеристик авто с учётом внутреннего тюнинга и свапа мотора."""
+    t = normalize_tuning(tuning)
+    out = dict(car)
+    eng_src = engine_car if (engine_car and engine_car.get("id") != car.get("id")) else car
+    eng, trb, gbx, tir, wgt = t["engine"], t["turbo"], t["gearbox"], t["tires"], t["weight"]
+    intk, exh, ecu = t["intake"], t["exhaust"], t["ecu"]
+    out["base_power"] = eng_src["power"]
+    out["base_weight"] = car["weight"]
+    out["base_grip"] = car["grip"]
+    out["base_final_drive"] = car["final_drive"]
+    p_mult = (1 + 0.12 * eng) * (1 + 0.16 * trb) * (1 + 0.06 * intk) * (1 + 0.07 * exh) * (1 + 0.05 * ecu)
+    out["power"] = round(eng_src["power"] * p_mult)
+    out["max_rpm"] = eng_src["max_rpm"] + 250 * eng + 150 * intk + 100 * ecu
+    out["idle_rpm"] = eng_src["idle_rpm"]
+    out["weight"] = round(car["weight"] * (1 - 0.05 * wgt))
+    psi = t["tire_psi"]
+    dp = 2.2 - psi
+    psi_grip = 0.16 * dp if dp >= 0 else 0.12 * dp
+    roll_mult = (1.0 + 0.85 * dp) if dp >= 0 else max(0.45, 1.0 + 0.50 * dp)
+    out["grip"] = round(max(0.45, car["grip"] + 0.08 * tir + psi_grip), 3)
+    out["roll_mult"] = round(roll_mult, 3)
+    out["final_drive"] = round(car["final_drive"] * t["final_mult"], 3)
+    out["shift_mult"] = round(max(0.45, 1.0 - 0.16 * gbx), 3)
+    out["eff_bonus"] = round(0.02 * gbx, 3)
+    out["nitro_lvl"] = t["nitro"]
+    glo, ghi, gdiff = shift_zone_for_car(car)
+    out["green_lo"] = glo
+    out["green_hi"] = ghi
+    out["shift_diff"] = gdiff
+    out["tuning_mult"] = tuning_price_mult(car.get("price", 0), car.get("min_rating", 0))
+    out["coin_bonus"] = car_coin_bonus(car.get("price", 0), car.get("min_rating", 0))
+    out["engine_car_id"] = eng_src.get("id")
+    out["engine_car_name"] = eng_src.get("name", car.get("name", ""))
+    out["engine_swapped"] = bool(engine_car and engine_car.get("id") != car.get("id"))
+    out["engine_tuning_mult"] = tuning_price_mult(eng_src.get("price", 0), eng_src.get("min_rating", 0))
+    out["tuning"] = t
+    return out
+
+
+# ---------- Бокс номеров РФ (полный рандом) ----------
+PLATE_LETTERS = "АВЕКМНОРСТУХ"
+RF_REGIONS = [
+    *(f"{i:02d}" for i in range(1, 100)),
+    "102", "116", "123", "124", "125", "134", "150", "152", "154",
+    "159", "161", "163", "164", "174", "177", "178", "186", "190",
+    "196", "197", "198", "199", "716", "750", "761", "777", "797", "799",
+]
+
+
+def classify_plate(l1: str, num: str, l2: str, l3: str, reg: str) -> str:
+    """Определяет редкость уже выпавшего случайного номера РФ."""
+    same_digits = num[0] == num[1] == num[2]
+    same_letters = l1 == l2 == l3
+    mirror = num[0] == num[2]
+    round_num = num in ("001", "002", "003", "005", "007", "009", "100", "200", "300", "500", "700", "900")
+    blat_series = f"{l1}{l2}{l3}" in ("АМР", "ЕКХ", "ВОР", "ХАМ", "ООО", "ААА", "МММ", "ККК", "ССС")
+
+    if (same_digits and same_letters) or (blat_series and (same_digits or round_num)):
+        return "legendary"
+    if same_digits or same_letters or round_num:
+        return "epic"
+    if mirror or l2 == l3 or l1 == l2:
+        return "rare"
+    return "common"
+
+
+def roll_plate(taken: set[str] | None = None) -> dict:
+    """Полный рандом номера РФ (без подкрутки), с проверкой глобальной уникальности."""
+    taken_set = set(taken or ())
+    L = lambda: random.choice(PLATE_LETTERS)
+    for _ in range(500):
+        l1, l2, l3 = L(), L(), L()
+        num = f"{random.randint(1, 999):03d}"
+        reg = random.choice(RF_REGIONS)
+        plate = f"{l1}{num}{l2}{l3} {reg}"
+        if plate not in taken_set:
+            rarity = classify_plate(l1, num, l2, l3, reg)
+            bonus_rub = 10000 if rarity == "legendary" else (5000 if rarity == "epic" else 0)
+            return {"plate": plate, "rarity": rarity, "bonus_rub": bonus_rub}
+    return {"plate": None, "rarity": "common", "bonus_rub": 0}
+
+
+def plate_rarity_from_str(plate: str) -> str:
+    """Определяет редкость существующего номера формата 'А777АА 77'."""
+    parts = plate.strip().split()
+    if len(parts) < 2 or len(parts[0]) < 6:
+        return "common"
+    m, reg = parts[0], parts[1]
+    return classify_plate(m[0], m[1:4], m[4], m[5], reg)
+
+
+# ---------- Пакеты Telegram Stars ----------
+STAR_PACKS = [
+    {"id": "s10", "stars": 10, "crystals": 20, "badge": ""},
+    {"id": "s25", "stars": 25, "crystals": 55, "badge": "+10%"},
+    {"id": "s50", "stars": 50, "crystals": 120, "badge": "+20%"},
+    {"id": "s100", "stars": 100, "crystals": 260, "badge": "+30%"},
+    {"id": "s250", "stars": 250, "crystals": 700, "badge": "+40%"},
+]
+
+# ---------- Ежедневные задания (1 / 2 / 3 кристалла) ----------
+QUEST_POOLS = {
+    1: [
+        {"type": "wins", "target": 3, "title": "Выиграй 3 заезда"},
+        {"type": "perfect_shifts", "target": 8, "title": "Сделай 8 идеальных переключений"},
+        {"type": "races_800", "target": 2, "title": "Проедь 2 заезда на 800 м"},
+    ],
+    2: [
+        {"type": "streak", "target": 4, "title": "Выиграй 4 заезда подряд"},
+        {"type": "wins_800", "target": 4, "title": "Победи 4 раза на дистанции 800 м"},
+        {"type": "perfect_shifts", "target": 18, "title": "Сделай 18 идеальных переключений"},
+        {"type": "wins_weather", "target": 2, "title": "Победи 2 раза в дождь или снег"},
+    ],
+    3: [
+        {"type": "wins", "target": 10, "title": "Выиграй 10 заездов за день"},
+        {"type": "streak", "target": 7, "title": "Набери серию из 7 побед подряд"},
+        {"type": "perfect_shifts", "target": 35, "title": "Сделай 35 идеальных переключений"},
+        {"type": "perfect_launch", "target": 5, "title": "Сделай 5 идеальных стартов"},
+    ],
+}
+
+
+def generate_daily_quests(user_id: int, day_str: str) -> list[dict]:
+    rng = random.Random(f"{user_id}:{day_str}")
+    out = []
+    for reward in (1, 2, 3):
+        tpl = rng.choice(QUEST_POOLS[reward])
+        out.append({
+            "id": f"q{reward}",
+            "type": tpl["type"],
+            "title": tpl["title"],
+            "target": tpl["target"],
+            "progress": 0,
+            "reward": reward,
+            "claimed": False,
+        })
+    return out
+
+
+def update_quests_progress(quests: list[dict], *, win: bool, distance: int, weather: str,
+                           perfect_shifts: int, perfect_launch: bool, win_streak: int) -> list[dict]:
+    updated = []
+    for q in quests:
+        q = dict(q)
+        if not q.get("claimed"):
+            t = q["type"]
+            if t == "wins" and win:
+                q["progress"] = min(q["target"], q["progress"] + 1)
+            elif t == "perfect_shifts" and perfect_shifts > 0:
+                q["progress"] = min(q["target"], q["progress"] + perfect_shifts)
+            elif t == "races_800" and distance >= 800:
+                q["progress"] = min(q["target"], q["progress"] + 1)
+            elif t == "wins_800" and win and distance >= 800:
+                q["progress"] = min(q["target"], q["progress"] + 1)
+            elif t == "wins_weather" and win and weather in ("rain", "snow"):
+                q["progress"] = min(q["target"], q["progress"] + 1)
+            elif t == "perfect_launch" and perfect_launch:
+                q["progress"] = min(q["target"], q["progress"] + 1)
+            elif t == "streak":
+                q["progress"] = min(q["target"], max(q["progress"], win_streak))
+        updated.append(q)
+    return updated
+
+
+def validate_telemetry(car: dict, finish_time: float, telemetry: list,
+                       distance: int = 402, weather: str = "clear") -> str | None:
+    """Возвращает текст ошибки или None, если заезд правдоподобен."""
+    track = TRACKS.get(distance, TRACK)
+    if not isinstance(telemetry, list) or not (10 <= len(telemetry) <= 6000):
+        return "некорректная длина телеметрии"
+    prev_t, prev_d = -1, -1.0
+    for p in telemetry:
+        if not (isinstance(p, (list, tuple)) and len(p) >= 2):
+            return "некорректная точка"
+        t, d = float(p[0]), float(p[1])
+        if t <= prev_t or d < prev_d - 1e-6:
+            return "телеметрия не монотонна"
+        if prev_t >= 0:
+            dt = (t - prev_t) / 1000
+            if dt > 0.5:
+                return "разрыв в телеметрии"
+            if (d - prev_d) / dt > 175:
+                return "нереальная скорость"
+        prev_t, prev_d = t, d
+    if prev_d < track - 0.5:
+        return "заезд не завершён"
+    if abs(prev_t / 1000 - finish_time) > 0.12:
+        return "время финиша не совпадает с телеметрией"
+    if finish_time < best_time(car, distance=distance, weather=weather) * 0.93:
+        return "время быстрее физически возможного"
+    return None
+
+
+def elo_delta(my_rating: int, opp_rating: int, win: bool, k: int = 32) -> int:
+    expected = 1 / (1 + 10 ** ((opp_rating - my_rating) / 400))
+    return round(k * ((1.0 if win else 0.0) - expected))
+
+
+CLASS_MULT = {"D": 1.0, "C": 1.3, "B": 1.7, "A": 2.1, "S": 2.5, "X": 3.2}
+
+
+def streak_multiplier(win_streak: int) -> float:
+    if win_streak >= 10:
+        return 2.0
+    if win_streak >= 5:
+        return 1.5
+    if win_streak >= 3:
+        return 1.3
+    if win_streak >= 2:
+        return 1.15
+    return 1.0
+
+
+def xp_needed(level: int) -> int:
+    """XP для перехода с level на level+1 (экспоненциальная кривая)."""
+    return round(120 * (1.28 ** (max(1, level) - 1)))
+
+
+def level_progress(total_xp: int, max_level: int = 30) -> tuple[int, int, int]:
+    """Возвращает (level, xp_in_current_level, xp_needed_for_next)."""
+    lvl = 1
+    rem = max(0, int(total_xp))
+    while lvl < max_level:
+        need = xp_needed(lvl)
+        if rem < need:
+            return lvl, rem, need
+        rem -= need
+        lvl += 1
+    return max_level, xp_needed(max_level), xp_needed(max_level)
+
+
+def max_level_xp(max_level: int = 30) -> int:
+    return sum(xp_needed(l) for l in range(1, max_level))
+
+
+def level_multiplier(level: int) -> float:
+    """Бонус к награде в рублях от уровня: +8% за каждый уровень."""
+    return round(1.0 + 0.08 * (max(1, level) - 1), 2)
+
+
+def race_xp(win: bool, car_class: str, perfect_shifts: int = 0, distance: int = 402) -> int:
+    mult = CLASS_MULT.get(car_class, 1.0)
+    if not win:
+        return int(20 * mult)
+    base = 65 + (25 if distance >= 800 else 0) + min(5, perfect_shifts) * 8
+    return int(base * mult)
+
+
+def race_reward(win: bool, car_class: str, my_time: float, opp_time: float,
+                win_streak: int = 0, distance: int = 402, level: int = 1, coin_bonus: float = 0.0) -> int:
+    mult = CLASS_MULT.get(car_class, 1.0) * (1.35 if distance >= 800 else 1.0) * level_multiplier(level) * (1.0 + max(0.0, coin_bonus))
+    if not win:
+        return int(100 * mult)
+    margin_bonus = min(300, int(max(0.0, opp_time - my_time) * 100))
+    return int((400 + margin_bonus) * mult * streak_multiplier(win_streak))
+
+
+# ---------- Режим «Погоня от ДПС» (бесконечная, 1★–5★, ставка до 10% / 50к ₽) ----------
+CHASE_MAX_BET = 50_000
+CHASE_BET_PCT = 0.10
+CHASE_STAR_THRESHOLDS = [
+    (1, 0),       # 1★: ×1 (0 м+)
+    (2, 350),     # 2★: ×2 (350 м+)
+    (3, 850),     # 3★: ×3 (850 м+)
+    (4, 1500),    # 4★: ×4 (1500 м+)
+    (5, 2300),    # 5★: ×5 (2300 м+)
+]
+
+
+def chase_stars_for_distance(distance: int) -> int:
+    stars = 1
+    for st, req_d in CHASE_STAR_THRESHOLDS:
+        if distance >= req_d:
+            stars = st
+    return stars
+
+
+def chase_payout(bet: int, stars: int, distance: int, coin_bonus: float = 0.0) -> int:
+    """Множитель ставки = уровень звёзд (1★=×1 .. 5★=×5) + небольшой бонус за дистанцию."""
+    stars = max(1, min(5, int(stars)))
+    dist_bonus = int((max(0, distance) * 0.65) * (1.0 + max(0.0, coin_bonus)))
+    if bet > 0:
+        return int(bet * stars + dist_bonus)
+    # Если игрок поехал без ставки (0 ₽) — всё равно даём приятную награду в рублях за отрыв
+    return int((250 * stars + dist_bonus) * (1.0 + max(0.0, coin_bonus)))
+
+
+# ---------- Режим «Битва с боссами» (10 боссов, 5 💎 за каждого) ----------
+BOSSES = [
+    {
+        "id": 1, "name": "Дядя Коля", "title": "Король двора", "emoji": "🧢",
+        "car_code": "vaz2101", "plate": "К001ОЛ 77",
+        "env": "city", "tod": "day", "distance": 402, "weather": "clear",
+        "skill": 0.42, "use_nitro": False, "reward_crystals": 5, "reward_money": 3000,
+        "quote": "Моя Копейка ещё твоего деда обгоняла! Погнали!",
+        "tuning": {"engine": 1, "tires": 1, "color": "#c82828", "rims": "black_steel",
+                   "suspension": "low1", "tint": "dark"},
+    },
+    {
+        "id": 2, "name": "Санёк БПАН", "title": "Шторм деревни", "emoji": "🕶️",
+        "car_code": "vaz2107", "plate": "В777ОР 05",
+        "env": "village", "tod": "sunset", "distance": 402, "weather": "clear",
+        "skill": 0.50, "use_nitro": False, "reward_crystals": 5, "reward_money": 5000,
+        "quote": "Ниже только асфальт! Попробуй догони!",
+        "tuning": {"engine": 2, "exhaust": 1, "gearbox": 1, "color": "#15171b",
+                   "rims": "arbuz", "suspension": "low2", "tint": "bunker", "headlights": "yellow"},
+    },
+    {
+        "id": 3, "name": "Витя Четырка", "title": "Гроза промзоны", "emoji": "🔥",
+        "car_code": "vaz2114", "plate": "У014АА 63",
+        "env": "industrial", "tod": "night", "distance": 402, "weather": "clear",
+        "skill": 0.56, "use_nitro": False, "reward_crystals": 5, "reward_money": 8000,
+        "quote": "Прямоток орёт на всю промзону — держись!",
+        "tuning": {"engine": 2, "turbo": 1, "tires": 1, "color": "#e8ecf2",
+                   "rims": "vossen", "suspension": "low2", "spoiler": "lip", "neon": "green"},
+    },
+    {
+        "id": 4, "name": "Рашид 16V", "title": "Опер на трассе", "emoji": "🚨",
+        "car_code": "priora", "plate": "А095МР 95",
+        "env": "highway", "tod": "sunset", "distance": 402, "weather": "clear",
+        "skill": 0.62, "use_nitro": False, "reward_crystals": 5, "reward_money": 12000,
+        "quote": "Приора в бункере, шеснарь на турбине — без шансов!",
+        "tuning": {"engine": 2, "turbo": 2, "gearbox": 1, "tires": 2, "color": "#15171b",
+                   "rims": "bbs_gold", "suspension": "low2", "tint": "bunker",
+                   "headlights": "xenon", "siren": "police"},
+    },
+    {
+        "id": 5, "name": "Артур Спорт", "title": "Хозяин моста", "emoji": "🏁",
+        "car_code": "vesta_sport", "plate": "С555РТ 777",
+        "env": "bridge", "tod": "sunset", "distance": 800, "weather": "clear",
+        "skill": 0.68, "use_nitro": False, "reward_crystals": 5, "reward_money": 18000,
+        "quote": "На 800 метрах твой мотор сдуется, проверяем!",
+        "tuning": {"engine": 2, "turbo": 2, "gearbox": 2, "tires": 2, "intake": 2,
+                   "color": "#c82828", "rims": "te37", "bodykit": "street",
+                   "spoiler": "gt", "headlights": "blue"},
+    },
+    {
+        "id": 6, "name": "Шеф на Кабане", "title": "Авторитет 90-х", "emoji": "💼",
+        "car_code": "merc_w140", "plate": "А600МР 77",
+        "env": "moscow", "tod": "night", "distance": 402, "weather": "clear",
+        "skill": 0.72, "use_nitro": False, "reward_crystals": 5, "reward_money": 26000,
+        "quote": "V12 под капотом и мигалка на крыше. Уступи дорогу.",
+        "tuning": {"engine": 1, "turbo": 1, "gearbox": 2, "tires": 2, "weight": 1,
+                   "color": "#15171b", "rims": "amg_mono", "tint": "bunker",
+                   "siren": "police", "headlights": "xenon"},
+    },
+    {
+        "id": 7, "name": "Кэндзи Самурай", "title": "Призрак ВПП", "emoji": "🐉",
+        "car_code": "skyline_r34", "plate": "Е034КХ 125",
+        "env": "airport", "tod": "night", "distance": 402, "weather": "clear",
+        "skill": 0.78, "use_nitro": False, "reward_crystals": 5, "reward_money": 36000,
+        "quote": "RB26 на полном приводе — на взлётке мне нет равных!",
+        "tuning": {"engine": 2, "turbo": 2, "gearbox": 2, "tires": 2, "exhaust": 2,
+                   "color": "#1d5fd0", "rims": "bbs_gold", "bodykit": "widebody",
+                   "spoiler": "gt", "neon": "cyan", "headlights": "blue"},
+    },
+    {
+        "id": 8, "name": "Макс Битурбо", "title": "Ночной вихрь", "emoji": "⚡",
+        "car_code": "bmw_m5f90", "plate": "М005ММ 777",
+        "env": "bridge", "tod": "night", "distance": 800, "weather": "clear",
+        "skill": 0.83, "use_nitro": True, "reward_crystals": 5, "reward_money": 50000,
+        "quote": "Полный привод, V8 и закись — готовься глотать пыль!",
+        "tuning": {"engine": 2, "turbo": 2, "gearbox": 3, "tires": 3, "weight": 2, "nitro": 1,
+                   "color": "#8e44ad", "rims": "sport_red", "bodykit": "widebody",
+                   "headlights": "red", "neon": "purple", "tint": "bunker"},
+    },
+    {
+        "id": 9, "name": "Годзилла Про", "title": "Повелитель драга", "emoji": "🦖",
+        "car_code": "gtr_r35", "plate": "Х999ХХ 99",
+        "env": "airport", "tod": "sunset", "distance": 402, "weather": "clear",
+        "skill": 0.88, "use_nitro": True, "reward_crystals": 5, "reward_money": 70000,
+        "quote": "Драг-слики и парашют сзади — ты точно уверен?",
+        "tuning": {"engine": 3, "turbo": 3, "gearbox": 3, "tires": 3, "weight": 2,
+                   "ecu": 3, "nitro": 2, "color": "#e8ecf2", "rims": "neon_rim",
+                   "bodykit": "drag_pro", "spoiler": "gt", "headlights": "green", "neon": "green"},
+    },
+    {
+        "id": 10, "name": "КОРОЛЬ СИТИ", "title": "Легенда W16", "emoji": "👑",
+        "car_code": "bugatti", "plate": "А777АА 777",
+        "env": "moscow", "tod": "night", "distance": 800, "weather": "clear",
+        "skill": 0.92, "use_nitro": True, "reward_crystals": 5, "reward_money": 120000,
+        "quote": "1500 сил, W16 и трон мегаполиса. Докажи, что достоин!",
+        "tuning": {"engine": 3, "turbo": 3, "gearbox": 3, "tires": 3, "weight": 3,
+                   "intake": 3, "exhaust": 3, "ecu": 3, "nitro": 3,
+                   "color": "#e6a800", "rims": "chrome_deep", "bodykit": "drag_pro",
+                   "headlights": "pink", "neon": "pink", "tint": "bunker"},
+    },
+]
+BOSSES_BY_ID = {b["id"]: b for b in BOSSES}
+
+
+def boss_run(boss: dict, base_car: dict):
+    """Детерминированный заезд босса (одинаковое время в карточке и в гонке)."""
+    tuned = apply_tuning(base_car, boss.get("tuning"))
+    rng = random.Random(7000 + boss["id"] * 131)
+    sk = boss["skill"]
+    launch = max(0.35, min(0.75, 0.55 + rng.gauss(0, 0.12 * (1 - sk))))
+    shift = tuned["green_lo"] + (tuned["green_hi"] - tuned["green_lo"]) * (0.25 + 0.6 * sk)
+    ft, tel = simulate(
+        tuned, launch, shift, noise=0.04 * (1 - sk) + 0.006, rng=rng,
+        distance=boss["distance"], weather=boss["weather"], use_nitro=bool(boss.get("use_nitro")),
+    )
+    return tuned, ft, tel
+
+
+# ---------- Ачивки (1–2 💎 обычные/редкие, 5 💎 супер-редкие) ----------
+ACHIEVEMENTS = [
+    {"id": "first_win", "icon": "🏁", "title": "Первая кровь", "desc": "Одержи свою первую победу в заезде", "reward": 1, "tier": "common"},
+    {"id": "perfect_5", "icon": "🎯", "title": "Чувство ритма", "desc": "Сделай 5 идеальных переключений за один заезд", "reward": 1, "tier": "common"},
+    {"id": "rain_win", "icon": "🌧️", "title": "Властелин дождя", "desc": "Выиграй заезд в дождливую погоду", "reward": 1, "tier": "common"},
+    {"id": "snow_win", "icon": "❄️", "title": "Зимний дрифтер", "desc": "Выиграй заезд в снегопад", "reward": 1, "tier": "common"},
+    {"id": "swap_master", "icon": "🔁", "title": "Франкенштейн", "desc": "Сделай первый свап двигателя между машинами", "reward": 1, "tier": "common"},
+    {"id": "dist_800_win", "icon": "🛣️", "title": "Король полмили", "desc": "Победи в заезде на 800 метров", "reward": 1, "tier": "common"},
+    {"id": "streak_5", "icon": "🔥", "title": "Горячая серия", "desc": "Выиграй 5 заездов подряд", "reward": 2, "tier": "rare"},
+    {"id": "photo_finish", "icon": "📸", "title": "Фотофиниш!", "desc": "Выиграй с отрывом меньше 0.05 секунды", "reward": 2, "tier": "rare"},
+    {"id": "speed_300", "icon": "💨", "title": "Клуб 300+", "desc": "Пересеки финиш на скорости 300+ км/ч", "reward": 2, "tier": "rare"},
+    {"id": "sub_10", "icon": "⚡", "title": "Из 10 секунд", "desc": "Проедь 402 метра быстрее 10.00 секунд", "reward": 2, "tier": "rare"},
+    {"id": "boss_5", "icon": "🥊", "title": "Гроза боссов", "desc": "Победи 5 боссов", "reward": 2, "tier": "rare"},
+    {"id": "golden_plane", "icon": "✈️", "title": "Золотой борт", "desc": "Заметь ультра-редкий золотой самолёт в небе (<1%)", "reward": 5, "tier": "legendary"},
+    {"id": "rare_road", "icon": "🚓", "title": "Свидетель ЧП", "desc": "Встреть ДПС, пожарных или попутку в заезде (<1%)", "reward": 5, "tier": "legendary"},
+    {"id": "sub_8", "icon": "🚀", "title": "Гипердраг", "desc": "Проедь 402 метра быстрее 8.00 секунд", "reward": 5, "tier": "legendary"},
+    {"id": "streak_15", "icon": "👑", "title": "Непобедимый", "desc": "Выиграй 15 заездов подряд", "reward": 5, "tier": "legendary"},
+    {"id": "boss_all", "icon": "🏆", "title": "Король всех боссов", "desc": "Победи всех 10 боссов", "reward": 5, "tier": "legendary"},
+    {"id": "chase_3", "icon": "🚓", "title": "Уход на 3★", "desc": "Уйди от ДПС на 3+ звёздах розыска", "reward": 1, "tier": "common"},
+    {"id": "chase_4", "icon": "🚁", "title": "Скрылся от вертолёта", "desc": "Уйди от ДПС на 4+ звёздах розыска", "reward": 2, "tier": "rare"},
+    {"id": "chase_5", "icon": "⭐", "title": "Неуловимый 5★", "desc": "Уйди от Спецполка на максимальных 5 звёздах!", "reward": 5, "tier": "legendary"},
+]
+ACHIEVEMENTS_BY_ID = {a["id"]: a for a in ACHIEVEMENTS}
+
+
+def normalize_ach(raw: dict | None) -> dict:
+    if not isinstance(raw, dict):
+        return {"unlocked": [], "claimed": []}
+    u = [x for x in raw.get("unlocked", []) if x in ACHIEVEMENTS_BY_ID]
+    c = [x for x in raw.get("claimed", []) if x in ACHIEVEMENTS_BY_ID]
+    return {"unlocked": list(dict.fromkeys(u)), "claimed": list(dict.fromkeys(c))}
+
+
+def unlock_achievements(raw: dict | None, checks: list[str]) -> tuple[dict, list[dict]]:
+    st = normalize_ach(raw)
+    newly = []
+    for aid in checks:
+        if aid in ACHIEVEMENTS_BY_ID and aid not in st["unlocked"]:
+            st["unlocked"].append(aid)
+            newly.append(ACHIEVEMENTS_BY_ID[aid])
+    return st, newly
