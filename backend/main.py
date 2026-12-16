@@ -37,10 +37,13 @@ async def health():
 
 
 @app.middleware("http")
-async def no_cache_static(request: Request, call_next):
-    # WebView Telegram агрессивно кэширует статику — на время разработки отключаем
+async def cache_control_static(request: Request, call_next):
     response = await call_next(request)
-    if not request.url.path.startswith("/api"):
+    p = request.url.path
+    if p.startswith("/js/") or p.startswith("/css/"):
+        # Файлы версионированы через ?v=N — можно смело кэшировать, игра грузится мгновенно!
+        response.headers["Cache-Control"] = "public, max-age=86400"
+    elif not p.startswith("/api") and p != "/health":
         response.headers["Cache-Control"] = "no-store"
     return response
 

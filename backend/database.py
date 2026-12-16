@@ -34,10 +34,10 @@ def _prepare_async_db(url: str) -> tuple[str, dict]:
         clean_q.append((k, v))
 
     clean_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(clean_q), parts.fragment))
-    kwargs: dict = {"pool_pre_ping": True, "pool_recycle": 240}
+    connect_args: dict = {"statement_cache_size": 0}  # обязательно для Neon -pooler (PgBouncer)
     if need_ssl:
-        ctx = ssl.create_default_context()
-        kwargs["connect_args"] = {"ssl": ctx}
+        connect_args["ssl"] = ssl.create_default_context()
+    kwargs: dict = {"pool_pre_ping": True, "pool_recycle": 240, "connect_args": connect_args}
     return clean_url, kwargs
 
 

@@ -1702,8 +1702,8 @@
     }
     show('garage');
     if (duelId) goMatch(duelId);
-    // Фоновая авто-синхронизация с сервером/админкой каждые 7 сек + при возврате в окно
-    setInterval(syncGarage, 7000);
+    // Фоновая авто-синхронизация с сервером/админкой каждые 15 сек + при возврате в окно
+    setInterval(syncGarage, 15000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) syncGarage(); });
     window.addEventListener('focus', syncGarage);
   }

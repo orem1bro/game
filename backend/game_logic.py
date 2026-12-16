@@ -263,14 +263,17 @@ def adaptive_bot_run(opp_car: dict, my_car: dict, distance: int = 402, weather: 
     return ft, tel
 
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=512)
 def _best_time_cached(key: tuple, distance: int, weather: str) -> float:
     car = dict(key)
     car["gear_ratios"] = list(car["gear_ratios"])
     best = 999.0
     has_nitro = int(car.get("nitro_lvl", 0)) > 0
-    for lx in (0.5, 0.55, 0.6, 0.65):
-        for sx in (0.86, 0.89, 0.92, 0.94, 0.955, 0.968):
+    glo = float(car.get("green_lo", GREEN_LO))
+    ghi = float(car.get("green_hi", GREEN_HI))
+    sxs = (round((glo + ghi) * 0.5, 3), round(ghi - 0.005, 3))
+    for lx in (0.55, 0.62):
+        for sx in sxs:
             ft, _ = simulate(car, lx, sx, rng=random.Random(0), distance=distance,
                              weather=weather, use_nitro=has_nitro)
             if ft:

@@ -506,11 +506,10 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         opp = None
         ghost = None
         opp_car = None
+        has_ghost = select(RaceGhost.id).where(RaceGhost.user_id == User.telegram_id).exists()
         real_users = (await s.scalars(
             select(User)
-            .join(RaceGhost, RaceGhost.user_id == User.telegram_id)
-            .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id)
-            .distinct()
+            .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_ghost)
         )).all()
         if real_users:
             # Предпочитаем близких по рейтингу, но допускаем любого реального игрока
