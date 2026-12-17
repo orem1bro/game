@@ -533,6 +533,7 @@ DEFAULT_TUNING = {
     "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
     "spoiler": "none", "siren": "none", "neon": "none", "tint": "none", "color": "stock",
     "admin_paint": "none", "admin_aura": "none", "admin_roof": "none", "admin_wheels": "none",
+    "admin_power": None,
     "owned": {},
 }
 
@@ -602,6 +603,8 @@ def normalize_tuning(t: dict | None) -> dict:
     res["final_mult"] = round(max(0.75, min(1.35, float(fm))), 2) if isinstance(fm, (int, float)) else 1.0
     ecid = t.get("engine_car_id")
     res["engine_car_id"] = int(ecid) if isinstance(ecid, (int, float)) and int(ecid) > 0 else None
+    apwr = t.get("admin_power")
+    res["admin_power"] = max(1, min(50000, int(apwr))) if isinstance(apwr, (int, float)) and int(apwr) > 0 else None
     owned = t.get("owned")
     if isinstance(owned, dict):
         res["owned"] = {k: list(v) for k, v in owned.items() if isinstance(v, list)}
@@ -615,12 +618,13 @@ def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None)
     eng_src = engine_car if (engine_car and engine_car.get("id") != car.get("id")) else car
     eng, trb, gbx, tir, wgt = t["engine"], t["turbo"], t["gearbox"], t["tires"], t["weight"]
     intk, exh, ecu = t["intake"], t["exhaust"], t["ecu"]
-    out["base_power"] = eng_src["power"]
+    base_pwr = t["admin_power"] if t.get("admin_power") else eng_src["power"]
+    out["base_power"] = base_pwr
     out["base_weight"] = car["weight"]
     out["base_grip"] = car["grip"]
     out["base_final_drive"] = car["final_drive"]
     p_mult = (1 + 0.12 * eng) * (1 + 0.16 * trb) * (1 + 0.06 * intk) * (1 + 0.07 * exh) * (1 + 0.05 * ecu)
-    out["power"] = round(eng_src["power"] * p_mult)
+    out["power"] = round(base_pwr * p_mult)
     out["max_rpm"] = eng_src["max_rpm"] + 250 * eng + 150 * intk + 100 * ecu
     out["idle_rpm"] = eng_src["idle_rpm"]
     out["weight"] = round(car["weight"] * (1 - 0.05 * wgt))

@@ -1172,7 +1172,8 @@ function renderCarsGrid() {
   list.forEach(c => {
     const isSel = c.id === u.selected_car_id;
     const t = c.tuning || {};
-    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}` : (c.admin_only ? '👑 Только через админку' : (c.price_crystals > 0 ? `💎 ${fmt(c.price_crystals)} кристаллов` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`)));
+    const apNote = t.admin_power ? ` · ⚡${t.admin_power} л.с.` : '';
+    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}${apNote}` : (c.admin_only ? '👑 Только через админку' : (c.price_crystals > 0 ? `💎 ${fmt(c.price_crystals)} кристаллов` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`)));
     const row = document.createElement('div');
     row.className = 'car-row' + (c.admin_only ? ' admin-car' : '') + (c.owned ? ' owned' : '') + (isSel ? ' sel' : '');
     row.innerHTML = `
@@ -1272,6 +1273,7 @@ function renderTuneModal() {
   }).join('');
 
   const admEx = curDetail.admin_exclusive || {};
+  const apwr = tmDraft.admin_power ? Number(tmDraft.admin_power) : '';
   document.getElementById('tm-admin').innerHTML = Object.entries(admEx).map(([k, m]) => {
     const cur = tmDraft[k] || 'none';
     return `<div class="field">
@@ -1280,7 +1282,11 @@ function renderTuneModal() {
         ${m.items.map(it => `<option value="${it.id}" ${cur === it.id ? 'selected' : ''}>${it.label}</option>`).join('')}
       </select>
     </div>`;
-  }).join('');
+  }).join('') + `<div class="field">
+      <label style="color:#ffe27a">⚡ Свои л.с. (база, пусто = сток)</label>
+      <input type="number" min="0" max="50000" placeholder="Сток" value="${apwr}"
+        oninput="tmDraft.admin_power = (Number(this.value) > 0) ? Math.round(Number(this.value)) : null">
+    </div>`;
 
   const optWrap = document.getElementById('tm-options');
   optWrap.innerHTML = Object.entries(cat.options).map(([k, m]) => {
