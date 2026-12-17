@@ -59,7 +59,7 @@
     t.textContent = msg; t.classList.add('show');
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
   }
-  const NAV_SCREENS = new Set(['garage', 'tuning', 'top', 'profile']);
+  const NAV_SCREENS = new Set(['garage', 'tuning', 'plates', 'top', 'profile']);
   function show(name) {
     state.screen = name;
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
@@ -72,7 +72,8 @@
     else if (name === 'tuning') { renderTuning(); ensurePreviewLoop(); syncGarage(); }
     else {
       stopPreviewLoop();
-      if (name === 'top') loadTop();
+      if (name === 'plates') { renderPlatesScreen(); syncGarage(); }
+      else if (name === 'top') loadTop();
       else if (name === 'profile') loadProfile();
     }
   }
@@ -152,6 +153,7 @@
     renderCar();
     const editingInput = document.activeElement && document.activeElement.tagName === 'INPUT';
     if (state.screen === 'tuning' && !(fromSync && editingInput)) renderTuning();
+    if (state.screen === 'plates' && !slotTimer) renderPlatesScreen();
     if (fromSync && state.screen === 'profile') loadProfile();
   }
 
@@ -173,6 +175,7 @@
     if ($('player-level')) $('player-level').textContent = `Ур. ${u.level || 1}`;
     $('player-balance').textContent = money(u.balance);
     if ($('player-crystals')) $('player-crystals').textContent = money(u.crystals || 0);
+    if ($('pl-crystals')) $('pl-crystals').textContent = money(u.crystals || 0);
     const sp = $('player-streak');
     if (sp) {
       const ws = u.win_streak || 0;
@@ -1022,65 +1025,253 @@
 
   const SLOT_LETTERS = 'АВЕКМНОРСТУХ';
   const SLOT_REGS = ['77', '99', '97', '50', '78', '16', '23', '63', '74', '116', '150', '177', '197', '199', '777', '799'];
+  const BLAT_SERIES = new Set(['АМР', 'ЕКХ', 'ВОР', 'ХАМ', 'ООО', 'ААА', 'МММ', 'ККК', 'ССС']);
+  const ROUND_NUMS = new Set(['001', '002', '003', '005', '007', '009', '100', '200', '300', '500', '700', '900']);
   let slotTimer = null;
+  let plateTurbo = localStorage.getItem('drag_pl_turbo') === '1';
+  let lastDropMeta = null;
+  const rollHistory = [];
+
+  function parsePlateParts(plateStr) {
+    const parts = String(plateStr || 'А777АА 77').trim().split(/\s+/);
+    const main = (parts[0] || 'А777АА').padEnd(6, 'А');
+    const reg = parts[1] || '77';
+    return { l1: main[0], num: main.slice(1, 4), l2: main[4], l3: main[5], reg, chars: [main[0], main[1], main[2], main[3], main[4], main[5], reg] };
+  }
+
+  function classifyPlateLocal(plateStr) {
+    const { l1, num, l2, l3 } = parsePlateParts(plateStr);
+    const sameD = num[0] === num[1] && num[1] === num[2];
+    const sameL = l1 === l2 && l2 === l3;
+    const mirror = num[0] === num[2];
+    const roundN = ROUND_NUMS.has(num);
+    const ser = l1 + l2 + l3;
+    const blat = BLAT_SERIES.has(ser);
+    let rarity = 'common';
+    if ((sameD && sameL) || (blat && (sameD || roundN))) rarity = 'legendary';
+    else if (sameD || sameL || roundN) rarity = 'epic';
+    else if (mirror || l2 === l3 || l1 === l2) rarity = 'rare';
+    const notes = [];
+    if (blat) notes.push(`блатная серия ${ser}`);
+    else if (sameL) notes.push(`три буквы ${ser}`);
+    else if (l1 === l2 || l2 === l3) notes.push(`парные буквы ${ser}`);
+    if (sameD) notes.push(`три цифры ${num}`);
+    else if (roundN) notes.push(`круглый номер ${num}`);
+    else if (mirror) notes.push(`зеркало ${num}`);
+    return { rarity, combo: notes.length ? notes.join(' + ') : 'Случайная комбинация · уникальный в базе' };
+  }
+
+  function setCabinetDrums(plateStr, lockState = 'idle') {
+    const { chars } = parsePlateParts(plateStr);
+    for (let i = 0; i < 7; i++) {
+      const el = $('pl-reel-' + i), dot = $('pl-dot-' + i);
+      if (el) {
+        el.textContent = chars[i];
+        el.classList.remove('spinning', 'locked');
+        if (lockState === 'locked') el.classList.add('locked');
+      }
+      if (dot) {
+        dot.classList.remove('spin', 'locked');
+        if (lockState === 'locked') dot.classList.add('locked');
+      }
+    }
+  }
+
+  function setCabinetLeds(mode, step = 0) {
+    const leds = document.querySelectorAll('#pl-leds i');
+    leds.forEach((el, idx) => {
+      if (mode === 'chase') el.classList.toggle('on', (idx + step) % 3 === 0);
+      else if (mode === 'win') el.classList.toggle('on', true);
+      else el.classList.toggle('on', idx % 2 === 0);
+    });
+  }
+
+  function renderPlatesScreen() {
+    const u = state.user; if (!u) return;
+    if ($('pl-crystals')) $('pl-crystals').textContent = money(u.crystals || 0);
+    const owned = u.owned_plates || [];
+    const maxP = u.max_plates || 3;
+    const price = u.plate_box_price || 10;
+    const sellP = u.plate_sell_price || 200;
+    if ($('pl-owned-cnt')) $('pl-owned-cnt').textContent = owned.length;
+    if ($('btn-pl-spin')) $('btn-pl-spin').textContent = `🎰 КРУТИТЬ БОКС · ${price} 💎`;
+    if ($('btn-pl-sell')) $('btn-pl-sell').textContent = `💰 Продать (+${sellP} ₽)`;
+    const tb = $('btn-pl-turbo');
+    if (tb) { tb.classList.toggle('on', plateTurbo); tb.textContent = plateTurbo ? '⚡ Турбо ВКЛ' : '⚡ Турбо'; }
+
+    // Состояние слот-кабинета (если не крутится прямо сейчас)
+    if (!slotTimer) {
+      const cab = $('pl-cabinet'), st = $('pl-status'), cmb = $('pl-combo');
+      const spinCtrls = $('pl-spin-controls'), dec = $('pl-decision');
+      if (u.pending_plate) {
+        const info = (lastDropMeta && lastDropMeta.plate === u.pending_plate)
+          ? { rarity: lastDropMeta.rarity, bonus_rub: lastDropMeta.bonus_rub, combo: classifyPlateLocal(u.pending_plate).combo }
+          : { ...classifyPlateLocal(u.pending_plate), bonus_rub: 0 };
+        setCabinetDrums(u.pending_plate, 'locked');
+        if (cab) cab.className = `plate-cabinet rar-${info.rarity}`;
+        setCabinetLeds('win');
+        if (st) {
+          const bTxt = info.bonus_rub ? ` · 🎉 +${money(info.bonus_rub)} ₽!` : '';
+          st.className = `cab-status ${info.rarity}`;
+          st.textContent = `${RARITY_RU[info.rarity] || info.rarity}${bTxt}`;
+        }
+        if (cmb) { cmb.textContent = info.combo; cmb.classList.remove('hidden'); }
+        if (spinCtrls) spinCtrls.classList.add('hidden');
+        if (dec) dec.classList.remove('hidden');
+        const kb = $('btn-pl-keep');
+        if (kb) {
+          const full = owned.length >= maxP;
+          kb.textContent = full ? `Слоты ${maxP}/${maxP} (продай старый)` : '✅ Оставить в гараж';
+          kb.disabled = full;
+        }
+      } else {
+        setCabinetDrums(u.plate || 'А777АА 77', 'idle');
+        if (cab) cab.className = 'plate-cabinet';
+        setCabinetLeds('idle');
+        if (st) {
+          st.className = 'cab-status';
+          st.textContent = (u.crystals || 0) >= price
+            ? `Готов к прокрутке! У тебя ${money(u.crystals || 0)} 💎`
+            : `Нужно ${price} 💎 · забери кристаллы в Заданиях или нажми +`;
+        }
+        if (cmb) cmb.classList.add('hidden');
+        if (spinCtrls) spinCtrls.classList.remove('hidden');
+        if (dec) dec.classList.add('hidden');
+      }
+    }
+
+    // 3 слота коллекции номеров
+    const slotsEl = $('pl-slots');
+    if (slotsEl) {
+      slotsEl.innerHTML = '';
+      for (let i = 0; i < maxP; i++) {
+        const pl = owned[i];
+        const row = document.createElement('div');
+        if (!pl) {
+          row.className = 'pl-slot-row empty';
+          row.textContent = `Слот #${i + 1} — свободен · крути бокс или купи номер на рынке`;
+          slotsEl.append(row);
+          continue;
+        }
+        const isActive = u.plate === pl;
+        const loc = classifyPlateLocal(pl);
+        row.className = 'pl-slot-row' + (isActive ? ' active' : '');
+        const left = document.createElement('div'); left.className = 'pl-slot-left';
+        left.append(renderPlateEl(pl, true));
+        const rTag = document.createElement('span');
+        rTag.className = `mkt-rar ${loc.rarity}`;
+        rTag.textContent = RARITY_RU[loc.rarity] || loc.rarity;
+        left.append(rTag);
+
+        const acts = document.createElement('div'); acts.className = 'pl-slot-acts';
+        const eq = document.createElement('button');
+        eq.className = 'pl-act-btn' + (isActive ? ' on' : '');
+        eq.textContent = isActive ? '✓ На авто' : 'Надеть';
+        eq.disabled = isActive;
+        eq.onclick = async () => {
+          try {
+            const r = await API.selectPlate(pl);
+            state.user = r.user; renderUser(); renderProfilePlates(r.user); renderPlatesScreen();
+            TG.haptic('select');
+          } catch (e) { toast(e.message); }
+        };
+        const mkt = document.createElement('button');
+        mkt.className = 'pl-act-btn mkt'; mkt.textContent = '🏪'; mkt.title = 'Выставить на рынок';
+        mkt.onclick = () => openListPlateModal(pl);
+
+        const sell = document.createElement('button');
+        sell.className = 'pl-act-btn sell'; sell.textContent = `${sellP}₽ ✕`;
+        sell.onclick = async () => {
+          try {
+            const r = await API.sellPlate(pl);
+            state.user = r.user; renderUser();
+            if ($('prof-balance')) $('prof-balance').textContent = `${money(r.user.balance)} ₽`;
+            renderProfilePlates(r.user); renderPlatesScreen();
+            toast(`💰 Номер продан за +${r.rub_added} ₽`);
+          } catch (e) { toast(e.message); }
+        };
+        acts.append(eq, mkt, sell);
+        row.append(left, acts);
+        slotsEl.append(row);
+      }
+    }
+
+    // История круток текущей сессии
+    const hCard = $('pl-history-card'), hEl = $('pl-history');
+    if (hCard && hEl) {
+      hCard.classList.toggle('hidden', !rollHistory.length);
+      hEl.innerHTML = '';
+      rollHistory.slice(0, 8).forEach((it) => {
+        const chip = document.createElement('span');
+        chip.className = `pl-hist-chip rar-${it.rarity}`;
+        chip.textContent = `${it.plate}${it.bonus_rub ? ` (+${money(it.bonus_rub)}₽)` : ''}`;
+        hEl.append(chip);
+      });
+    }
+  }
 
   function playPlateSlot(r) {
-    const parts = String(r.plate || 'А000АА 77').trim().split(/\s+/);
-    const main = parts[0] || 'А000АА', reg = parts[1] || '77';
-    const targets = [main[0], main[1], main[2], main[3], main[4], main[5], reg];
-    const reels = targets.map((_, i) => $('reel-' + i));
-    const card = $('slot-card'), status = $('slot-status'), actions = $('slot-actions'), closeBtn = $('btn-slot-close');
+    lastDropMeta = r;
+    const { chars: targets } = parsePlateParts(r.plate);
+    const reels = targets.map((_, i) => $('pl-reel-' + i));
+    const dots = targets.map((_, i) => $('pl-dot-' + i));
+    const cab = $('pl-cabinet'), st = $('pl-status'), cmb = $('pl-combo');
+    const spinCtrls = $('pl-spin-controls'), dec = $('pl-decision');
 
-    card.className = 'modal-card slot-card';
-    status.className = 'slot-status';
-    status.textContent = 'Крутим барабан…';
-    actions.classList.add('hidden');
-    closeBtn.classList.add('hidden');
-    reels.forEach((el) => { el.classList.remove('locked'); el.classList.add('spinning'); });
-    $('plate-roll-modal').classList.remove('hidden');
+    if (cab) cab.className = 'plate-cabinet spinning';
+    if (st) { st.className = 'cab-status'; st.textContent = '🎰 Крутим барабан… 0/7'; }
+    if (cmb) cmb.classList.add('hidden');
+    if (spinCtrls) spinCtrls.classList.add('hidden');
+    if (dec) dec.classList.add('hidden');
+    reels.forEach((el) => { if (el) { el.classList.remove('locked'); el.classList.add('spinning'); } });
+    dots.forEach((el) => { if (el) { el.classList.remove('locked'); el.classList.add('spin'); } });
 
-    const stopAt = [450, 850, 1250, 1650, 2050, 2450, 3050];
+    const stopAt = plateTurbo
+      ? [160, 300, 440, 580, 720, 860, 1080]
+      : [460, 860, 1260, 1660, 2060, 2460, 3080];
     const locked = [false, false, false, false, false, false, false];
     const t0 = performance.now();
+    let tick = 0;
 
     if (slotTimer) clearInterval(slotTimer);
     slotTimer = setInterval(() => {
       const elapsed = performance.now() - t0;
+      tick++;
+      setCabinetLeds('chase', tick);
+      let lockedCount = 0;
       for (let i = 0; i < 7; i++) {
-        if (locked[i]) continue;
+        if (locked[i]) { lockedCount++; continue; }
         if (elapsed >= stopAt[i]) {
-          locked[i] = true;
-          reels[i].textContent = targets[i];
-          reels[i].classList.remove('spinning');
-          reels[i].classList.add('locked');
+          locked[i] = true; lockedCount++;
+          if (reels[i]) {
+            reels[i].textContent = targets[i];
+            reels[i].classList.remove('spinning');
+            reels[i].classList.add('locked');
+          }
+          if (dots[i]) { dots[i].classList.remove('spin'); dots[i].classList.add('locked'); }
           EngineAudio.slotTick(560 + i * 75);
           TG.haptic('impact', i === 6 ? 'heavy' : 'light');
-        } else {
+        } else if (reels[i]) {
           if (i === 6) reels[i].textContent = SLOT_REGS[Math.floor(Math.random() * SLOT_REGS.length)];
           else if (i >= 1 && i <= 3) reels[i].textContent = String(Math.floor(Math.random() * 10));
           else reels[i].textContent = SLOT_LETTERS[Math.floor(Math.random() * SLOT_LETTERS.length)];
         }
       }
+      if (st && lockedCount < 7) st.textContent = `🎰 Крутим барабан… ${lockedCount}/7`;
       if (locked.every(Boolean)) {
         clearInterval(slotTimer); slotTimer = null;
-        card.className = `modal-card slot-card rar-${r.rarity}`;
-        status.className = `slot-status ${r.rarity}`;
-        const bonusTxt = r.bonus_rub ? ` · 🎉 +${money(r.bonus_rub)} ₽!` : '';
-        status.textContent = `${RARITY_RU[r.rarity] || r.rarity}${bonusTxt}`;
+        rollHistory.unshift({ plate: r.plate, rarity: r.rarity, bonus_rub: r.bonus_rub || 0 });
+        if (rollHistory.length > 12) rollHistory.pop();
         EngineAudio.slotWin(r.rarity);
         TG.haptic('notify', 'success');
-        const full = (r.user.owned_plates || []).length >= (r.user.max_plates || 3);
-        const kb = $('btn-slot-keep');
-        kb.textContent = full ? 'Макс. 3/3 (продай старый)' : '✅ Оставить себе';
-        kb.disabled = full;
-        actions.classList.remove('hidden');
-        closeBtn.classList.remove('hidden');
+        renderPlatesScreen();
       }
-    }, 55);
+    }, 50);
   }
 
   async function openPlateBox() {
-    if (state.busy) return;
+    if (state.busy || slotTimer) return;
+    if (state.screen !== 'plates') show('plates');
     state.busy = true;
     try {
       EngineAudio.ensure();
@@ -1098,14 +1289,16 @@
   }
 
   async function resolvePendingPlate(action) {
-    if (state.busy) return;
+    if (state.busy || slotTimer) return;
     state.busy = true;
     try {
       const r = await API.resolvePlate(action);
       state.user = r.user;
+      lastDropMeta = null;
       renderUser();
       if ($('prof-balance')) $('prof-balance').textContent = `${money(r.user.balance)} ₽`;
       renderProfilePlates(r.user);
+      renderPlatesScreen();
       $('plate-roll-modal').classList.add('hidden');
       TG.haptic('notify', 'success');
       toast(action === 'keep' ? `✅ Номер ${r.plate} установлен!` : `💰 Продано за +${r.rub_added} ₽`);
@@ -1485,6 +1678,7 @@
             const r = await API.marketCancel(it.id);
             state.user = r.user; renderUser();
             if (state.screen === 'profile') renderProfilePlates(r.user);
+            if (state.screen === 'plates') renderPlatesScreen();
             openMarketModal();
             toast('Номер снят с продажи');
           } catch (e) { toast(e.message); }
@@ -1497,6 +1691,7 @@
             const r = await API.marketBuy(it.id);
             state.user = r.user; renderUser();
             if (state.screen === 'profile') renderProfilePlates(r.user);
+            if (state.screen === 'plates') renderPlatesScreen();
             openMarketModal();
             TG.haptic('notify', 'success');
             toast(`🎉 Номер ${r.plate} куплен и установлен!`);
@@ -1528,6 +1723,7 @@
     try {
       const r = await API.marketList(listingPlate, listingCur, price);
       state.user = r.user; renderUser(); renderProfilePlates(r.user);
+      if (state.screen === 'plates') renderPlatesScreen();
       $('list-plate-modal').classList.add('hidden');
       if (!$('market-modal').classList.contains('hidden')) openMarketModal();
       TG.haptic('notify', 'success');
@@ -1615,7 +1811,18 @@
       if (state.match && state.match.is_boss) { show('garage'); openBossesModal(); }
       else openRaceSetup();
     };
-    if ($('btn-plate-box')) $('btn-plate-box').onclick = openPlateBox;
+    if ($('btn-plate-box')) $('btn-plate-box').onclick = () => { TG.haptic('select'); show('plates'); };
+    if ($('btn-pl-spin')) $('btn-pl-spin').onclick = openPlateBox;
+    if ($('btn-pl-keep')) $('btn-pl-keep').onclick = () => resolvePendingPlate('keep');
+    if ($('btn-pl-sell')) $('btn-pl-sell').onclick = () => resolvePendingPlate('sell');
+    if ($('btn-pl-crystals')) $('btn-pl-crystals').onclick = openStarsModal;
+    if ($('btn-pl-market')) $('btn-pl-market').onclick = openMarketModal;
+    if ($('btn-pl-turbo')) $('btn-pl-turbo').onclick = () => {
+      plateTurbo = !plateTurbo;
+      localStorage.setItem('drag_pl_turbo', plateTurbo ? '1' : '0');
+      TG.haptic('select');
+      renderPlatesScreen();
+    };
     if ($('btn-plate-keep')) $('btn-plate-keep').onclick = () => resolvePendingPlate('keep');
     if ($('btn-plate-sell')) $('btn-plate-sell').onclick = () => resolvePendingPlate('sell');
     if ($('btn-slot-keep')) $('btn-slot-keep').onclick = () => resolvePendingPlate('keep');
@@ -1646,7 +1853,7 @@
     });
     if ($('btn-mkt-add')) $('btn-mkt-add').onclick = () => {
       const owned = (state.user && state.user.owned_plates) || [];
-      if (!owned.length) { toast('У тебя пока нет номеров. Открой бокс в Профиле!'); return; }
+      if (!owned.length) { toast('У тебя пока нет номеров. Крути бокс во вкладке «Номера»!'); return; }
       const target = (state.user.plate && owned.includes(state.user.plate)) ? state.user.plate : owned[0];
       openListPlateModal(target);
     };
