@@ -229,6 +229,7 @@ async def init_db(reset: bool = False) -> None:
                 ("weather", "VARCHAR(16) DEFAULT 'clear'"),
                 ("opp_finish_time", "FLOAT"),
                 ("boss_id", "INTEGER"),
+                ("is_duel", "BOOLEAN DEFAULT FALSE"),
             ],
             "users": [
                 ("crystals", "INTEGER DEFAULT 0"),

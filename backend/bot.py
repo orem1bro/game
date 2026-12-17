@@ -17,7 +17,7 @@ from .config import (ADMIN_TELEGRAM_IDS, BOT_TOKEN, BOT_USERNAME, DEV_SECRET_COD
                      REF_BONUS_CRYSTALS, WEBAPP_URL)
 from .database import SessionLocal
 from .game_logic import ADMIN_ONLY_CAR_CODES, STAR_PACKS, level_progress, max_level_xp
-from .models import Car, RaceGhost, StarPayment, User, UserCar
+from .models import Car, Match, RaceGhost, StarPayment, User, UserCar
 
 log = logging.getLogger("bot")
 router = Router()
@@ -52,6 +52,26 @@ async def cmd_start(message: Message, command: CommandObject):
                 row = None
             if row:
                 g, opp, car = row
+                duel_done = await s.scalar(
+                    select(Match.id).where(
+                        Match.ghost_id == g.id,
+                        Match.is_duel.is_(True),
+                        Match.finished.is_(True),
+                    ).limit(1)
+                )
+                if duel_done:
+                    await message.answer(
+                        "⛔ <b>Эта дуэль уже завершена!</b>\n\n"
+                        "По одной ссылке на дуэль можно участвовать только <b>один раз</b>.",
+                        reply_markup=play_keyboard(),
+                    )
+                    return
+                if opp.telegram_id == message.from_user.id:
+                    await message.answer(
+                        "⚔️ Это твоя собственная ссылка на дуэль — перешли её другу, чтобы он принял вызов!",
+                        reply_markup=play_keyboard(),
+                    )
+                    return
                 plate = f" [{html.escape(opp.plate)}]" if opp.plate else ""
                 await message.answer(
                     f"⚔️ <b>Тебя вызвали на дуэль!</b>\n\n"

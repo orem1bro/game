@@ -511,6 +511,17 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         if not row:
             raise HTTPException(404, "Дуэль не найдена или устарела")
         ghost, opp, opp_car = row
+        if opp.telegram_id == user.telegram_id:
+            raise HTTPException(400, "Нельзя участвовать в собственной дуэли!")
+        already_used = await s.scalar(
+            select(Match.id).where(
+                Match.ghost_id == ghost.id,
+                Match.is_duel.is_(True),
+                Match.finished.is_(True),
+            ).limit(1)
+        )
+        if already_used:
+            raise HTTPException(400, "Эта ссылка на дуэль уже использована! По ссылке можно участвовать только один раз.")
         req_dist = ghost.distance or 402
         is_duel = True
         uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
@@ -615,7 +626,8 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
             await s.flush()
 
     match = Match(user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
-                  distance=req_dist, weather=weather, ghost_id=ghost.id, opp_finish_time=opp_ft)
+                  distance=req_dist, weather=weather, ghost_id=ghost.id,
+                  opp_finish_time=opp_ft, is_duel=is_duel)
     s.add(match)
     await s.commit()
     return {
@@ -641,6 +653,16 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
         raise HTTPException(404, "Заезд не найден")
     if match.finished:
         raise HTTPException(400, "Заезд уже засчитан")
+    if match.is_duel:
+        duel_done = await s.scalar(
+            select(Match.id).where(
+                Match.ghost_id == match.ghost_id,
+                Match.is_duel.is_(True),
+                Match.finished.is_(True),
+            ).limit(1)
+        )
+        if duel_done:
+            raise HTTPException(400, "Эта ссылка на дуэль уже использована! Повторно участвовать нельзя.")
     if datetime.now(timezone.utc).replace(tzinfo=None) - match.created_at > timedelta(seconds=MATCH_TTL_SEC):
         raise HTTPException(400, "Время заезда истекло")
 

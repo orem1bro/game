@@ -99,6 +99,7 @@ class Match(Base):
     ghost_id: Mapped[int] = mapped_column(ForeignKey("races_ghosts.id"))
     opp_finish_time: Mapped[float | None] = mapped_column(Float, nullable=True)
     boss_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_duel: Mapped[bool] = mapped_column(Boolean, default=False)
     finished: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
