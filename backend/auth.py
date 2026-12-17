@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import BOT_TOKEN, DEV_MODE, DEV_USER_ID, INITDATA_MAX_AGE, REF_BONUS_CRYSTALS
 from .database import get_session
+from .game_logic import ADMIN_ONLY_CAR_CODES
 from .models import Car, User, UserCar
 
 
@@ -50,9 +51,17 @@ def parse_unverified(init_data: str) -> dict:
 async def upsert_user(session: AsyncSession, tg_user: dict) -> User:
     user = await session.get(User, int(tg_user["id"]))
     if user is None:
-        starter = await session.scalar(
-            select(Car).where(Car.price == 0, Car.min_rating == 0).order_by(Car.id)
-        )
+        starter = await session.scalar(select(Car).where(Car.code == "vaz2101"))
+        if starter is None:
+            starter = await session.scalar(
+                select(Car).where(
+                    Car.price == 0,
+                    Car.price_crystals == 0,
+                    Car.min_rating == 0,
+                    Car.min_level <= 1,
+                    Car.code.notin_(ADMIN_ONLY_CAR_CODES),
+                ).order_by(Car.id)
+            )
         user = User(
             telegram_id=int(tg_user["id"]),
             username=tg_user.get("username"),
@@ -62,9 +71,8 @@ async def upsert_user(session: AsyncSession, tg_user: dict) -> User:
         )
         session.add(user)
         await session.flush()
-        free_cars = (await session.scalars(select(Car).where(Car.price == 0, Car.min_rating == 0))).all()
-        for c in free_cars:
-            session.add(UserCar(user_id=user.telegram_id, car_id=c.id))
+        if starter:
+            session.add(UserCar(user_id=user.telegram_id, car_id=starter.id))
         await session.commit()
     else:
         changed = False
