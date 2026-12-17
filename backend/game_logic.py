@@ -807,9 +807,24 @@ def validate_telemetry(car: dict, finish_time: float, telemetry: list,
     return None
 
 
-def elo_delta(my_rating: int, opp_rating: int, win: bool, k: int = 32) -> int:
+def streak_trophy_bonus(win_streak: int) -> int:
+    """Бонус кубков 🏆 за серию побед подряд (до +20 🏆)."""
+    if win_streak < 2:
+        return 0
+    if win_streak <= 5:
+        return (win_streak - 1) * 3      # 2->+3, 3->+6, 4->+9, 5->+12
+    return min(20, 12 + (win_streak - 5) * 2)  # 6->+14, 7->+16, 8->+18, 9+->+20
+
+
+def elo_delta(my_rating: int, opp_rating: int, win: bool, k: int = 32, win_streak: int = 0) -> int:
+    """Расчёт изменения кубков 🏆 с учётом рейтинга соперника и бонуса за винстрик (до +20)."""
     expected = 1 / (1 + 10 ** ((opp_rating - my_rating) / 400))
-    return round(k * ((1.0 if win else 0.0) - expected))
+    raw = round(k * ((1.0 if win else 0.0) - expected))
+    if win:
+        # Даже против более слабого по рейтингу соперника минимум +8 🏆, плюс бонус за серию до +20
+        return max(8, raw) + streak_trophy_bonus(win_streak)
+    # Поражение снимает от -6 до -22 🏆 (чтобы один проигрыш не сносил прогресс за 10 побед)
+    return max(-22, min(-6, raw))
 
 
 CLASS_MULT = {"M": 1.0, "D": 1.0, "C": 1.3, "B": 1.7, "A": 2.1, "S": 2.5, "X": 3.2}

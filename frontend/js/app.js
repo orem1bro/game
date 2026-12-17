@@ -880,7 +880,8 @@
     const rd = $('res-rating');
     if (r.rating_delta == null) { rd.textContent = '… 🏆'; rd.className = 'reward rating'; }
     else {
-      rd.textContent = `${r.rating_delta >= 0 ? '+' : ''}${r.rating_delta} 🏆`;
+      const sb = r.streak_trophy_bonus > 0 ? ` (🔥+${r.streak_trophy_bonus})` : '';
+      rd.textContent = `${r.rating_delta >= 0 ? '+' : ''}${r.rating_delta} 🏆${sb}`;
       rd.className = 'reward rating ' + (r.rating_delta >= 0 ? 'pos' : 'neg');
     }
     const lu = $('res-lvlup');

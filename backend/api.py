@@ -19,7 +19,8 @@ from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES,
                          generate_daily_quests, level_multiplier, level_progress, max_level_xp,
                          normalize_ach, normalize_tuning, plate_rarity_from_str, race_reward,
                          race_xp, roll_plate, scaled_tune_price, streak_multiplier,
-                         unlock_achievements, update_quests_progress, validate_telemetry)
+                         streak_trophy_bonus, unlock_achievements, update_quests_progress,
+                         validate_telemetry)
 from .models import Car, ChaseSession, DailyQuests, Match, PlateListing, RaceGhost, User, UserCar
 from .seed import car_dict
 
@@ -701,7 +702,8 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
     user.level = new_lvl
 
-    delta = elo_delta(user.rating, opp.rating, win)
+    st_trophies = streak_trophy_bonus(user.win_streak) if (win and valid) else 0
+    delta = elo_delta(user.rating, opp.rating, bool(win and valid), win_streak=user.win_streak if (win and valid) else 0)
     reward = race_reward(win, car.car_class, my_time or 999, opp_time_target,
                          win_streak=user.win_streak, distance=dist, level=new_lvl,
                          coin_bonus=cd.get("coin_bonus", 0.0)) if valid else 0
@@ -784,7 +786,7 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     return {
         "win": win, "valid": valid, "error": error,
         "finish_time": my_time, "opponent_time": opp_time_target,
-        "reward": reward, "rating_delta": delta,
+        "reward": reward, "rating_delta": delta, "streak_trophy_bonus": st_trophies,
         "crystals_gain": crystals_gain, "is_boss": is_boss,
         "boss_first_clear": boss_first_clear, "boss_name": boss_name,
         "new_achievements": new_achievements,
