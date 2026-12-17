@@ -18,8 +18,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from backend.game_logic import (ACHIEVEMENTS, ADMIN_EXCLUSIVE_OPTIONS, BOSSES, DEFAULT_TUNING,
-                                TUNING_CATALOG, normalize_tuning, xp_needed)
+from backend.game_logic import (ACHIEVEMENTS, ADMIN_EXCLUSIVE_OPTIONS, ADMIN_ONLY_CAR_CODES,
+                                BOSSES, DEFAULT_TUNING, TUNING_CATALOG, normalize_tuning, xp_needed)
+from backend.seed import CARS as SEED_CARS
 
 try:
     import psycopg2
@@ -333,15 +334,34 @@ def api_user_detail(uid: int):
         ud["bosses_defeated"] = _jload(ud.get("bosses_defeated"), [])
         ud["achievements"] = _jload(ud.get("achievements"), {"unlocked": [], "claimed": []})
 
+        # Автосинхронизация новых машин из backend/seed.py (включая админские рофл-машины) в активную БД
+        existing_codes = {r["code"] for r in conn.execute("SELECT code FROM cars").fetchall()}
+        missing = [c for c in SEED_CARS if c["code"] not in existing_codes]
+        if missing:
+            for c in missing:
+                conn.execute(
+                    """INSERT INTO cars (code, name, car_class, power, weight, max_rpm, idle_rpm,
+                                         gear_ratios, final_drive, wheel_radius, grip, drive_factor,
+                                         drag_area, price, min_level, min_rating, description)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (c["code"], c["name"], c["car_class"], c["power"], c["weight"], c["max_rpm"],
+                     c["idle_rpm"], json.dumps(c["gear_ratios"]), c["final_drive"], c["wheel_radius"],
+                     c["grip"], c["drive_factor"], c["drag_area"], c["price"], c["min_level"],
+                     c["min_rating"], c["description"]),
+                )
+            conn.commit()
+
         all_cars = [dict(r) for r in conn.execute(
             "SELECT id, code, name, car_class, power, price, min_level, min_rating FROM cars "
-            "ORDER BY CASE WHEN min_rating > 0 THEN 1 ELSE 0 END ASC, min_rating ASC, min_level ASC, price ASC, id ASC"
+            "ORDER BY CASE WHEN min_level >= 999 THEN 0 WHEN min_rating > 0 THEN 2 ELSE 1 END ASC, "
+            "min_rating ASC, min_level ASC, price ASC, id ASC"
         ).fetchall()]
         uc_rows = conn.execute("SELECT car_id, tuning FROM user_cars WHERE user_id = ?", (uid,)).fetchall()
         owned_map = {r["car_id"]: normalize_tuning(_jload(r["tuning"], {})) for r in uc_rows}
         for c in all_cars:
             c["owned"] = c["id"] in owned_map
             c["tuning"] = owned_map.get(c["id"])
+            c["admin_only"] = c["code"] in ADMIN_ONLY_CAR_CODES
         ghosts_cnt = _val0(conn.execute("SELECT COUNT(*) FROM races_ghosts WHERE user_id = ?", (uid,)).fetchone())
         return {
             "user": ud,
@@ -710,11 +730,13 @@ ADMIN_HTML = r"""<!DOCTYPE html>
   .car-row { background:rgba(16,20,34,0.75); border:1px solid var(--bd); border-radius:11px; padding:9px 10px; display:flex; flex-direction:column; gap:6px; }
   .car-row.owned { border-color:rgba(46,224,122,0.45); background:rgba(46,224,122,0.06); }
   .car-row.sel { border-color:var(--yel); box-shadow:0 0 12px rgba(255,207,64,0.2); }
+  .car-row.admin-car { border-color:rgba(168,85,247,0.72); background:linear-gradient(135deg, rgba(168,85,247,0.14), rgba(245,158,11,0.09)); }
   .car-head { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:13px; font-weight:800; }
   .tag { font-size:10px; padding:2px 6px; border-radius:6px; font-weight:800; }
   .tag.own { background:rgba(46,224,122,0.2); color:var(--grn); }
   .tag.sel { background:rgba(255,207,64,0.22); color:var(--yel); }
   .tag.ex { background:rgba(168,85,247,0.25); color:#d8b4fe; }
+  .tag.adm { background:linear-gradient(90deg, #f59e0b, #a855f7); color:#fff; }
   .car-meta { font-size:11px; color:var(--mut); }
   .chips { display:flex; flex-wrap:wrap; gap:6px; }
   .chip { padding:5px 9px; border-radius:9px; font-size:12px; font-weight:700; border:1px solid var(--bd);
@@ -848,6 +870,7 @@ let selectedUid = null;
 let curDetail = null;
 let carFilter = '';
 let onlyOwned = false;
+let onlyAdminCars = false;
 
 function toast(msg, isErr = false) {
   const t = document.getElementById('toast');
@@ -993,6 +1016,7 @@ function renderEditor() {
         <span>🚗 Гараж игрока (${cars.filter(c => c.owned).length} / ${cars.length})</span>
         <div class="row">
           <input type="text" id="f-car-search" placeholder="Фильтр авто…" value="${carFilter}" style="width:170px" oninput="carFilter=this.value;renderCarsGrid()">
+          <label class="chk"><input type="checkbox" ${onlyAdminCars ? 'checked' : ''} onchange="onlyAdminCars=this.checked;renderCarsGrid()"> 👑 Рофл-авто</label>
           <label class="chk"><input type="checkbox" ${onlyOwned ? 'checked' : ''} onchange="onlyOwned=this.checked;renderCarsGrid()"> Только в гараже</label>
         </div>
       </h2>
@@ -1051,18 +1075,19 @@ function renderCarsGrid() {
   const { user: u, cars } = curDetail;
   const grid = document.getElementById('cars-grid');
   const q = carFilter.trim().toLowerCase();
-  const list = cars.filter(c => (!onlyOwned || c.owned) && (!q || c.name.toLowerCase().includes(q) || c.code.includes(q)));
+  const list = cars.filter(c => (!onlyOwned || c.owned) && (!onlyAdminCars || c.admin_only) && (!q || c.name.toLowerCase().includes(q) || c.code.includes(q)));
   grid.innerHTML = '';
   list.forEach(c => {
     const isSel = c.id === u.selected_car_id;
     const t = c.tuning || {};
-    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`);
+    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}` : (c.admin_only ? '👑 Только через админку' : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`));
     const row = document.createElement('div');
-    row.className = 'car-row' + (c.owned ? ' owned' : '') + (isSel ? ' sel' : '');
+    row.className = 'car-row' + (c.admin_only ? ' admin-car' : '') + (c.owned ? ' owned' : '') + (isSel ? ' sel' : '');
     row.innerHTML = `
       <div class="car-head">
         <span>${c.name}</span>
         <span>
+          ${c.admin_only ? '<span class="tag adm">👑 АДМИН</span>' : ''}
           ${isSel ? '<span class="tag sel">АКТИВНАЯ</span>' : ''}
           ${c.owned ? '<span class="tag own">ЕСТЬ</span>' : (c.min_rating > 0 ? '<span class="tag ex">ЭКСКЛ</span>' : '')}
         </span>

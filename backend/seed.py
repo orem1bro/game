@@ -8,7 +8,7 @@ import sys
 from sqlalchemy import func, inspect, select, text
 
 from .database import Base, SessionLocal, engine
-from .game_logic import bot_run
+from .game_logic import ADMIN_ONLY_CAR_CODES, bot_run
 from .models import Car, RaceGhost, User, UserCar
 
 CARS = [
@@ -157,6 +157,24 @@ CARS = [
          max_rpm=7200, idle_rpm=900, gear_ratios=[3.6, 2.35, 1.72, 1.30, 1.02, 0.80], final_drive=3.0,
          wheel_radius=0.35, grip=1.35, drive_factor=1.0, drag_area=0.68, price=0, min_level=1, min_rating=10000,
          description="🏆 Главный эксклюзив за 10 000 кубков! W16 1500 л.с. Кубки откатятся в начало."),
+
+    # --- 👑🤡 РОФЛ-МАШИНЫ (ТОЛЬКО через админ-панель! Нельзя купить в игре) ---
+    dict(code="potato", name="🥔 Картошкомобиль", car_class="M", power=1, weight=140,
+         max_rpm=3200, idle_rpm=600, gear_ratios=[4.5, 2.8, 1.8, 1.25], final_drive=5.5,
+         wheel_radius=0.22, grip=0.65, drive_factor=0.55, drag_area=0.45, price=0, min_level=999, min_rating=0,
+         description="👑 Админ-эксклюзив! Свежая картошка на колёсах. Ровно 1 л.с. чистого крахмала."),
+    dict(code="chariot_bull", name="🐂 Колесница с быком", car_class="M", power=1, weight=140,
+         max_rpm=3200, idle_rpm=600, gear_ratios=[4.5, 2.8, 1.8, 1.25], final_drive=5.5,
+         wheel_radius=0.22, grip=0.65, drive_factor=0.55, drag_area=0.45, price=0, min_level=999, min_rating=0,
+         description="👑 Админ-эксклюзив! Древняя колесница на 1 бычьей силе. Полный копытный привод!"),
+    dict(code="ufo", name="🛸 НЛО «Тарелка»", car_class="B", power=140, weight=1220,
+         max_rpm=6800, idle_rpm=850, gear_ratios=[3.636, 1.95, 1.357, 0.941, 0.784], final_drive=3.9,
+         wheel_radius=0.31, grip=0.93, drive_factor=0.80, drag_area=0.72, price=0, min_level=999, min_rating=0,
+         description="👑 Админ-эксклюзив! Летающая тарелка пришельцев (уровень Lada Vesta)."),
+    dict(code="delorean", name="⚡ DeLorean DMC-12", car_class="X", power=1480, weight=1940,
+         max_rpm=7400, idle_rpm=900, gear_ratios=[3.6, 2.35, 1.72, 1.30, 1.02, 0.80], final_drive=3.05,
+         wheel_radius=0.34, grip=1.36, drive_factor=1.0, drag_area=0.64, price=0, min_level=999, min_rating=0,
+         description="👑 Админ-эксклюзив! Машина времени с потоковым накопителем. Скорость уровня Bugatti!"),
 ]
 
 BOT_NAMES = [
@@ -234,6 +252,8 @@ async def init_db(reset: bool = False) -> None:
         min_bot = await s.scalar(select(func.min(User.telegram_id)).where(User.is_bot.is_(True)))
         bot_id = min(-1000, min_bot or -1000)
         for car in cars:
+            if car.code in ADMIN_ONLY_CAR_CODES:
+                continue  # админские рофл-машины не выдаём обычным ботам
             for dist in (402, 800):
                 exists = await s.scalar(
                     select(func.count()).select_from(RaceGhost)

@@ -16,6 +16,7 @@ const PHYS = {
     const cls = String((car && car.car_class) || 'D').toUpperCase();
     const code = String((car && car.code) || '');
     const minR = Number((car && car.min_rating) || 0);
+    if (cls === 'M') return [0.76, 0.97, 'Рофл'];
     if (cls === 'X' || minR >= 9000) return [0.925, 0.97, 'Хардкор'];
     if (cls === 'S') return code.startsWith('kamaz') ? [0.855, 0.97, 'Средняя'] : [0.91, 0.97, 'Эксперт'];
     if (cls === 'A') return [0.895, 0.97, 'Сложная'];

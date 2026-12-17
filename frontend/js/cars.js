@@ -645,6 +645,246 @@ const CarArt = (() => {
         H.rect(-0.14, 0.22, 0.12, 0.30, '#888');
       },
     },
+
+    // --- 👑🤡 АДМИНСКИЕ РОФЛ-МАШИНЫ ---
+    potato: {
+      length: 3.35, wheelR: 0.25, wheels: [0.85, 2.55], rim: 'wood', color: '#c8914b', exhaustY: 0.38,
+      headlight: [3.26, 0.72], taillight: [0.08, 0.74], roof: [1.68, 1.48], spoilerPt: [0.48, 1.24],
+      body: [
+        [0.42, 0.28], [0.16, 0.44], [0.05, 0.68], [0.08, 0.96], [0.28, 1.22],
+        [0.68, 1.38], [1.18, 1.46], [1.72, 1.48], [2.28, 1.41], [2.76, 1.28],
+        [3.12, 1.06], [3.29, 0.80], [3.26, 0.54], [3.04, 0.35], [2.62, 0.26],
+        [1.82, 0.24], [1.05, 0.26],
+      ],
+      windows: [[[1.66, 0.86], [1.86, 1.22], [2.36, 1.20], [2.62, 0.88]]],
+      extras(H, c, o, now) {
+        const dark = shade(c, -0.42), light = shade(c, 0.32);
+        // бугорки и глазки картошки
+        [[0.46, 0.92, 0.09], [0.88, 0.66, 0.11], [1.34, 1.12, 0.08], [1.42, 0.54, 0.07],
+         [2.12, 0.60, 0.09], [2.84, 0.96, 0.08], [0.64, 1.16, 0.06], [2.68, 0.58, 0.07]].forEach(([px, py, r]) => {
+          H.circle(px, py, r, dark, false);
+          H.circle(px + r * 0.22, py - r * 0.18, r * 0.42, '#5a3a18', false);
+        });
+        // блик на бочке картошки
+        H.line([[0.72, 1.30], [1.35, 1.38], [2.15, 1.33]], light, H.lw * 1.4);
+        // зелёный росток сверху (качается!)
+        const sw = Math.sin(now * 4.2) * 0.05;
+        H.line([[1.18, 1.45], [1.16 + sw, 1.72]], '#38a832', H.lw * 1.5);
+        H.poly([[1.16 + sw, 1.66], [0.92 + sw, 1.82], [0.98 + sw, 1.64], [1.14 + sw, 1.60]], '#4cd943');
+        H.poly([[1.16 + sw, 1.68], [1.44 + sw, 1.84], [1.38 + sw, 1.66], [1.18 + sw, 1.62]], '#36c230');
+        // примотанная скотчем фара-фонарик спереди
+        H.rect(3.04, 0.64, 3.24, 0.80, '#444');
+        H.line([[3.08, 0.62], [3.16, 0.82]], '#b5bcc6', H.lw * 1.1);
+        H.circle(3.26, 0.72, 0.08, '#fff4c2');
+        // задний фонарь и жестяная выхлопная труба
+        H.circle(0.09, 0.74, 0.065, '#e52b2b');
+        H.rect(-0.18, 0.34, 0.14, 0.43, '#6e655c');
+        H.rect(-0.20, 0.32, -0.14, 0.45, '#47403a');
+      },
+    },
+
+    chariot_bull: {
+      length: 4.55, wheelR: 0.44, wheels: [0.95], rim: 'wood', color: '#8e5122', exhaustY: 0.50,
+      headlight: [4.38, 1.06], taillight: [0.16, 0.84], roof: [1.10, 1.68], spoilerPt: [0.30, 1.24],
+      body: [
+        [0.16, 0.42], [0.18, 1.18], [0.46, 1.24], [1.12, 1.22],
+        [1.46, 1.38], [1.68, 1.24], [1.74, 0.72], [1.56, 0.42],
+      ],
+      windows: [],
+      pre(H, c, o, now) {
+        // возничий в римском шлеме с красным гребнем стоит в колеснице
+        const bob = Math.sin((o.rot || 0) * 1.4) * 0.03;
+        H.rect(0.76, 1.12 + bob, 1.04, 1.48 + bob, '#c62828');           // плащ/туника
+        H.circle(0.92, 1.60 + bob, 0.13, '#f0c49a');                      // голова
+        H.poly([[0.78, 1.64 + bob], [0.92, 1.76 + bob], [1.08, 1.64 + bob], [1.04, 1.56 + bob], [0.80, 1.58 + bob]], '#e5b832'); // шлем
+        H.poly([[0.68, 1.72 + bob], [0.88, 1.88 + bob], [1.06, 1.76 + bob], [0.96, 1.70 + bob]], '#e52222'); // гребень
+        // дальние (тёмные) ноги быка в галопе
+        const ph = (o.rot || 0) * 1.35;
+        const moving = Math.abs(o.rot || 0) > 0.01 ? 1 : 0;
+        const a1 = moving ? Math.sin(ph) * 0.34 : 0.06;
+        const a2 = moving ? Math.sin(ph + 2.4) * 0.34 : -0.06;
+        const leg = (hx, hy, ang, col) => {
+          const kx = hx + Math.sin(ang) * 0.34, ky = hy - Math.cos(ang) * 0.34;
+          const fx = kx + Math.sin(ang - 0.25) * 0.34, fy = Math.max(0.03, ky - Math.cos(ang - 0.25) * 0.34);
+          H.line([[hx, hy], [kx, ky], [fx, fy]], col, H.lw * 2.5);
+          H.circle(fx, fy, 0.055, '#19191f');
+        };
+        leg(2.74, 0.68, a1, '#3b2112');
+        leg(3.74, 0.70, a2, '#3b2112');
+      },
+      extras(H, c, o, now) {
+        const ph = (o.rot || 0) * 1.35;
+        const moving = Math.abs(o.rot || 0) > 0.01 ? 1 : 0;
+        const bounce = moving ? Math.abs(Math.sin(ph)) * 0.055 : 0;
+        // золотая отделка и щит на колеснице
+        H.line([[0.22, 1.16], [1.46, 1.34]], '#f2c138', H.lw * 1.4);
+        H.line([[0.24, 0.60], [1.66, 0.60]], '#f2c138', H.lw * 1.1);
+        H.circle(1.18, 0.90, 0.20, '#d4a024');
+        H.circle(1.18, 0.90, 0.12, '#a81d1d', false);
+        // оглобли (упряжь) и вожжи к быку
+        H.line([[1.58, 0.66], [3.55, 0.98 + bounce]], '#6b3e19', H.lw * 1.5);
+        H.line([[1.02, 1.42], [2.45, 1.24], [3.95, 1.12 + bounce]], '#3a2210', H.lw * 0.7);
+        // ближние ноги быка (анимация галопа!)
+        const a3 = moving ? Math.sin(ph + Math.PI) * 0.38 : -0.05;
+        const a4 = moving ? Math.sin(ph + Math.PI + 2.4) * 0.38 : 0.05;
+        const leg = (hx, hy, ang, col) => {
+          const kx = hx + Math.sin(ang) * 0.34, ky = hy - Math.cos(ang) * 0.34;
+          const fx = kx + Math.sin(ang - 0.22) * 0.34, fy = Math.max(0.03, ky - Math.cos(ang - 0.22) * 0.34);
+          H.line([[hx, hy], [kx, ky], [fx, fy]], col, H.lw * 2.7);
+          H.circle(fx, fy, 0.06, '#1a1a22');
+        };
+        leg(2.68, 0.70 + bounce, a3, '#5c3118');
+        leg(3.80, 0.72 + bounce, a4, '#5c3118');
+        // хвост быка
+        const tw = Math.sin(now * 5.5) * 0.07;
+        H.line([[2.50, 1.10 + bounce], [2.26, 0.94 + bounce + tw], [2.20, 0.76 + bounce + tw]], '#3b2010', H.lw * 1.1);
+        H.circle(2.20, 0.74 + bounce + tw, 0.055, '#1d120a');
+        // мускулистое туловище быка
+        H.poly([
+          [2.52, 0.72 + bounce], [2.48, 1.06 + bounce], [2.72, 1.24 + bounce],
+          [3.28, 1.26 + bounce], [3.62, 1.40 + bounce], [3.98, 1.32 + bounce],
+          [4.06, 0.94 + bounce], [3.92, 0.66 + bounce], [3.22, 0.64 + bounce],
+        ], '#6d3a1c');
+        // тёмная холка и ярмо на шее
+        H.poly([[3.34, 1.25 + bounce], [3.64, 1.42 + bounce], [4.00, 1.32 + bounce], [3.96, 1.04 + bounce], [3.50, 1.06 + bounce]], '#452310', false);
+        H.rect(3.52, 0.86 + bounce, 3.66, 1.36 + bounce, '#c99330'); // золотое ярмо
+        // голова быка + рога + кольцо в носу + злобный глаз
+        H.poly([
+          [3.92, 1.28 + bounce], [4.24, 1.30 + bounce], [4.48, 1.06 + bounce],
+          [4.42, 0.88 + bounce], [4.16, 0.86 + bounce], [3.90, 0.96 + bounce],
+        ], '#522a13');
+        // ноздря и золотое кольцо
+        H.poly([[4.34, 0.88 + bounce], [4.48, 0.96 + bounce], [4.46, 1.05 + bounce], [4.34, 1.02 + bounce]], '#d99a7e', false);
+        H.circle(4.48, 0.88 + bounce, 0.065, null, false);
+        H.ctx.save();
+        H.ctx.strokeStyle = '#ffd54a'; H.ctx.lineWidth = H.lw * 1.1;
+        H.ctx.beginPath(); H.ctx.arc(4.47 * H.s, -(0.87 + bounce) * H.s, 0.065 * H.s, 0, TAU); H.ctx.stroke();
+        H.ctx.restore();
+        // изогнутые белые рога!
+        H.poly([[4.04, 1.28 + bounce], [4.18, 1.54 + bounce], [4.38, 1.56 + bounce], [4.22, 1.44 + bounce], [4.16, 1.26 + bounce]], '#f4eedc');
+        H.poly([[4.16, 1.26 + bounce], [4.30, 1.48 + bounce], [4.52, 1.46 + bounce], [4.34, 1.38 + bounce], [4.24, 1.24 + bounce]], '#fff9ea');
+        // глаз быка
+        H.circle(4.18, 1.13 + bounce, 0.042, '#fff');
+        H.circle(4.19, 1.13 + bounce, 0.022, '#ff2a2a', false);
+        // пар из ноздрей (анимация)
+        const spuff = (now * 2.2) % 1;
+        H.ctx.save();
+        H.ctx.fillStyle = `rgba(255,255,255,${(1 - spuff) * 0.55})`;
+        H.ctx.beginPath();
+        H.ctx.arc((4.52 + spuff * 0.28) * H.s, -(0.96 + bounce + spuff * 0.14) * H.s, (0.04 + spuff * 0.08) * H.s, 0, TAU);
+        H.ctx.fill();
+        H.ctx.restore();
+      },
+    },
+
+    ufo: {
+      length: 4.20, wheelR: 0.28, wheels: [], rim: 'neon_rim', color: '#8ea0b8', exhaustY: 0.72,
+      hoverBase: 0.24, hoverAmp: 0.075,
+      headlight: [4.16, 0.74], taillight: [0.05, 0.74], roof: [2.10, 1.54], spoilerPt: [0.55, 0.94],
+      body: [
+        [0.02, 0.72], [0.34, 0.90], [1.05, 1.04], [3.15, 1.04], [3.86, 0.90], [4.18, 0.72],
+        [3.80, 0.52], [3.00, 0.42], [1.20, 0.42], [0.40, 0.52],
+      ],
+      windows: [[[1.20, 1.02], [1.46, 1.40], [1.85, 1.54], [2.35, 1.54], [2.74, 1.40], [3.00, 1.02]]],
+      pre(H, c, o, now) {
+        // антигравитационный луч снизу тарелки на дорогу!
+        const pulse = 0.75 + 0.25 * Math.sin(now * 5.2);
+        H.ctx.save();
+        H.ctx.globalCompositeOperation = 'lighter';
+        const g = H.ctx.createLinearGradient(0, -0.45 * H.s, 0, 0.15 * H.s);
+        g.addColorStop(0, `rgba(60, 255, 190, ${0.55 * pulse})`);
+        g.addColorStop(1, 'rgba(0, 220, 255, 0)');
+        H.ctx.fillStyle = g;
+        H.ctx.beginPath();
+        H.ctx.moveTo(1.25 * H.s, -0.44 * H.s);
+        H.ctx.lineTo(2.95 * H.s, -0.44 * H.s);
+        H.ctx.lineTo(3.45 * H.s, 0.06 * H.s);
+        H.ctx.lineTo(0.75 * H.s, 0.06 * H.s);
+        H.ctx.closePath();
+        H.ctx.fill();
+        H.ctx.restore();
+      },
+      extras(H, c, o, now) {
+        // зелёный пришелец внутри купола!
+        const bob = Math.sin(now * 3.2) * 0.02;
+        H.poly([[1.92, 1.02], [1.96, 1.20 + bob], [2.24, 1.20 + bob], [2.28, 1.02]], '#2ecc71', false);
+        H.circle(2.12, 1.32 + bob, 0.13, '#4ef28a');
+        H.circle(2.18, 1.33 + bob, 0.042, '#0a0b10', false);   // большой чёрный глаз
+        H.circle(2.19, 1.34 + bob, 0.014, '#ffffff', false);
+        H.line([[2.08, 1.43 + bob], [2.02, 1.51 + bob]], '#4ef28a', H.lw * 0.9);
+        H.circle(2.02, 1.51 + bob, 0.025, '#00f5d4', false);
+        // металлический пояс тарелки + бегущие неоновые огни
+        H.line([[0.06, 0.72], [4.14, 0.72]], '#2b3446', H.lw * 1.4);
+        const cols = ['#00f0ff', '#38ff7a', '#ff3eb5', '#ffe14d'];
+        const shift = Math.floor(now * 8);
+        for (let i = 0; i < 9; i++) {
+          const lx = 0.36 + i * 0.435;
+          const col = cols[(i + shift) % cols.length];
+          H.circle(lx, 0.72, 0.062, col);
+        }
+        // нижние плазменные кольца
+        H.rect(1.38, 0.38, 2.82, 0.46, '#233044');
+        H.line([[1.48, 0.42], [2.72, 0.42]], '#38ff9c', H.lw * 1.2);
+      },
+    },
+
+    delorean: {
+      length: 4.27, wheelR: 0.32, wheels: [0.88, 3.40], rim: 'vossen', color: '#bfc8d4', exhaustY: 0.24,
+      headlight: [4.24, 0.56], taillight: [0.03, 0.58], roof: [1.96, 1.15], spoilerPt: [0.22, 0.88],
+      body: [
+        [0.06, 0.26], [0.00, 0.46], [0.03, 0.74], [0.16, 0.80],
+        [1.36, 1.13], [2.24, 1.15], [3.08, 0.78], [4.16, 0.64],
+        [4.27, 0.52], [4.25, 0.32], [4.14, 0.24],
+      ],
+      windows: [
+        [[1.46, 0.82], [1.66, 1.08], [2.20, 1.09], [2.96, 0.80]],
+      ],
+      extras(H, c, o, now) {
+        const dark = shade(c, -0.45);
+        // фирменный чёрный молдинг и линии нержавейки
+        H.rect(0.02, 0.42, 4.25, 0.49, '#1b1d24', false);
+        H.line([[1.50, 0.48], [1.50, 0.82]], dark, H.lw * 0.7);
+        H.line([[2.86, 0.48], [2.92, 0.80]], dark, H.lw * 0.7);
+        // маленькая форточка DeLorean на стекле
+        H.line([[2.04, 0.81], [2.10, 1.08]], '#14161e', H.lw * 0.8);
+        // задние чёрные жалюзи (louvers)
+        for (let i = 0; i < 6; i++) {
+          const lx = 0.34 + i * 0.16, ly = 0.82 + i * 0.044;
+          H.line([[lx, ly], [lx + 0.16, ly + 0.045]], '#181a22', H.lw * 1.4);
+        }
+        // реактор машины времени (двойные турбины сзади + Mr. Fusion!)
+        H.poly([[-0.10, 0.74], [0.58, 0.84], [0.68, 1.02], [-0.08, 0.94]], '#39404d');
+        H.poly([[-0.12, 0.76], [0.02, 0.76], [0.02, 0.94], [-0.12, 0.94]], '#181c24');
+        H.rect(0.60, 0.88, 0.84, 1.18, '#eef3f8');             // Mr. Fusion
+        H.rect(0.62, 1.12, 0.82, 1.22, '#222630');             // крышка Mr. Fusion
+        H.line([[0.64, 1.02], [0.80, 1.02]], '#e53935', H.lw * 0.8);
+        // неоновые синие трубки потокового накопителя вдоль кузова!
+        const glow = 0.65 + 0.35 * Math.sin(now * 6.5);
+        H.ctx.save();
+        H.ctx.shadowColor = '#00e5ff'; H.ctx.shadowBlur = 10 * glow;
+        H.line([[0.06, 0.56], [4.16, 0.54]], `rgba(60,235,255,${glow})`, H.lw * 1.25);
+        H.line([[0.08, 0.74], [1.34, 1.06]], `rgba(90,220,255,${glow})`, H.lw * 0.95);
+        // электрические дуги при разгоне!
+        if ((o.blur || 0) > 0.05 || (o.lights || 0) > 0.3) {
+          H.ctx.strokeStyle = '#9ff5ff'; H.ctx.lineWidth = H.lw * 0.9;
+          const seed = Math.floor(now * 18);
+          H.ctx.beginPath();
+          let ax = 0.5 * H.s, ay = -0.62 * H.s;
+          H.ctx.moveTo(ax, ay);
+          for (let k = 1; k <= 6; k++) {
+            ax += 0.55 * H.s;
+            ay = -(0.52 + Math.sin(seed * 2.7 + k * 4.1) * 0.24) * H.s;
+            H.ctx.lineTo(ax, ay);
+          }
+          H.ctx.stroke();
+        }
+        H.ctx.restore();
+        // передние сдвоенные фары и задние фонари
+        H.rect(4.14, 0.48, 4.26, 0.60, '#fff7cc');
+        H.rect(0.00, 0.50, 0.08, 0.66, '#e52b2b');
+        H.rect(0.00, 0.58, 0.08, 0.62, '#ffa726', false);
+      },
+    },
   };
 
   function spec(code) { return SPECS[code] || SPECS.vaz2101; }
@@ -772,6 +1012,18 @@ const CarArt = (() => {
       ctx.fillStyle = '#2a2e38';
       for (let i = 0; i < 5; i++) { const a = i * TAU / 5; ctx.beginPath(); ctx.arc(Math.cos(a) * rr * 0.48, Math.sin(a) * rr * 0.48, rr * 0.12, 0, TAU); ctx.fill(); }
       ctx.beginPath(); ctx.arc(0, 0, rr * 0.22, 0, TAU); ctx.fillStyle = '#eef2f6'; ctx.fill();
+    } else if (style === 'wood') {
+      // деревянное колесо телеги/колесницы с ободом и спицами
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, TAU); ctx.fillStyle = '#6f3e19'; ctx.fill();
+      ctx.strokeStyle = '#2d241e'; ctx.lineWidth = Math.max(2, r * 0.11); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.72, 0, TAU); ctx.fillStyle = '#1b1410'; ctx.fill();
+      ctx.strokeStyle = '#a4642c'; ctx.lineWidth = Math.max(1.8, r * 0.13);
+      for (let i = 0; i < 8; i++) {
+        const a = i * TAU / 8;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78); ctx.stroke();
+      }
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.24, 0, TAU); ctx.fillStyle = '#d4a024'; ctx.fill();
+      ctx.strokeStyle = OUT; ctx.lineWidth = lw * 0.6; ctx.stroke();
     } else { // steel — штампованный диск ВАЗ с колпачком
       ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.fillStyle = '#b9bec7'; ctx.fill(); ctx.strokeStyle = OUT; ctx.lineWidth = lw * 0.6; ctx.stroke();
       ctx.beginPath(); ctx.arc(0, 0, rr * 0.8, 0, TAU); ctx.strokeStyle = '#8d939c'; ctx.lineWidth = rr * 0.06; ctx.stroke();
@@ -802,9 +1054,10 @@ const CarArt = (() => {
     const t = o.tuning || {};
     const color = o.color || (t.color && t.color !== 'stock' ? t.color : sp.color);
     const suspBase = SUSP_OFF[t.suspension] || 0;
-    const suspY = suspBase * (sp.wheelR > 0.5 ? 1.8 : 1.0); // смещение кузова в метрах (+ вверх, - вниз)
-    const lights = o.lights || 0;
     const now = o.time != null ? o.time : performance.now() / 1000;
+    const hoverY = sp.hoverBase ? sp.hoverBase + Math.sin(now * 3.8) * (sp.hoverAmp || 0.06) : 0;
+    const suspY = suspBase * (sp.wheelR > 0.5 ? 1.8 : 1.0) + hoverY; // смещение кузова в метрах (+ вверх, - вниз)
+    const lights = o.lights || 0;
     const lw = Math.max(1.1, s * 0.045);
     const H = makeH(ctx, s, lw);
     ctx.save();
@@ -858,7 +1111,7 @@ const CarArt = (() => {
 
     // кузов (с тангажом вокруг задней оси + занижение/завышение)
     ctx.save();
-    const px = sp.wheels[0] * s, py = -sp.wheelR * s;
+    const px = (sp.wheels.length ? sp.wheels[0] : sp.length * 0.35) * s, py = -sp.wheelR * s;
     ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);
     ctx.translate(0, -suspY * s);
 
@@ -867,7 +1120,7 @@ const CarArt = (() => {
       const h = sp.length * s * img.naturalHeight / img.naturalWidth;
       ctx.drawImage(img, 0, -h, sp.length * s, h);
     } else {
-      if (sp.pre) sp.pre(H, color);
+      if (sp.pre) sp.pre(H, color, o, now);
       const top = Math.max(...sp.body.map((p) => p[1]));
       const bot = Math.min(...sp.body.map((p) => p[1]));
       const g = ctx.createLinearGradient(0, -top * s, 0, -bot * s);
@@ -935,7 +1188,7 @@ const CarArt = (() => {
         ctx.lineTo((wl + 0.15) * s, -wb * s); ctx.lineTo((wl - 0.05) * s, -wb * s); ctx.fill();
         ctx.restore();
       });
-      if (sp.extras) sp.extras(H, color);
+      if (sp.extras) sp.extras(H, color, o, now);
       H.poly(sp.body, null);
 
       // внешние обвесы (street / widebody / drag_pro)
@@ -1194,6 +1447,9 @@ const CarArt = (() => {
     if (code === 'kamaz_new') return 3.5;
     if (code === 'kamaz_old') return 2.95;
     if (code === 'gazelle') return 2.85;
+    if (code === 'chariot_bull') return 1.95;
+    if (code === 'ufo') return 1.85;
+    if (code === 'potato') return 1.85;
     return bMax;
   }
 

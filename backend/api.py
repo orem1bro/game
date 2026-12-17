@@ -13,9 +13,9 @@ from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MA
                      MAX_OWNED_PLATES, PLATE_BOX_PRICE, PLATE_SELL_PRICE, REF_BONUS_CRYSTALS,
                      START_RATING)
 from .database import get_session
-from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, BOSSES, BOSSES_BY_ID, CHASE_BET_PCT,
-                         CHASE_MAX_BET, STAR_PACKS, TUNING_CATALOG, adaptive_bot_run, apply_tuning,
-                         best_time, boss_run, chase_payout, chase_stars_for_distance, elo_delta,
+from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
+                         BOSSES_BY_ID, CHASE_BET_PCT, CHASE_MAX_BET, STAR_PACKS, TUNING_CATALOG,
+                         adaptive_bot_run, apply_tuning, best_time, boss_run, chase_payout, chase_stars_for_distance, elo_delta,
                          generate_daily_quests, level_multiplier, level_progress, max_level_xp,
                          normalize_ach, normalize_tuning, plate_rarity_from_str, race_reward,
                          race_xp, roll_plate, scaled_tune_price, streak_multiplier,
@@ -214,6 +214,8 @@ async def garage_payload(s: AsyncSession, u: User) -> dict:
         .where(RaceGhost.user_id == u.telegram_id).group_by(RaceGhost.car_id))).all())
     out_cars = []
     for c in cars:
+        if c.code in ADMIN_ONLY_CAR_CODES and c.id not in owned_map:
+            continue  # админские рофл-машины скрыты, пока их не выдаст админ
         t = owned_map.get(c.id)
         eng_car = None
         if t and t.get("engine_car_id") and t["engine_car_id"] != c.id:
@@ -339,6 +341,8 @@ async def buy_car(body: CarIn, user: User = Depends(get_current_user), s: AsyncS
     car = await s.get(Car, body.car_id)
     if not car:
         raise HTTPException(404, "Машина не найдена")
+    if car.code in ADMIN_ONLY_CAR_CODES:
+        raise HTTPException(403, "Эту секретную машину нельзя купить — её выдаёт только админ!")
     if body.car_id in await owned_ids(s, user.telegram_id):
         raise HTTPException(400, "Машина уже в гараже")
     if (car.min_rating or 0) > 0:
@@ -383,12 +387,12 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         cur = t[part]
         if cur >= meta["max"]:
             raise HTTPException(400, "Уже максимальный уровень")
-        p_price, p_min_r = car_price, car_min_rating
+        p_price, p_min_r, p_code = car_price, car_min_rating, (car.code if car else "")
         if part == "engine" and t.get("engine_car_id") and t["engine_car_id"] != body.car_id:
             donor = await s.get(Car, t["engine_car_id"])
             if donor:
-                p_price, p_min_r = donor.price, donor.min_rating
-        price = scaled_tune_price(meta["prices"][cur], p_price, p_min_r)
+                p_price, p_min_r, p_code = donor.price, donor.min_rating, donor.code
+        price = scaled_tune_price(meta["prices"][cur], p_price, p_min_r, p_code)
         if user.balance < price:
             raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
         user.balance -= price
@@ -399,7 +403,7 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         if not item:
             raise HTTPException(400, "Неизвестная опция тюнинга")
         owned_list = list(t["owned"].get(part, []))
-        price = scaled_tune_price(item["price"], car_price, car_min_rating)
+        price = scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "")
         already = price == 0 or item["id"] in owned_list
         if not already:
             if user.balance < price:

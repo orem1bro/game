@@ -27,12 +27,25 @@ GREEN_LO, GREEN_HI = 0.85, 0.97
 LAUNCH_LO, LAUNCH_HI = 0.45, 0.65
 
 
+ADMIN_ONLY_CAR_CODES = frozenset({"potato", "chariot_bull", "ufo", "delorean"})
+
+# Виртуальная цена для расчёта стоимости тюнинга и бонуса монет у админ-машин (в игре купить нельзя!)
+ADMIN_CAR_VIRTUAL_PRICE = {
+    "potato": 5_000,
+    "chariot_bull": 5_000,
+    "ufo": 650_000,
+    "delorean": 4_200_000,
+}
+
+
 def shift_zone_for_car(car: dict) -> tuple[float, float, str]:
     """Разная сложность зелёной зоны переключения в зависимости от класса/машины.
     Возвращает (green_lo, green_hi, difficulty_label)."""
     cls = str(car.get("car_class") or "D").upper()
     code = str(car.get("code") or "")
     min_r = int(car.get("min_rating") or 0)
+    if cls == "M":
+        return 0.76, 0.97, "Рофл"
     if cls == "X" or min_r >= 9000:
         return 0.925, 0.97, "Хардкор"
     if cls == "S":
@@ -524,17 +537,24 @@ DEFAULT_TUNING = {
 }
 
 
-def tuning_price_mult(car_price: int, min_rating: int = 0) -> float:
+def tuning_price_mult(car_price: int, min_rating: int = 0, code: str = "") -> float:
     """Множитель цены тюнинга пропорционально стоимости авто (или рейтингу эксклюзива)."""
+    virt = ADMIN_CAR_VIRTUAL_PRICE.get(code, 0) if code else 0
     excl_val = min(4_500_000, max(300_000, (min_rating - 1800) * 550)) if min_rating > 0 else 0
-    eff_price = max(car_price, excl_val)
+    eff_price = max(car_price, excl_val, virt)
     if eff_price <= 8000:
         return 1.0
     return round(0.65 + (eff_price / 38000.0) ** 0.68, 2)
 
 
-def car_coin_bonus(car_price: int, min_rating: int = 0) -> float:
+def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "") -> float:
     """Небольшой бонус к монетам (₽) для каждой машины по возрастанию стоимости/эксклюзивности."""
+    if code == "delorean":
+        return 0.55
+    if code == "ufo":
+        return 0.18
+    if code in ("potato", "chariot_bull"):
+        return 0.05
     if min_rating > 0:
         if min_rating >= 9000:
             return 0.55  # Bugatti Chiron: +55%
@@ -548,10 +568,10 @@ def car_coin_bonus(car_price: int, min_rating: int = 0) -> float:
     return round(max(0.02, min(0.32, 0.02 + 0.30 * (k ** 1.35))), 2)
 
 
-def scaled_tune_price(base_price: int, car_price: int, min_rating: int = 0) -> int:
+def scaled_tune_price(base_price: int, car_price: int, min_rating: int = 0, code: str = "") -> int:
     if base_price <= 0:
         return 0
-    return max(50, int(round(base_price * tuning_price_mult(car_price, min_rating) / 50.0) * 50))
+    return max(50, int(round(base_price * tuning_price_mult(car_price, min_rating, code) / 50.0) * 50))
 
 
 def normalize_tuning(t: dict | None) -> dict:
@@ -611,12 +631,13 @@ def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None)
     out["green_lo"] = glo
     out["green_hi"] = ghi
     out["shift_diff"] = gdiff
-    out["tuning_mult"] = tuning_price_mult(car.get("price", 0), car.get("min_rating", 0))
-    out["coin_bonus"] = car_coin_bonus(car.get("price", 0), car.get("min_rating", 0))
+    out["tuning_mult"] = tuning_price_mult(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""))
+    out["coin_bonus"] = car_coin_bonus(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""))
     out["engine_car_id"] = eng_src.get("id")
     out["engine_car_name"] = eng_src.get("name", car.get("name", ""))
     out["engine_swapped"] = bool(engine_car and engine_car.get("id") != car.get("id"))
-    out["engine_tuning_mult"] = tuning_price_mult(eng_src.get("price", 0), eng_src.get("min_rating", 0))
+    out["engine_tuning_mult"] = tuning_price_mult(eng_src.get("price", 0), eng_src.get("min_rating", 0), eng_src.get("code", ""))
+    out["admin_only"] = car.get("code") in ADMIN_ONLY_CAR_CODES
     out["tuning"] = t
     return out
 
@@ -780,7 +801,7 @@ def elo_delta(my_rating: int, opp_rating: int, win: bool, k: int = 32) -> int:
     return round(k * ((1.0 if win else 0.0) - expected))
 
 
-CLASS_MULT = {"D": 1.0, "C": 1.3, "B": 1.7, "A": 2.1, "S": 2.5, "X": 3.2}
+CLASS_MULT = {"M": 1.0, "D": 1.0, "C": 1.3, "B": 1.7, "A": 2.1, "S": 2.5, "X": 3.2}
 
 
 def streak_multiplier(win_streak: int) -> float:

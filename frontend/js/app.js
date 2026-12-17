@@ -192,7 +192,9 @@
   function renderCar() {
     const car = curCar(); if (!car) return;
     $('car-name').textContent = car.name;
-    const badge = $('car-class'); badge.textContent = `Класс ${car.car_class}`; badge.className = 'badge ' + car.car_class;
+    const badge = $('car-class');
+    badge.textContent = car.admin_only ? `👑 ${car.car_class === 'M' ? 'РОФЛ' : 'АДМИН ' + car.car_class}` : `Класс ${car.car_class}`;
+    badge.className = 'badge ' + car.car_class;
     $('car-desc').textContent = (car.engine_swapped && car.engine_car_name)
       ? `🔁 Свап мотора от ${car.engine_car_name} · ${car.description}` : car.description;
     const set = (k, pct, val) => { $('st-' + k).style.width = Math.min(100, pct) + '%'; $('sv-' + k).textContent = val; };

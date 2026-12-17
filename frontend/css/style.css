@@ -68,6 +68,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .badge.A { background: #a855f7; color: #fff; }
 .badge.S { background: #ff3b6b; color: #fff; }
 .badge.X { background: linear-gradient(90deg, #ff9900, #ff2a6d); color: #fff; }
+.badge.M { background: linear-gradient(90deg, #f59e0b, #a855f7); color: #fff; }
 .car-desc { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
 .stats { display: grid; gap: 6px; }
 .stat { display: grid; grid-template-columns: 76px 1fr 70px; align-items: center; gap: 8px; font-size: 13px; }
