@@ -12,12 +12,14 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from backend.config import BOT_TOKEN
 from backend.game_logic import (ACHIEVEMENTS, ADMIN_EXCLUSIVE_OPTIONS, ADMIN_ONLY_CAR_CODES,
                                 BOSSES, DEFAULT_TUNING, TUNING_CATALOG, normalize_tuning, xp_needed)
 from backend.seed import CARS as SEED_CARS
@@ -677,6 +679,62 @@ def api_backup():
     return {"ok": True, "file": str(dst)}
 
 
+class BotSendIn(BaseModel):
+    telegram_id: int | None = None
+    text: str
+
+
+def _tg_send_message(chat_id: int, text: str) -> None:
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN не задан в .env")
+    payload = json.dumps({"chat_id": int(chat_id), "text": text}).encode("utf-8")
+    req = Request(
+        f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        if not data.get("ok"):
+            raise RuntimeError(data.get("description") or "Telegram API error")
+
+
+@app.post("/admin/api/bot/send")
+def api_bot_send(body: BotSendIn):
+    txt = (body.text or "").strip()
+    if not body.telegram_id or not txt:
+        raise HTTPException(400, "Укажите получателя и текст сообщения")
+    try:
+        _tg_send_message(body.telegram_id, txt)
+        return {"ok": True}
+    except Exception as e:
+        raise HTTPException(502, f"Ошибка Telegram: {e}")
+
+
+@app.post("/admin/api/bot/broadcast")
+def api_bot_broadcast(body: BotSendIn):
+    txt = (body.text or "").strip()
+    if not txt:
+        raise HTTPException(400, "Введите текст рассылки")
+    conn = db()
+    try:
+        rows = conn.execute(
+            "SELECT telegram_id FROM users WHERE is_bot = FALSE AND telegram_id > 10"
+        ).fetchall()
+    finally:
+        conn.close()
+    sent, failed = 0, 0
+    for r in rows:
+        try:
+            _tg_send_message(int(r["telegram_id"]), txt)
+            sent += 1
+        except Exception:
+            failed += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "failed": failed, "total": len(rows)}
+
+
 # ---------- HTML интерфейс админки ----------
 ADMIN_HTML = r"""<!DOCTYPE html>
 <html lang="ru">
@@ -777,6 +835,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
   <div class="top-actions">
     <button class="tab active" id="tab-users" onclick="switchView('users')">👥 Игроки</button>
     <button class="tab" id="tab-market" onclick="switchView('market')">🏪 Рынок номеров</button>
+    <button class="primary" onclick="openBroadcastModal()">📢 Рассылка</button>
     <button class="green" onclick="openDbModal()">☁️ Neon / Перенос</button>
     <button class="blue" onclick="makeBackup()">💾 Бэкап</button>
     <button onclick="refreshAll()">🔄 Обновить</button>
@@ -859,6 +918,23 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       <b style="font-size:13px">📤 Перенести всех игроков с ноута (drag.db) в Neon</b>
       <p style="font-size:12px;color:var(--mut)">Копирует всех реальных игроков (без Dev Racer), их баланс, кристаллы, машины, тюнинг, свапы, админ-тюнинг, номера, боссов, ачивки и лоты в подключённый Neon.</p>
       <button class="blue" onclick="migrateToNeon()">📤 Перенести данные из drag.db → Neon</button>
+    </div>
+  </div>
+</div>
+
+<div id="broadcast-modal" class="modal-bg" onclick="if(event.target===this)closeBroadcastModal()">
+  <div class="modal-box" style="max-width:540px">
+    <div class="modal-head">
+      <h2 style="font-size:17px">📢 Рассылка всем игрокам от имени бота</h2>
+      <button class="sm danger" onclick="closeBroadcastModal()">✕</button>
+    </div>
+    <p style="font-size:12px;color:var(--mut);line-height:1.45">
+      Сообщение получат все реальные игроки из текущей подключённой базы. Также можно писать прямо в Telegram боту командой <code>/sendall текст</code> или <code>/send ID текст</code>.
+    </p>
+    <textarea id="f-bc-text" rows="5" placeholder="Напиши сообщение для всех игроков…" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--bd);background:#101424;color:var(--txt);font-family:inherit;font-size:13px;resize:vertical"></textarea>
+    <div class="row" style="justify-content:flex-end">
+      <button onclick="closeBroadcastModal()">Отмена</button>
+      <button class="primary" onclick="sendBroadcast()">📢 Отправить всем</button>
     </div>
   </div>
 </div>
@@ -1008,6 +1084,14 @@ function renderEditor() {
             <input type="number" id="f-wins" value="${u.wins || 0}" style="width:48%">
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📨 Написать игроку от имени бота</h2>
+      <div class="row">
+        <input type="text" id="f-dm-text" placeholder="Текст сообщения для ${u.first_name.replace(/"/g, '&quot;')}…" style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')sendDirectMsg()">
+        <button class="primary" onclick="sendDirectMsg()">📨 Отправить от бота</button>
       </div>
     </div>
 
@@ -1341,6 +1425,31 @@ async function migrateToNeon() {
     const r = await api('/admin/api/migrate_local_to_neon', { method: 'POST' });
     toast(`✅ Готово! Игроков +${r.users_added} (обновл. ${r.users_updated}), машин: ${r.cars_synced}, лотов: ${r.listings_synced}`);
     await loadUsers();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openBroadcastModal() { document.getElementById('broadcast-modal').classList.add('open'); }
+function closeBroadcastModal() { document.getElementById('broadcast-modal').classList.remove('open'); }
+async function sendDirectMsg() {
+  const inp = document.getElementById('f-dm-text');
+  const txt = (inp.value || '').trim();
+  if (!txt || !selectedUid) { toast('Введи текст сообщения', true); return; }
+  try {
+    await api('/admin/api/bot/send', { method: 'POST', body: JSON.stringify({ telegram_id: selectedUid, text: txt }) });
+    inp.value = '';
+    toast('📨 Сообщение отправлено игроку от имени бота!');
+  } catch (e) { toast(e.message, true); }
+}
+async function sendBroadcast() {
+  const ta = document.getElementById('f-bc-text');
+  const txt = (ta.value || '').trim();
+  if (!txt) { toast('Введи текст рассылки', true); return; }
+  if (!confirm('Отправить это сообщение ВСЕМ реальным игрокам от имени бота?')) return;
+  try {
+    const r = await api('/admin/api/bot/broadcast', { method: 'POST', body: JSON.stringify({ text: txt }) });
+    ta.value = '';
+    closeBroadcastModal();
+    toast(`📢 Доставлено: ${r.sent} из ${r.total} (ошибок: ${r.failed})`);
   } catch (e) { toast(e.message, true); }
 }
 

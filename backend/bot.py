@@ -13,9 +13,10 @@ from aiogram.types import (BotCommand, InlineKeyboardButton, InlineKeyboardMarku
 from sqlalchemy import func, select
 
 from .auth import apply_referral, upsert_user
-from .config import BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MAX_LEVEL, REF_BONUS_CRYSTALS, WEBAPP_URL
+from .config import (ADMIN_TELEGRAM_IDS, BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MAX_LEVEL,
+                     REF_BONUS_CRYSTALS, WEBAPP_URL)
 from .database import SessionLocal
-from .game_logic import STAR_PACKS, level_progress, max_level_xp
+from .game_logic import ADMIN_ONLY_CAR_CODES, STAR_PACKS, level_progress, max_level_xp
 from .models import Car, RaceGhost, StarPayment, User, UserCar
 
 log = logging.getLogger("bot")
@@ -207,6 +208,8 @@ async def cmd_garage(message: Message):
             .where(RaceGhost.user_id == user.telegram_id).group_by(RaceGhost.car_id))).all())
     lines = [f"🅿️ <b>Гараж</b> · баланс {user.balance:,} ₽\n".replace(",", " ")]
     for c in cars:
+        if c.code in ADMIN_ONLY_CAR_CODES and c.id not in owned:
+            continue
         if c.id in owned:
             sel = " ✅" if c.id == user.selected_car_id else ""
             bt = f" · ⏱ {best[c.id]:.3f} с" if c.id in best else ""
@@ -221,6 +224,148 @@ async def cmd_garage(message: Message):
                 lines.append(f"{can} {html.escape(c.name)} — {price} ₽ (ур. {c.min_level})\n     {c.power} л.с. · класс {c.car_class}")
     lines.append("\n✅ — выбрана · 🟢 — хватает денег · 🔒 — копи рубли")
     await message.answer("\n".join(lines), reply_markup=play_keyboard())
+
+
+def _is_admin(message: Message) -> bool:
+    return bool(message.from_user and message.from_user.id in ADMIN_TELEGRAM_IDS)
+
+
+async def _deliver_admin_msg(bot: Bot, target_chat_id: int, src: Message, text: str | None) -> None:
+    """Отправляет игроку текст, фото с подписью или копию реплай-сообщения."""
+    if src.reply_to_message and not text and not src.photo:
+        await bot.copy_message(
+            chat_id=target_chat_id,
+            from_chat_id=src.chat.id,
+            message_id=src.reply_to_message.message_id,
+        )
+    elif src.photo:
+        await bot.send_photo(
+            chat_id=target_chat_id,
+            photo=src.photo[-1].file_id,
+            caption=html.escape(text) if text else None,
+        )
+    else:
+        await bot.send_message(chat_id=target_chat_id, text=html.escape(text or ""))
+
+
+@router.message(Command("adminhelp"))
+async def cmd_adminhelp(message: Message):
+    if not _is_admin(message):
+        return
+    await message.answer(
+        "👑 <b>Админ-команды бота (только для тебя):</b>\n\n"
+        "• <code>/players</code> — список игроков с ID и @username\n"
+        "• <code>/send ID текст</code> — написать конкретному игроку\n"
+        "• <code>/send @username текст</code> — написать по юзернейму\n"
+        "• <code>/sendall текст</code> — рассылка ВСЕМ реальным игрокам\n\n"
+        "💡 <i>Фишки:</i>\n"
+        "— Можно прикрепить фото и написать команду в подписи.\n"
+        "— Или ответить (Reply) командой <code>/send ID</code> / <code>/sendall</code> на любое сообщение, фото, кружок, стикер или голос — бот перешлёт его от своего имени!"
+    )
+
+
+@router.message(Command("players"))
+async def cmd_players(message: Message):
+    if not _is_admin(message):
+        return
+    async with SessionLocal() as s:
+        rows = (await s.scalars(
+            select(User)
+            .where(User.is_bot.is_(False), User.telegram_id > 10)
+            .order_by(User.rating.desc(), User.telegram_id.asc())
+            .limit(80)
+        )).all()
+    if not rows:
+        await message.answer("Реальных игроков в базе пока нет.")
+        return
+    lines = [f"👥 <b>Игроки ({len(rows)}):</b>\n"]
+    for u in rows:
+        un = f" (@{html.escape(u.username)})" if u.username else ""
+        lines.append(f"• <code>{u.telegram_id}</code> · <b>{html.escape(u.first_name or '—')}</b>{un} · {u.rating} 🏆")
+    lines.append("\nНажми на ID, чтобы скопировать, затем: <code>/send ID текст</code>")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("send"))
+async def cmd_admin_send(message: Message, command: CommandObject):
+    if not _is_admin(message):
+        return
+    raw = (command.args or "").strip()
+    if not raw:
+        await message.answer(
+            "Формат: <code>/send ID текст</code> или <code>/send @username текст</code>\n"
+            "Либо ответь (Reply) на сообщение/фото командой <code>/send ID</code>."
+        )
+        return
+    parts = raw.split(maxsplit=1)
+    target_tok = parts[0].strip()
+    body_text = parts[1].strip() if len(parts) > 1 else ""
+    if not body_text and not message.reply_to_message and not message.photo:
+        await message.answer("❌ Укажи текст сообщения (или ответь командой на сообщение/фото).")
+        return
+
+    target_id: int | None = None
+    target_label = target_tok
+    async with SessionLocal() as s:
+        if target_tok.lstrip("-").isdigit():
+            target_id = int(target_tok)
+            u = await s.get(User, target_id)
+            if u:
+                target_label = f"{html.escape(u.first_name or str(target_id))} (<code>{target_id}</code>)"
+        else:
+            uname = target_tok.lstrip("@").lower()
+            u = await s.scalar(
+                select(User).where(User.is_bot.is_(False), func.lower(User.username) == uname)
+            )
+            if not u:
+                await message.answer(f"❌ Игрок <code>@{html.escape(uname)}</code> не найден в базе. Посмотри <code>/players</code>.")
+                return
+            target_id = u.telegram_id
+            target_label = f"{html.escape(u.first_name or uname)} (@{html.escape(u.username or uname)}, <code>{target_id}</code>)"
+
+    try:
+        await _deliver_admin_msg(message.bot, target_id, message, body_text)
+        await message.answer(f"✅ Отправлено игроку <b>{target_label}</b>!")
+    except Exception as e:
+        await message.answer(f"❌ Не удалось отправить игроку {target_label}:\n<code>{html.escape(str(e))}</code>")
+
+
+@router.message(Command("sendall", "broadcast"))
+async def cmd_admin_sendall(message: Message, command: CommandObject):
+    if not _is_admin(message):
+        return
+    body_text = (command.args or "").strip()
+    if not body_text and not message.reply_to_message and not message.photo:
+        await message.answer(
+            "Формат: <code>/sendall Текст для всех игроков</code>\n"
+            "Либо ответь (Reply) на сообщение/фото командой <code>/sendall</code>."
+        )
+        return
+    async with SessionLocal() as s:
+        uids = (await s.scalars(
+            select(User.telegram_id).where(User.is_bot.is_(False), User.telegram_id > 10)
+        )).all()
+    if not uids:
+        await message.answer("В базе нет реальных игроков для рассылки.")
+        return
+
+    status = await message.answer(f"📢 Запускаю рассылку на <b>{len(uids)}</b> игроков…")
+    sent, failed = 0, 0
+    for uid in uids:
+        try:
+            await _deliver_admin_msg(message.bot, uid, message, body_text)
+            sent += 1
+        except Exception:
+            failed += 1
+        await asyncio.sleep(0.05)
+    try:
+        await status.edit_text(
+            f"📢 <b>Рассылка завершена!</b>\n"
+            f"✅ Доставлено: <b>{sent}</b> из {len(uids)}\n"
+            f"❌ Не доставлено (бот заблокирован / ошибка): <b>{failed}</b>"
+        )
+    except Exception:
+        await message.answer(f"📢 Готово! Доставлено: {sent}/{len(uids)}, ошибок: {failed}.")
 
 
 @router.pre_checkout_query()

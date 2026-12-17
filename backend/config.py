@@ -14,6 +14,10 @@ DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{BASE_DIR / 
 DEV_MODE: bool = os.getenv("DEV_MODE", "true").lower() in ("1", "true", "yes")
 RUN_BOT: bool = os.getenv("RUN_BOT", "true").lower() in ("1", "true", "yes")
 DEV_SECRET_CODE: str = os.getenv("DEV_SECRET_CODE", "колодка777").strip()
+_admin_ids_raw: str = os.getenv("ADMIN_TELEGRAM_IDS", "1323655629")
+ADMIN_TELEGRAM_IDS: frozenset[int] = frozenset(
+    int(x.strip()) for x in _admin_ids_raw.split(",") if x.strip().isdigit()
+)
 INITDATA_MAX_AGE: int = int(os.getenv("INITDATA_MAX_AGE", "86400"))  # сек
 HOST: str = os.getenv("HOST", "0.0.0.0")
 PORT: int = int(os.getenv("PORT", "8000"))
