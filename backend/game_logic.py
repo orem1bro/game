@@ -221,45 +221,60 @@ def bot_run(car: dict, skill: float, rng: random.Random, distance: int = 402, we
 
 def adaptive_bot_run(opp_car: dict, my_car: dict, distance: int = 402, weather: str = "clear",
                      rng: random.Random | None = None):
-    """Сначала оценивает реальные характеристики машин (best_time).
-    В ~20% заездов бот незаметно допускает реалистичную «человеческую» помарку
-    (чуть пробуксовал или чуть позже переключился — финиш на 1.5–5% слабее идеала игрока),
-    в остальных ~80% едет плотно и конкурентно по характеристикам своей машины."""
+    """Честный баланс по реальным характеристикам машин (best_time):
+    - НИКОГДА не ускоряет более слабую машину быстрее её реальной физики
+      (сток Копейка честно едет ~20с и не может нагнуть 200-сильную Искру).
+    - На равных машинах бот едет с живыми человеческими помарками (~1.8–4.8% от идеала),
+      чтобы при нормальном переключении игрок уверенно побеждал.
+    - В ~28% заездов против равного или немного более сильного соперника бот допускает
+      ошибку на старте/переключении (едет плотно, но проигрывает чистому заезду игрока)."""
     rng = rng or random.Random()
     my_bt = best_time(my_car, distance=distance, weather=weather)
     opp_bt = best_time(opp_car, distance=distance, weather=weather)
     has_opp_nitro = int(opp_car.get("nitro_lvl", 0)) > 0
     ratio = opp_bt / max(0.1, my_bt)
-    mercy = rng.random() < 0.20  # 20% незаметного подыгрыша (близкая плотная гонка)
 
-    if mercy:
-        # Выглядит как живой соперник с мелкой ошибкой на старте/переключении (едет плотно!)
-        ft, tel = bot_run(opp_car, rng.uniform(0.56, 0.78), rng, distance=distance, weather=weather)
+    # 1) Соперник СЛАБЕЕ по характеристикам — едет ЧЕСТНО на своей машине (никакого ускорения!)
+    if ratio > 1.03:
+        ft, tel = bot_run(opp_car, rng.uniform(0.38, 0.68), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.70)
+        return ft, tel
+
+    # 2) ~28% шанс «человеческой» помарки у равного/чуть более сильного соперника (ТОЛЬКО замедление!)
+    if ratio >= 0.82 and rng.random() < 0.28:
+        ft, tel = bot_run(opp_car, rng.uniform(0.28, 0.54), rng, distance=distance,
+                          weather=weather, use_nitro=False)
         if not ft or not tel:
             return ft, tel
-        target = my_bt * rng.uniform(1.015, 1.052)
-        if ft < target * 0.99 or ft > target * 1.06:
+        target = my_bt * rng.uniform(1.032, 1.082)
+        if ft < target:
             ft, tel = _scale_tel(tel, target / ft)
         return ft, tel
 
-    if ratio < 0.94:
-        # Соперник мощнее по характеристикам — серьёзный заезд, но чуть мягче крайние разрывы
-        ft, tel = bot_run(opp_car, rng.uniform(0.70, 0.89), rng, distance=distance,
-                          weather=weather, use_nitro=has_opp_nitro)
-        if ft and tel and ft < my_bt * 0.96:
-            target = my_bt * rng.uniform(0.97, 1.028)
-            ft, tel = _scale_tel(tel, target / ft)
+    # 3) Равные или близкие машины (0.95..1.03) — живой соперник с человеческой реакцией
+    if ratio >= 0.95:
+        ft, tel = bot_run(opp_car, rng.uniform(0.32, 0.62), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.65)
+        if not ft or not tel:
+            return ft, tel
+        min_human = opp_bt * rng.uniform(1.018, 1.048)
+        if ft < min_human:
+            ft, tel = _scale_tel(tel, min_human / ft)
         return ft, tel
-    if ratio <= 1.07:
-        # Близкие характеристики — честная плотная гонка
-        return bot_run(opp_car, rng.uniform(0.66, 0.89), rng, distance=distance,
-                       weather=weather, use_nitro=has_opp_nitro)
-    # Соперник слабее — старается держаться близко, чтобы победа ощущалась заслуженной
-    ft, tel = bot_run(opp_car, rng.uniform(0.78, 0.93), rng, distance=distance,
-                      weather=weather, use_nitro=has_opp_nitro)
-    if ft and tel and ft > my_bt * 1.10:
-        target = my_bt * rng.uniform(1.005, 1.06)
-        ft, tel = _scale_tel(tel, target / ft)
+
+    # 4) Соперник мощнее (ratio < 0.95) — остаётся сильным, но без робот-идеала
+    ft, tel = bot_run(opp_car, rng.uniform(0.40, 0.68), rng, distance=distance,
+                      weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.70)
+    if not ft or not tel:
+        return ft, tel
+    if ratio >= 0.86:
+        # Чуть сильнее — плотная гонка: реально обогнать при хорошем заезде, но слабые переключения проиграют
+        min_human = max(opp_bt * rng.uniform(1.028, 1.065), my_bt * rng.uniform(0.992, 1.038))
+    else:
+        # Заметно более быстрая машина — честное преимущество характеристик
+        min_human = opp_bt * rng.uniform(1.025, 1.06)
+    if ft < min_human:
+        ft, tel = _scale_tel(tel, min_human / ft)
     return ft, tel
 
 

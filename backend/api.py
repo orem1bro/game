@@ -15,7 +15,7 @@ from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MA
 from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, BOSSES, BOSSES_BY_ID, CHASE_BET_PCT,
                          CHASE_MAX_BET, STAR_PACKS, TUNING_CATALOG, adaptive_bot_run, apply_tuning,
-                         boss_run, chase_payout, chase_stars_for_distance, elo_delta,
+                         best_time, boss_run, chase_payout, chase_stars_for_distance, elo_delta,
                          generate_daily_quests, level_multiplier, level_progress, max_level_xp,
                          normalize_ach, normalize_tuning, plate_rarity_from_str, race_reward,
                          race_xp, roll_plate, scaled_tune_price, streak_multiplier,
@@ -547,18 +547,25 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
                         if ct["power"] > best_pwr:
                             best_pwr, best_c = ct["power"], c_row
                     opp_car = best_c
-        # 2) Если реальных соперников вообще нет — подбираем бота
+        # 2) Если реальных соперников вообще нет — подбираем бота с близким по темпу авто
         if not opp or not opp_car:
-            row = (await s.execute(
+            bot_rows = (await s.execute(
                 select(RaceGhost, User, Car)
                 .join(User, User.telegram_id == RaceGhost.user_id)
                 .join(Car, Car.id == RaceGhost.car_id)
                 .where(RaceGhost.user_id != user.telegram_id, RaceGhost.distance == req_dist)
-                .order_by(func.random()).limit(1)
-            )).first()
-            if not row:
+                .order_by(func.random()).limit(30)
+            )).all()
+            if not bot_rows:
                 raise HTTPException(404, "Соперники не найдены, попробуйте позже")
-            ghost, opp, opp_car = row
+            my_bt = best_time(my_car_tuned, distance=req_dist, weather=weather)
+            # Предпочитаем ботов с близким временем (0.88x..1.20x от темпа нашей машины)
+            close_bots = [r for r in bot_rows if my_bt * 0.88 <= (r[0].finish_time or 99) <= my_bt * 1.20]
+            if close_bots:
+                ghost, opp, opp_car = random.choice(close_bots)
+            else:
+                bot_rows.sort(key=lambda r: abs((r[0].finish_time or 99) - my_bt))
+                ghost, opp, opp_car = random.choice(bot_rows[:5])
 
         # Всегда берём ПОСЛЕДНИЙ актуальный тюнинг этой машины из гаража соперника (никаких старых стоков!)
         uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
