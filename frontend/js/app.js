@@ -196,8 +196,16 @@
     const car = curCar(); if (!car) return;
     $('car-name').textContent = car.name;
     const badge = $('car-class');
-    badge.textContent = car.admin_only ? `👑 ${car.car_class === 'M' ? 'РОФЛ' : 'АДМИН ' + car.car_class}` : `Класс ${car.car_class}`;
-    badge.className = 'badge ' + car.car_class;
+    if (car.admin_only) {
+      badge.textContent = `👑 ${car.car_class === 'M' ? 'РОФЛ' : 'АДМИН ' + car.car_class}`;
+      badge.className = 'badge ' + car.car_class;
+    } else if ((car.price_crystals || 0) > 0) {
+      badge.textContent = `💎 КРИСТАЛЛ ${car.car_class}`;
+      badge.className = 'badge cryst';
+    } else {
+      badge.textContent = `Класс ${car.car_class}`;
+      badge.className = 'badge ' + car.car_class;
+    }
     $('car-desc').textContent = (car.engine_swapped && car.engine_car_name)
       ? `🔁 Свап мотора от ${car.engine_car_name} · ${car.description}` : car.description;
     const set = (k, pct, val) => { $('st-' + k).style.width = Math.min(100, pct) + '%'; $('sv-' + k).textContent = val; };
@@ -229,6 +237,9 @@
       const sel = car.id === state.user.selected_car_id;
       btn.textContent = sel ? 'Выбрана ✓' : 'Выбрать';
       btn.disabled = sel;
+    } else if ((car.price_crystals || 0) > 0) {
+      btn.textContent = `💎 Купить · ${money(car.price_crystals)} 💎`;
+      btn.disabled = false;
     } else if ((car.min_rating || 0) > 0) {
       const myR = (state.user && state.user.rating) || 0;
       btn.textContent = myR >= car.min_rating ? `🏆 Забрать (${car.min_rating} 🏆)` : `🔒 ЭКСКЛЮЗИВ · ${car.min_rating} 🏆`;
@@ -301,7 +312,13 @@
     ctx.restore();
     if (showLock && !car.owned) {
       let lockTxt, lockCol;
-      if ((car.min_rating || 0) > 0) {
+      if ((car.price_crystals || 0) > 0) {
+        const myC = (state.user && state.user.crystals) || 0;
+        lockTxt = myC >= car.price_crystals
+          ? `💎 ДОСТУПНО · ${money(car.price_crystals)} 💎`
+          : `💎 ЭКСКЛЮЗИВ · ${money(car.price_crystals)} 💎`;
+        lockCol = myC >= car.price_crystals ? '#2ee07a' : '#5ce1ff';
+      } else if ((car.min_rating || 0) > 0) {
         const myR = (state.user && state.user.rating) || 0;
         lockTxt = myR >= car.min_rating ? `🏆 ДОСТУПНО · ${car.min_rating} 🏆` : `🏆 ЭКСКЛЮЗИВ · ${car.min_rating} 🏆`;
         lockCol = myR >= car.min_rating ? '#2ee07a' : '#ffcf40';
@@ -330,13 +347,14 @@
       if (state.screen !== 'garage' && state.screen !== 'tuning') { previewRaf = null; return; }
       const car = curCar();
       const ct = car && car.tuning;
-      const hasAnim = ct && (
+      const ANIM_CARS = new Set(['potato', 'chariot_bull', 'ufo', 'delorean', 'pyramid', 'unicorn', 'pazik']);
+      const hasAnim = (car && ANIM_CARS.has(car.code)) || (ct && (
         (ct.siren && ct.siren !== 'none') ||
         (ct.admin_paint && ct.admin_paint !== 'none') ||
         (ct.admin_aura && ct.admin_aura !== 'none') ||
         (ct.admin_roof && ct.admin_roof !== 'none') ||
         (ct.admin_wheels && ct.admin_wheels !== 'none')
-      );
+      ));
       if (hasAnim) {
         if (state.screen === 'garage') drawGarage();
         else drawTunePreview();

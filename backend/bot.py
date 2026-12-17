@@ -215,7 +215,10 @@ async def cmd_garage(message: Message):
             bt = f" · ⏱ {best[c.id]:.3f} с" if c.id in best else ""
             lines.append(f"🚗 <b>{html.escape(c.name)}</b>{sel}\n     {c.power} л.с. · {c.weight} кг · класс {c.car_class}{bt}")
         else:
-            if (c.min_rating or 0) > 0:
+            if (c.price_crystals or 0) > 0:
+                can = "💎" if (user.crystals or 0) >= c.price_crystals else "🔒"
+                lines.append(f"{can} {html.escape(c.name)} — {c.price_crystals} 💎 (кристальный)\n     {c.power} л.с. · класс {c.car_class}")
+            elif (c.min_rating or 0) > 0:
                 can = "🏆" if (user.rating or 0) >= c.min_rating else "🔒"
                 lines.append(f"{can} {html.escape(c.name)} — {c.min_rating} 🏆 (эксклюзив)\n     {c.power} л.с. · класс {c.car_class}")
             else:

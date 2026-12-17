@@ -537,17 +537,18 @@ DEFAULT_TUNING = {
 }
 
 
-def tuning_price_mult(car_price: int, min_rating: int = 0, code: str = "") -> float:
-    """Множитель цены тюнинга пропорционально стоимости авто (или рейтингу эксклюзива)."""
+def tuning_price_mult(car_price: int, min_rating: int = 0, code: str = "", price_crystals: int = 0) -> float:
+    """Множитель цены тюнинга пропорционально стоимости авто (или рейтингу/кристаллам эксклюзива)."""
     virt = ADMIN_CAR_VIRTUAL_PRICE.get(code, 0) if code else 0
+    cryst_val = min(4_500_000, price_crystals * 2200) if price_crystals > 0 else 0
     excl_val = min(4_500_000, max(300_000, (min_rating - 1800) * 550)) if min_rating > 0 else 0
-    eff_price = max(car_price, excl_val, virt)
+    eff_price = max(car_price, excl_val, virt, cryst_val)
     if eff_price <= 8000:
         return 1.0
     return round(0.65 + (eff_price / 38000.0) ** 0.68, 2)
 
 
-def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "") -> float:
+def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "", price_crystals: int = 0) -> float:
     """Небольшой бонус к монетам (₽) для каждой машины по возрастанию стоимости/эксклюзивности."""
     if code == "delorean":
         return 0.55
@@ -555,6 +556,12 @@ def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "") -> float
         return 0.18
     if code in ("potato", "chariot_bull"):
         return 0.05
+    if price_crystals > 0:
+        if price_crystals >= 2000:
+            return 0.55
+        if price_crystals >= 1000:
+            return 0.40
+        return 0.25
     if min_rating > 0:
         if min_rating >= 9000:
             return 0.55  # Bugatti Chiron: +55%
@@ -568,10 +575,10 @@ def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "") -> float
     return round(max(0.02, min(0.32, 0.02 + 0.30 * (k ** 1.35))), 2)
 
 
-def scaled_tune_price(base_price: int, car_price: int, min_rating: int = 0, code: str = "") -> int:
+def scaled_tune_price(base_price: int, car_price: int, min_rating: int = 0, code: str = "", price_crystals: int = 0) -> int:
     if base_price <= 0:
         return 0
-    return max(50, int(round(base_price * tuning_price_mult(car_price, min_rating, code) / 50.0) * 50))
+    return max(50, int(round(base_price * tuning_price_mult(car_price, min_rating, code, price_crystals) / 50.0) * 50))
 
 
 def normalize_tuning(t: dict | None) -> dict:
@@ -631,12 +638,12 @@ def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None)
     out["green_lo"] = glo
     out["green_hi"] = ghi
     out["shift_diff"] = gdiff
-    out["tuning_mult"] = tuning_price_mult(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""))
-    out["coin_bonus"] = car_coin_bonus(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""))
+    out["tuning_mult"] = tuning_price_mult(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""), car.get("price_crystals", 0))
+    out["coin_bonus"] = car_coin_bonus(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""), car.get("price_crystals", 0))
     out["engine_car_id"] = eng_src.get("id")
     out["engine_car_name"] = eng_src.get("name", car.get("name", ""))
     out["engine_swapped"] = bool(engine_car and engine_car.get("id") != car.get("id"))
-    out["engine_tuning_mult"] = tuning_price_mult(eng_src.get("price", 0), eng_src.get("min_rating", 0), eng_src.get("code", ""))
+    out["engine_tuning_mult"] = tuning_price_mult(eng_src.get("price", 0), eng_src.get("min_rating", 0), eng_src.get("code", ""), eng_src.get("price_crystals", 0))
     out["admin_only"] = car.get("code") in ADMIN_ONLY_CAR_CODES
     out["tuning"] = t
     return out

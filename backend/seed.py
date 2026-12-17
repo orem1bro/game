@@ -175,6 +175,23 @@ CARS = [
          max_rpm=7400, idle_rpm=900, gear_ratios=[3.6, 2.35, 1.72, 1.30, 1.02, 0.80], final_drive=3.05,
          wheel_radius=0.34, grip=1.36, drive_factor=1.0, drag_area=0.64, price=0, min_level=999, min_rating=0,
          description="👑 Админ-эксклюзив! Машина времени с потоковым накопителем. Скорость уровня Bugatti!"),
+
+    # --- 💎 УНИКАЛЬНЫЕ МАШИНЫ ЗА КРИСТАЛЛЫ (500 / 1000 / 2000 💎) ---
+    dict(code="pyramid", name="🔺 Египетская Пирамида", car_class="B", power=260, weight=1480,
+         max_rpm=6800, idle_rpm=800, gear_ratios=[3.6, 2.2, 1.48, 1.04, 0.80], final_drive=3.85,
+         wheel_radius=0.32, grip=0.98, drive_factor=0.80, drag_area=0.88,
+         price=0, price_crystals=500, min_level=1, min_rating=0,
+         description="💎 Кристальный эксклюзив (500 💎)! Древняя пирамида Гизы с золотой вершиной и глазом Ра."),
+    dict(code="unicorn", name="🦄 Боевой Единорог", car_class="S", power=720, weight=1420,
+         max_rpm=8200, idle_rpm=900, gear_ratios=[3.8, 2.45, 1.75, 1.30, 1.0, 0.78], final_drive=3.45,
+         wheel_radius=0.33, grip=1.24, drive_factor=1.0, drag_area=0.62,
+         price=0, price_crystals=1000, min_level=1, min_rating=0,
+         description="💎 Кристальный эксклюзив (1 000 💎)! Легендарный радужный единорог с турбо-копытами."),
+    dict(code="pazik", name="🚌 ПАЗ-3205 «ПАЗик» Турбо", car_class="X", power=1750, weight=2350,
+         max_rpm=7000, idle_rpm=750, gear_ratios=[3.65, 2.38, 1.72, 1.30, 1.02, 0.80], final_drive=3.05,
+         wheel_radius=0.42, grip=1.38, drive_factor=1.0, drag_area=0.95,
+         price=0, price_crystals=2000, min_level=1, min_rating=0,
+         description="💎 Главный кристальный эксклюзив (2 000 💎)! Безумный турбо-ПАЗик «Маршрут 777» на 1750 сил!"),
 ]
 
 BOT_NAMES = [
@@ -189,8 +206,8 @@ SKILLS = [0.15, 0.4, 0.65, 0.9]
 def car_dict(c: Car) -> dict:
     return {k: getattr(c, k) for k in (
         "id", "code", "name", "car_class", "power", "weight", "max_rpm", "idle_rpm", "gear_ratios",
-        "final_drive", "wheel_radius", "grip", "drive_factor", "drag_area", "price", "min_level",
-        "min_rating", "description")}
+        "final_drive", "wheel_radius", "grip", "drive_factor", "drag_area", "price", "price_crystals",
+        "min_level", "min_rating", "description")}
 
 
 async def init_db(reset: bool = False) -> None:
@@ -199,7 +216,11 @@ async def init_db(reset: bool = False) -> None:
             await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
         MIGRATIONS = {
-            "cars": [("min_level", "INTEGER DEFAULT 1"), ("min_rating", "INTEGER DEFAULT 0")],
+            "cars": [
+                ("min_level", "INTEGER DEFAULT 1"),
+                ("min_rating", "INTEGER DEFAULT 0"),
+                ("price_crystals", "INTEGER DEFAULT 0"),
+            ],
             "user_cars": [("tuning", "JSON DEFAULT '{}'")],
             "races_ghosts": [("tuning", "JSON DEFAULT '{}'"), ("distance", "INTEGER DEFAULT 402")],
             "matches": [
@@ -252,8 +273,8 @@ async def init_db(reset: bool = False) -> None:
         min_bot = await s.scalar(select(func.min(User.telegram_id)).where(User.is_bot.is_(True)))
         bot_id = min(-1000, min_bot or -1000)
         for car in cars:
-            if car.code in ADMIN_ONLY_CAR_CODES:
-                continue  # админские рофл-машины не выдаём обычным ботам
+            if car.code in ADMIN_ONLY_CAR_CODES or (car.price_crystals or 0) > 0:
+                continue  # админские и кристальные эксклюзивы не выдаём обычным ботам
             for dist in (402, 800):
                 exists = await s.scalar(
                     select(func.count()).select_from(RaceGhost)

@@ -204,7 +204,15 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
 
 async def garage_payload(s: AsyncSession, u: User) -> dict:
     cars = (await s.scalars(
-        select(Car).order_by((Car.min_rating > 0).asc(), Car.min_rating.asc(), Car.min_level.asc(), Car.price.asc(), Car.id.asc())
+        select(Car).order_by(
+            (Car.price_crystals > 0).asc(),
+            (Car.min_rating > 0).asc(),
+            Car.price_crystals.asc(),
+            Car.min_rating.asc(),
+            Car.min_level.asc(),
+            Car.price.asc(),
+            Car.id.asc(),
+        )
     )).all()
     cars_map = {c.id: c for c in cars}
     user_cars = (await s.scalars(select(UserCar).where(UserCar.user_id == u.telegram_id))).all()
@@ -345,7 +353,11 @@ async def buy_car(body: CarIn, user: User = Depends(get_current_user), s: AsyncS
         raise HTTPException(403, "Эту секретную машину нельзя купить — её выдаёт только админ!")
     if body.car_id in await owned_ids(s, user.telegram_id):
         raise HTTPException(400, "Машина уже в гараже")
-    if (car.min_rating or 0) > 0:
+    if (car.price_crystals or 0) > 0:
+        if (user.crystals or 0) < car.price_crystals:
+            raise HTTPException(400, f"Не хватает {car.price_crystals - (user.crystals or 0)} 💎")
+        user.crystals = (user.crystals or 0) - car.price_crystals
+    elif (car.min_rating or 0) > 0:
         if (user.rating or 0) < car.min_rating:
             raise HTTPException(400, f"Нужно {car.min_rating} 🏆 (у вас {user.rating or 0})")
         user.rating = START_RATING  # откат кубков в начало после получения эксклюзива
@@ -379,6 +391,7 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
     car = await s.get(Car, body.car_id)
     car_price = car.price if car else 0
     car_min_rating = car.min_rating if car else 0
+    car_cryst = (car.price_crystals or 0) if car else 0
     t = normalize_tuning(uc.tuning)
     part = body.part
 
@@ -387,12 +400,12 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         cur = t[part]
         if cur >= meta["max"]:
             raise HTTPException(400, "Уже максимальный уровень")
-        p_price, p_min_r, p_code = car_price, car_min_rating, (car.code if car else "")
+        p_price, p_min_r, p_code, p_cryst = car_price, car_min_rating, (car.code if car else ""), car_cryst
         if part == "engine" and t.get("engine_car_id") and t["engine_car_id"] != body.car_id:
             donor = await s.get(Car, t["engine_car_id"])
             if donor:
-                p_price, p_min_r, p_code = donor.price, donor.min_rating, donor.code
-        price = scaled_tune_price(meta["prices"][cur], p_price, p_min_r, p_code)
+                p_price, p_min_r, p_code, p_cryst = donor.price, donor.min_rating, donor.code, (donor.price_crystals or 0)
+        price = scaled_tune_price(meta["prices"][cur], p_price, p_min_r, p_code, p_cryst)
         if user.balance < price:
             raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
         user.balance -= price
@@ -403,7 +416,7 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         if not item:
             raise HTTPException(400, "Неизвестная опция тюнинга")
         owned_list = list(t["owned"].get(part, []))
-        price = scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "")
+        price = scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "", car_cryst)
         already = price == 0 or item["id"] in owned_list
         if not already:
             if user.balance < price:

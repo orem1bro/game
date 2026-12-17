@@ -27,6 +27,7 @@ class Car(Base):
     drive_factor: Mapped[float] = mapped_column(Float)               # доля веса на ведущих колёсах
     drag_area: Mapped[float] = mapped_column(Float)                  # Cx * S, м²
     price: Mapped[int] = mapped_column(Integer, default=0)
+    price_crystals: Mapped[int] = mapped_column(Integer, default=0)
     min_level: Mapped[int] = mapped_column(Integer, default=1)
     min_rating: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str] = mapped_column(String(256), default="")

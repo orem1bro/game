@@ -336,7 +336,14 @@ def api_user_detail(uid: int):
         ud["bosses_defeated"] = _jload(ud.get("bosses_defeated"), [])
         ud["achievements"] = _jload(ud.get("achievements"), {"unlocked": [], "claimed": []})
 
-        # Автосинхронизация новых машин из backend/seed.py (включая админские рофл-машины) в активную БД
+        # Автомиграция колонки price_crystals + автосинхронизация новых машин из backend/seed.py
+        try:
+            conn.execute("SELECT price_crystals FROM cars LIMIT 1").fetchall()
+        except Exception:
+            if conn.is_pg:
+                conn.raw.rollback()
+            conn.execute("ALTER TABLE cars ADD COLUMN price_crystals INTEGER DEFAULT 0")
+            conn.commit()
         existing_codes = {r["code"] for r in conn.execute("SELECT code FROM cars").fetchall()}
         missing = [c for c in SEED_CARS if c["code"] not in existing_codes]
         if missing:
@@ -344,19 +351,19 @@ def api_user_detail(uid: int):
                 conn.execute(
                     """INSERT INTO cars (code, name, car_class, power, weight, max_rpm, idle_rpm,
                                          gear_ratios, final_drive, wheel_radius, grip, drive_factor,
-                                         drag_area, price, min_level, min_rating, description)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                         drag_area, price, price_crystals, min_level, min_rating, description)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (c["code"], c["name"], c["car_class"], c["power"], c["weight"], c["max_rpm"],
                      c["idle_rpm"], json.dumps(c["gear_ratios"]), c["final_drive"], c["wheel_radius"],
-                     c["grip"], c["drive_factor"], c["drag_area"], c["price"], c["min_level"],
-                     c["min_rating"], c["description"]),
+                     c["grip"], c["drive_factor"], c["drag_area"], c["price"], c.get("price_crystals", 0),
+                     c["min_level"], c["min_rating"], c["description"]),
                 )
             conn.commit()
 
         all_cars = [dict(r) for r in conn.execute(
-            "SELECT id, code, name, car_class, power, price, min_level, min_rating FROM cars "
-            "ORDER BY CASE WHEN min_level >= 999 THEN 0 WHEN min_rating > 0 THEN 2 ELSE 1 END ASC, "
-            "min_rating ASC, min_level ASC, price ASC, id ASC"
+            "SELECT id, code, name, car_class, power, price, COALESCE(price_crystals, 0) AS price_crystals, min_level, min_rating FROM cars "
+            "ORDER BY CASE WHEN min_level >= 999 THEN 0 WHEN COALESCE(price_crystals, 0) > 0 THEN 1 WHEN min_rating > 0 THEN 3 ELSE 2 END ASC, "
+            "COALESCE(price_crystals, 0) ASC, min_rating ASC, min_level ASC, price ASC, id ASC"
         ).fetchall()]
         uc_rows = conn.execute("SELECT car_id, tuning FROM user_cars WHERE user_id = ?", (uid,)).fetchall()
         owned_map = {r["car_id"]: normalize_tuning(_jload(r["tuning"], {})) for r in uc_rows}
@@ -795,6 +802,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
   .tag.sel { background:rgba(255,207,64,0.22); color:var(--yel); }
   .tag.ex { background:rgba(168,85,247,0.25); color:#d8b4fe; }
   .tag.adm { background:linear-gradient(90deg, #f59e0b, #a855f7); color:#fff; }
+  .tag.cry { background:linear-gradient(90deg, #06b6d4, #2563eb); color:#fff; }
   .car-meta { font-size:11px; color:var(--mut); }
   .chips { display:flex; flex-wrap:wrap; gap:6px; }
   .chip { padding:5px 9px; border-radius:9px; font-size:12px; font-weight:700; border:1px solid var(--bd);
@@ -1164,7 +1172,7 @@ function renderCarsGrid() {
   list.forEach(c => {
     const isSel = c.id === u.selected_car_id;
     const t = c.tuning || {};
-    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}` : (c.admin_only ? '👑 Только через админку' : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`));
+    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}` : (c.admin_only ? '👑 Только через админку' : (c.price_crystals > 0 ? `💎 ${fmt(c.price_crystals)} кристаллов` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`)));
     const row = document.createElement('div');
     row.className = 'car-row' + (c.admin_only ? ' admin-car' : '') + (c.owned ? ' owned' : '') + (isSel ? ' sel' : '');
     row.innerHTML = `
@@ -1172,6 +1180,7 @@ function renderCarsGrid() {
         <span>${c.name}</span>
         <span>
           ${c.admin_only ? '<span class="tag adm">👑 АДМИН</span>' : ''}
+          ${c.price_crystals > 0 ? `<span class="tag cry">💎 ${fmt(c.price_crystals)}</span>` : ''}
           ${isSel ? '<span class="tag sel">АКТИВНАЯ</span>' : ''}
           ${c.owned ? '<span class="tag own">ЕСТЬ</span>' : (c.min_rating > 0 ? '<span class="tag ex">ЭКСКЛ</span>' : '')}
         </span>
