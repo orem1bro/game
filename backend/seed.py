@@ -127,7 +127,7 @@ CARS = [
          max_rpm=2600, idle_rpm=600, gear_ratios=[6.0, 3.8, 2.5, 1.7, 1.25, 1.0], final_drive=3.5,
          wheel_radius=0.56, grip=0.86, drive_factor=0.90, drag_area=4.4, price=2100000, min_level=24, min_rating=0,
          description="Современный флагманский тягач поколения K5 с LED-оптикой."),
-    dict(code="freightliner", name="Freightliner Classic XL", car_class="S", power=720, weight=7600,
+    dict(code="freightliner", name="Freightliner Century", car_class="S", power=720, weight=7600,
          max_rpm=2500, idle_rpm=600, gear_ratios=[5.6, 3.6, 2.38, 1.60, 1.18, 0.94], final_drive=3.35,
          wheel_radius=0.56, grip=0.90, drive_factor=0.92, drag_area=4.1, price=2550000, min_level=25, min_rating=0,
          description="Белоснежный американский капотный тягач со спальником, хромом и вертикальными трубами!"),
