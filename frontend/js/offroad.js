@@ -33,10 +33,10 @@ class OffroadGame {
     this.waterResist = off.water_resist != null ? off.water_resist : 0.25;
     this.armor = off.armor != null ? off.armor : 1.0;
 
-    // Нормализованная тяга: любая машина (от 64 л.с. до 1750 л.с.) едет бодро и управляемо
+    // Нормализованная тяга: сток требует разгона и баланса, а оффроуд-тюнинг ощутимо тащит в горы
     const pwRatio = Math.max(0.015, (this.car.power || 80) / Math.max(300, this.car.weight || 1100));
-    this.driveAcc = (11.5 + 17.5 * Math.pow(Math.min(1.2, pwRatio), 0.38)) * this.climbMult;
-    this.maxSpeed = 17.5 + 12.5 * Math.pow(Math.min(1.2, pwRatio), 0.35);
+    this.driveAcc = (9.6 + 15.2 * Math.pow(Math.min(1.2, pwRatio), 0.38)) * this.climbMult;
+    this.maxSpeed = 16.0 + 11.5 * Math.pow(Math.min(1.2, pwRatio), 0.35);
 
     this.rng = this._mulberry32(this.seed);
     this.STEP = 0.8;
@@ -47,7 +47,7 @@ class OffroadGame {
     this.fuels = [];       // { x, y, taken }
     this.coins = [];       // { x, y, val, taken }
     this.trees = [];       // фоновые деревья/декор
-    this.nextFuelX = 135;
+    this.nextFuelX = 160;
     this.nextCoinX = 48;
     this.genX = 0;
 
@@ -163,17 +163,17 @@ class OffroadGame {
         continue;
       }
 
-      const diff = Math.min(1.0, (x0 - 30) / 1500);
+      const diff = Math.min(1.0, (x0 - 25) / 680);
       const roll = r();
 
       const mudChance = this.biome === 'mud_village' ? 0.56 : 0.48;
       if (roll < 0.28) {
-        // Холм + спуск (гарантированно проходимый уклон!)
-        const upLen = 14 + r() * 16;
-        const dnLen = 12 + r() * 16;
-        const maxSlope = 0.28 + 0.22 * diff; // макс. градиент dy/dx
-        const hGain = Math.min(upLen * maxSlope, (2.2 + r() * (3.6 + 4.5 * diff)));
-        const hDrop = (1.6 + r() * (3.2 + 3.8 * diff));
+        // Крутой холм + резкий спуск (если зажать газ на гребне — улетишь и можешь лечь на крышу!)
+        const upLen = 11 + r() * 13;
+        const dnLen = 10 + r() * 13;
+        const maxSlope = 0.36 + 0.30 * diff;
+        const hGain = Math.min(upLen * maxSlope, (2.8 + r() * (4.2 + 5.2 * diff)));
+        const hDrop = (2.4 + r() * (3.8 + 4.4 * diff));
         const nUp = Math.max(6, Math.round(upLen / this.STEP));
         for (let i = 1; i <= nUp; i++) {
           const k = 0.5 - 0.5 * Math.cos((Math.PI * i) / nUp);
@@ -181,9 +181,8 @@ class OffroadGame {
         }
         const peakY = this.heights[this.heights.length - 1];
         const peakX = this.genX;
-        // Дуга монет над вершиной холма
         if (peakX >= this.nextCoinX) {
-          this._spawnCoinArc(peakX - 4, 5, 50 + Math.round(diff * 50), 1.15);
+          this._spawnCoinArc(peakX - 4, 5, 50 + Math.round(diff * 50), 1.35);
           this.nextCoinX = peakX + 38 + r() * 28;
         }
         const nDn = Math.max(6, Math.round(dnLen / this.STEP));
@@ -192,9 +191,9 @@ class OffroadGame {
           this._pushPoint(peakY - hDrop * k);
         }
       } else if (roll < mudChance) {
-        // Вязкая грязевая яма (Mud pit — хорошо заметная лужа густой грязи без травы!)
-        const len = 14 + r() * 12;
-        const depth = 0.72 + r() * 0.48;
+        // Вязкая грязевая яма (глубокая жижа, сильно тормозит без грязевой резины!)
+        const len = 15 + r() * (12 + 6 * diff);
+        const depth = 0.85 + r() * (0.45 + 0.25 * diff);
         const n = Math.max(10, Math.round(len / this.STEP));
         const zStart = this.genX + 0.4;
         for (let i = 1; i <= n; i++) {
@@ -204,82 +203,80 @@ class OffroadGame {
         }
         this.zones.push({ x1: zStart, x2: this.genX - 0.4, type: 'mud', ySurf: y0 - depth * 0.14 });
       } else if (roll < 0.66) {
-        // Гать из брёвен (бревна на дороге!)
-        const count = 3 + Math.floor(r() * (3 + Math.round(diff * 3)));
+        // Гать из крупных брёвен + кочки (на полном газу подкидывает нос!)
+        const count = 4 + Math.floor(r() * (3 + Math.round(diff * 4)));
         const segLen = count * 1.45 + 6;
         const n = Math.max(6, Math.round(segLen / this.STEP));
-        const startLogX = this.genX + 2.6;
-        const gentle = (r() - 0.42) * 1.4;
+        const startLogX = this.genX + 2.4;
+        const gentle = (r() - 0.35) * (1.8 + diff * 1.4);
         for (let i = 1; i <= n; i++) {
           this._pushPoint(y0 + gentle * (i / n));
         }
         for (let k = 0; k < count; k++) {
-          const lx = startLogX + k * (1.05 + r() * 0.55);
-          this.logs.push({ x: lx, r: 0.15 + r() * (0.08 + 0.05 * diff) });
+          const lx = startLogX + k * (1.0 + r() * 0.55);
+          this.logs.push({ x: lx, r: 0.20 + r() * (0.09 + 0.06 * diff) });
         }
       } else if (roll < 0.78) {
-        // Трамплин + серия монет в воздухе!
-        const rLen = 10 + r() * 6;
-        const rH = 1.9 + r() * (1.8 + 1.6 * diff);
+        // Крутой трамплин (нужно выравнивать машину в воздухе педалями, иначе приземлишься на крышу!)
+        const rLen = 8.5 + r() * 5;
+        const rH = 2.4 + r() * (2.0 + 1.8 * diff);
         const nR = Math.max(6, Math.round(rLen / this.STEP));
         for (let i = 1; i <= nR; i++) {
           const u = i / nR;
           this._pushPoint(y0 + rH * (u * u));
         }
         const launchX = this.genX, launchY = this.heights[this.heights.length - 1];
-        this._spawnCoinArc(launchX + 3.5, 6, 100, 2.2);
+        this._spawnCoinArc(launchX + 3.5, 6, 100, 2.5);
         this.nextCoinX = launchX + 44;
-        // Пологий стол приземления ниже трамплина
-        const gLen = 14 + r() * 8;
+        const gLen = 13 + r() * 7;
         const nG = Math.max(8, Math.round(gLen / this.STEP));
         for (let i = 1; i <= nG; i++) {
           const u = i / nG;
-          this._pushPoint(launchY - rH * 0.85 * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, u * 1.3))));
+          this._pushPoint(launchY - rH * 0.92 * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, u * 1.35))));
         }
       } else if (roll < 0.90) {
-        // Глубокая лужа с водой или каменистая гряда
-        if (r() < 0.52 && this.biome !== 'winter') {
-          const len = 11 + r() * 9;
-          const depth = 0.75 + r() * 0.35;
+        // Глубокая лужа или жёсткая «стиральная доска» из камней/кочек
+        if (r() < 0.50 && this.biome !== 'winter') {
+          const len = 12 + r() * (10 + 4 * diff);
+          const depth = 0.85 + r() * 0.45;
           const n = Math.max(7, Math.round(len / this.STEP));
-          const zStart = this.genX + 1.4;
+          const zStart = this.genX + 1.0;
           for (let i = 1; i <= n; i++) {
             this._pushPoint(y0 - Math.sin((Math.PI * i) / n) * depth);
           }
-          this.zones.push({ x1: zStart, x2: this.genX - 1.4, type: 'puddle', ySurf: y0 - depth * 0.18 });
+          this.zones.push({ x1: zStart, x2: this.genX - 1.0, type: 'puddle', ySurf: y0 - depth * 0.16 });
         } else {
-          // Каменистые ухабы
-          const len = 12 + r() * 10;
-          const n = Math.max(7, Math.round(len / this.STEP));
-          const sx = this.genX + 2.0;
+          // Жёсткие ухабы + валуны
+          const len = 14 + r() * 10;
+          const n = Math.max(8, Math.round(len / this.STEP));
+          const sx = this.genX + 1.8;
           for (let i = 1; i <= n; i++) {
-            this._pushPoint(y0 + Math.sin(i * 0.9) * 0.14);
+            this._pushPoint(y0 + Math.sin(i * 1.15) * (0.32 + 0.25 * diff));
           }
-          const cnt = 3 + Math.floor(r() * 4);
+          const cnt = 4 + Math.floor(r() * 4);
           for (let k = 0; k < cnt; k++) {
-            this.rocks.push({ x: sx + k * (2.1 + r() * 0.9), r: 0.24 + r() * 0.18, h: 0.16 + r() * 0.14 });
+            this.rocks.push({ x: sx + k * (1.9 + r() * 0.9), r: 0.28 + r() * 0.18, h: 0.22 + r() * (0.14 + 0.08 * diff) });
           }
         }
       } else {
-        // Деревянный мостик через овраг!
+        // Деревянный мостик + подброс на выезде
         const bLen = 11 + r() * 7;
         const n = Math.max(7, Math.round(bLen / this.STEP));
         const zStart = this.genX + 0.8;
         for (let i = 1; i <= n; i++) {
-          // провис мостика на 12 см по центру
-          const sag = Math.sin((Math.PI * i) / n) * 0.14;
+          const sag = Math.sin((Math.PI * i) / n) * (0.20 + 0.12 * diff);
           this._pushPoint(y0 - sag);
         }
         this.zones.push({ x1: zStart, x2: this.genX - 0.8, type: 'bridge', ySurf: y0 });
       }
 
-      // Канистры с бензином (гарантированно по пути!)
+      // Канистры с бензином: стоят заметно реже и растягиваются с дистанцией — нужно ехать технично и качать бак/шноркель!
       while (this.genX >= this.nextFuelX + 4) {
         const fx = this.nextFuelX;
         const fy = this.surfaceY(fx) + 0.52;
         this.fuels.push({ x: fx, y: fy, taken: false });
-        const stretch = Math.min(48, Math.max(0, fx - 100) * 0.028);
-        this.nextFuelX += 132 + stretch + r() * 18;
+        const stretch = Math.min(105, Math.max(0, fx - 120) * 0.068);
+        this.nextFuelX += 168 + stretch + r() * 26;
       }
 
       // Обычные монетки на волнах рельефа
@@ -343,9 +340,11 @@ class OffroadGame {
     this.time += dt;
     this._generateUpTo(this.cx + 180);
 
-    // Расход топлива
+    // Расход топлива: газ жжёт бак ощутимо быстрее (а в грязи и в крутую горку ещё больше!)
     if (this.fuel > 0) {
-      const rate = ((this.gas || this.brake ? 4.4 : 1.7) * this.fuelBurn) / this.fuelCap;
+      const slopeNow = this.surfaceY(this.cx + 0.5) - this.surfaceY(this.cx - 0.5);
+      const loadExtra = (this.gas && (slopeNow > 0.22 || this.zoneAt(this.cx))) ? 2.1 : 0.0;
+      const rate = (((this.gas || this.brake ? 6.4 : 2.3) + loadExtra) * this.fuelBurn) / this.fuelCap;
       this.fuel = Math.max(0, this.fuel - rate * dt);
     }
     const hasFuel = this.fuel > 0;
@@ -441,11 +440,11 @@ class OffroadGame {
       let surfGrip = biomeGrip * (grounded === 2 ? 1.0 : 0.68);
       let dragVisc = 0.22;
       if (inZone && inZone.type === 'mud') {
-        surfGrip *= Math.min(1.25, 0.44 + 0.52 * this.mudGrip);
-        dragVisc = Math.max(0.35, 1.95 - 0.95 * Math.min(1.4, this.mudGrip));
+        surfGrip *= Math.min(1.18, 0.28 + 0.48 * this.mudGrip);
+        dragVisc = Math.max(0.45, 2.95 - 1.35 * Math.min(1.5, this.mudGrip));
       } else if (inZone && inZone.type === 'puddle') {
-        surfGrip *= (0.58 + 0.42 * this.waterResist);
-        dragVisc = Math.max(0.30, 1.35 - 0.85 * this.waterResist);
+        surfGrip *= (0.36 + 0.64 * this.waterResist);
+        dragVisc = Math.max(0.38, 2.15 - 1.45 * this.waterResist);
       }
 
       if (gasOn) {
@@ -453,13 +452,13 @@ class OffroadGame {
         const acc = this.driveAcc * surfGrip * spdFactor;
         sumFx += tx * acc;
         sumFy += ty * acc;
-        // Лёгкое приседание на заднюю ось при разгоне
-        sumTau += 1.6 * surfGrip;
+        // Реалистичное задирание носа при зажатом газе (особенно в крутую горку — нельзя просто жать газ в пол!)
+        sumTau += (3.8 + Math.max(0, slopeMid) * 5.2) * surfGrip;
       } else if (brakeOn) {
         if (this.vx > 0.6) {
-          // Торможение
+          // Торможение (клюёт носом вперёд)
           sumFx -= this.vx * 3.8 * surfGrip;
-          sumTau -= 1.4;
+          sumTau -= 3.2;
         } else {
           // Задний ход (чтобы можно было откатиться и взять разгон перед крутой горкой!)
           const revFactor = Math.max(0, 1 - Math.abs(Math.min(0, this.vx)) / 7.5);
@@ -472,14 +471,14 @@ class OffroadGame {
         sumFx -= this.vx * 0.38;
       }
       sumFx -= this.vx * dragVisc;
-      // Демпфирование угловых колебаний на земле
-      this.omega *= Math.pow(0.08, dt);
+      // Умеренное демпфирование на земле — чувствуются кочки и задирание носа
+      this.omega *= Math.pow(0.18, dt);
     } else {
-      // В воздухе: педали крутят машину вперёд/назад (как в Hill Climb Racing!)
+      // В воздухе: педали активно крутят кузов — нужно ловить баланс приземления!
       this.airTime += dt;
-      if (gasOn) sumTau += 7.8;        // нос вверх / бекфлип
-      if (brakeOn) sumTau -= 7.8;      // нос вниз / фронтфлип
-      this.omega *= Math.pow(0.45, dt);
+      if (gasOn) sumTau += 12.6;       // нос вверх / бекфлип
+      if (brakeOn) sumTau -= 12.6;     // нос вниз / фронтфлип
+      this.omega *= Math.pow(0.72, dt);
     }
 
     // Гравитация и интегрирование
@@ -550,9 +549,9 @@ class OffroadGame {
     // Проверка переворота на крышу («Уши!»)
     const roofWorldX = this.cx - sinT * (this.carH * 0.62);
     const roofWorldY = this.cy + cosT * (this.carH * 0.62);
-    if (cosT < -0.28 && roofWorldY <= this.surfaceY(roofWorldX) + 0.26) {
+    if (cosT < -0.25 && roofWorldY <= this.surfaceY(roofWorldX) + 0.28) {
       this.roofTimer += dt;
-      if (this.roofTimer > 0.55 * this.armor) {
+      if (this.roofTimer > 0.32 * this.armor) {
         if (window.TG) TG.haptic('notify', 'error');
         this.finishRun('flip');
         return;
