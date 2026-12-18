@@ -407,14 +407,14 @@ class OffroadGame {
     this.time += dt;
     this._generateUpTo(this.cx + 180);
 
-    // Расход топлива: тратится ТОЛЬКО при газе или езде назад, но быстро — чтобы дотянуть до канистры, нужно ехать чисто и экономить накатом!
+    // Расход топлива: тратится ТОЛЬКО при газе или езде назад (при чистом прохождении хватает до следующей канистры)
     if (this.fuel > 0 && (this.gas || this.brake)) {
       const slopeNow = this.surfaceY(this.cx + 0.5) - this.surfaceY(this.cx - 0.5);
       const zNow = this.zoneAt(this.cx);
       const hardZone = zNow && (zNow.type === 'mud' || zNow.type === 'puddle' || zNow.type === 'log_crossing');
-      const loadExtra = (this.gas && (slopeNow > 0.18 || hardZone)) ? 2.85 : 0.0;
-      const stallExtra = (this.gas && this.vx < 3.2) ? 2.35 : 0.0;
-      const baseRate = this.gas ? 8.95 : 6.60;
+      const loadExtra = (this.gas && (slopeNow > 0.18 || hardZone)) ? 1.15 : 0.0;
+      const stallExtra = (this.gas && this.vx < 3.2) ? 0.95 : 0.0;
+      const baseRate = this.gas ? 3.60 : 2.65;
       const rate = ((baseRate + loadExtra + stallExtra) * this.fuelBurn) / this.fuelCap;
       this.fuel = Math.max(0, this.fuel - rate * dt);
     }
