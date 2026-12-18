@@ -197,11 +197,11 @@ CARS = [
          description="👑 Админ-эксклюзив! Машина времени с потоковым накопителем. Скорость уровня Bugatti!"),
 
     # --- 💎 УНИКАЛЬНЫЕ МАШИНЫ ЗА КРИСТАЛЛЫ (30 / 500 / 1000 / 2000 💎) ---
-    dict(code="stels_pilot", name="🚲 Stels Pilot 410 «Городской»", car_class="M", power=1, weight=35,
+    dict(code="stels_pilot", name="🚲 Лайба", car_class="M", power=1, weight=35,
          max_rpm=2800, idle_rpm=600, gear_ratios=[4.2, 2.9, 2.1, 1.55, 1.2, 0.95], final_drive=5.2,
          wheel_radius=0.30, grip=0.72, drive_factor=0.65, drag_area=0.38,
          price=0, price_crystals=30, min_level=1, min_rating=0,
-         description="💎🚲 Рофл-велосипед за 30 💎! Легендарный складной Stels Pilot на 1 педальной силе с корзинкой и багажником."),
+         description="💎🚲 Рофл-велосипед за 30 💎! Легендарная городская лайба на 1 педальной силе с корзинкой и багажником."),
     dict(code="pyramid", name="🔺 Египетская Пирамида", car_class="B", power=260, weight=1480,
          max_rpm=6800, idle_rpm=800, gear_ratios=[3.6, 2.2, 1.48, 1.04, 0.80], final_drive=3.85,
          wheel_radius=0.32, grip=0.98, drive_factor=0.80, drag_area=0.88,

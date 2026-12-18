@@ -1324,8 +1324,8 @@ const CarArt = (() => {
         const py = 0.32 + Math.sin(pedalRot) * 0.14;
         H.line([[0.76, 0.32], [px, py]], CHROME, H.lw * 1.4);
         H.rect(px - 0.045, py - 0.02, px + 0.045, py + 0.02, '#18181b');
-        // надпись STELS на раме
-        H.text('STELS', 1.02, 0.60, 0.11, '#ffffff');
+        // надпись ЛАЙБА на раме
+        H.text('ЛАЙБА', 1.02, 0.60, 0.10, '#ffffff');
       },
     },
   };
