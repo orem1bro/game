@@ -28,6 +28,7 @@ from backend.seed import CARS as SEED_CARS
 try:
     import psycopg2
     import psycopg2.extras
+    import psycopg2.pool
 except ImportError:
     psycopg2 = None
 
@@ -69,31 +70,119 @@ def _val0(row):
     return row[0]
 
 
+_pg_lock = threading.Lock()
+_pg_pools: dict[str, "psycopg2.pool.ThreadedConnectionPool"] = {}
+_schema_ready_keys: set[str] = set()
+
+
+def _get_pg_pool(dsn: str):
+    with _pg_lock:
+        pool = _pg_pools.get(dsn)
+        if pool is None or getattr(pool, "closed", False):
+            pool = psycopg2.pool.ThreadedConnectionPool(
+                1, 6, dsn, connect_timeout=10,
+                keepalives=1, keepalives_idle=20, keepalives_interval=5, keepalives_count=3,
+            )
+            _pg_pools[dsn] = pool
+        return pool
+
+
+def _reset_pg_pools():
+    with _pg_lock:
+        for p in _pg_pools.values():
+            try:
+                p.closeall()
+            except Exception:
+                pass
+        _pg_pools.clear()
+        _schema_ready_keys.clear()
+
+
 class DBConn:
-    """Единая обёртка над SQLite (drag.db) и облачным Neon PostgreSQL."""
+    """Единая потокобезопасная обёртка над SQLite (drag.db) и пулом соединений Neon PostgreSQL."""
     def __init__(self, pg_url: str = ""):
         self.is_pg = bool(pg_url)
+        self._pool = None
         if self.is_pg:
             if psycopg2 is None:
                 raise HTTPException(500, "Не установлен psycopg2-binary для подключения к PostgreSQL")
-            self.raw = psycopg2.connect(_normalize_pg_dsn(pg_url), connect_timeout=10)
+            self._dsn = _normalize_pg_dsn(pg_url)
+            self._pool = _get_pg_pool(self._dsn)
+            self.raw = self._pool.getconn()
         else:
+            self._dsn = ""
             self.raw = sqlite3.connect(DB_PATH, timeout=10.0)
             self.raw.row_factory = sqlite3.Row
             self.raw.execute("PRAGMA busy_timeout = 8000")
 
     def execute(self, sql: str, params=()):
         if self.is_pg:
-            cur = self.raw.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            cur.execute(sql.replace("?", "%s"), tuple(params))
-            return cur
+            for attempt in range(2):
+                try:
+                    cur = self.raw.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+                    cur.execute(sql.replace("?", "%s"), tuple(params))
+                    return cur
+                except (psycopg2.InterfaceError, psycopg2.OperationalError):
+                    if attempt == 0:
+                        try:
+                            self._pool.putconn(self.raw, close=True)
+                        except Exception:
+                            pass
+                        self.raw = self._pool.getconn()
+                        continue
+                    raise
         return self.raw.execute(sql, tuple(params))
 
     def commit(self):
         self.raw.commit()
 
     def close(self):
+        if self.is_pg and self._pool is not None:
+            try:
+                if not getattr(self.raw, "closed", 1):
+                    self.raw.rollback()
+                self._pool.putconn(self.raw, close=bool(getattr(self.raw, "closed", 1)))
+            except Exception:
+                pass
+            return
         self.raw.close()
+
+
+def _ensure_schema_once(conn: DBConn):
+    key = conn._dsn or str(DB_PATH)
+    if key in _schema_ready_keys:
+        return
+    for tbl, cname, cdef in (
+        ("users", "energy", "INTEGER DEFAULT 100"),
+        ("users", "energy_updated_at", "TIMESTAMP"),
+        ("users", "best_offroad_m", "INTEGER DEFAULT 0"),
+        ("users", "xp_boost_x2", "BOOLEAN DEFAULT FALSE"),
+        ("users", "last_wheel_day", "VARCHAR(10)"),
+        ("cars", "price_crystals", "INTEGER DEFAULT 0"),
+    ):
+        try:
+            conn.execute(f"SELECT {cname} FROM {tbl} LIMIT 1").fetchall()
+        except Exception:
+            if conn.is_pg:
+                conn.raw.rollback()
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {cname} {cdef}")
+            conn.commit()
+    existing_codes = {r["code"] for r in conn.execute("SELECT code FROM cars").fetchall()}
+    missing = [c for c in SEED_CARS if c["code"] not in existing_codes]
+    if missing:
+        for c in missing:
+            conn.execute(
+                """INSERT INTO cars (code, name, car_class, power, weight, max_rpm, idle_rpm,
+                                     gear_ratios, final_drive, wheel_radius, grip, drive_factor,
+                                     drag_area, price, price_crystals, min_level, min_rating, description)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (c["code"], c["name"], c["car_class"], c["power"], c["weight"], c["max_rpm"],
+                 c["idle_rpm"], json.dumps(c["gear_ratios"]), c["final_drive"], c["wheel_radius"],
+                 c["grip"], c["drive_factor"], c["drag_area"], c["price"], c.get("price_crystals", 0),
+                 c["min_level"], c["min_rating"], c["description"]),
+            )
+        conn.commit()
+    _schema_ready_keys.add(key)
 
 
 def db() -> DBConn:
@@ -178,6 +267,7 @@ def api_db_info():
 @app.post("/admin/api/db_connect")
 def api_db_connect(body: DbConnectIn):
     raw = (body.url or "").strip()
+    _reset_pg_pools()
     if not raw:
         if NEON_FILE.exists():
             NEON_FILE.unlink()
@@ -190,6 +280,7 @@ def api_db_connect(body: DbConnectIn):
         _val0(test.execute("SELECT 1").fetchone())
         test.close()
     except Exception as e:
+        _reset_pg_pools()
         raise HTTPException(400, f"Не удалось подключиться к Neon: {e}")
     NEON_FILE.write_text(dsn, encoding="utf-8")
     host = urlsplit(dsn).hostname or "neon.tech"
@@ -316,13 +407,15 @@ def api_overview(include_bots: bool = False, q: str = ""):
                 LIMIT 300""",
             params,
         ).fetchall()
-        stats = {
-            "real_users": _val0(conn.execute("SELECT COUNT(*) FROM users WHERE is_bot = FALSE").fetchone()),
-            "bots": _val0(conn.execute("SELECT COUNT(*) FROM users WHERE is_bot = TRUE").fetchone()),
-            "cars_total": _val0(conn.execute("SELECT COUNT(*) FROM cars").fetchone()),
-            "listings": _val0(conn.execute("SELECT COUNT(*) FROM plate_listings").fetchone()),
-            "ghosts": _val0(conn.execute("SELECT COUNT(*) FROM races_ghosts").fetchone()),
-        }
+        stats_row = conn.execute(
+            """SELECT
+                   (SELECT COUNT(*) FROM users WHERE is_bot = FALSE) AS real_users,
+                   (SELECT COUNT(*) FROM users WHERE is_bot = TRUE) AS bots,
+                   (SELECT COUNT(*) FROM cars) AS cars_total,
+                   (SELECT COUNT(*) FROM plate_listings) AS listings,
+                   (SELECT COUNT(*) FROM races_ghosts) AS ghosts"""
+        ).fetchone()
+        stats = dict(stats_row) if stats_row else {"real_users": 0, "bots": 0, "cars_total": 0, "listings": 0, "ghosts": 0}
         return {"stats": stats, "users": [dict(r) for r in rows]}
     finally:
         conn.close()
@@ -332,6 +425,7 @@ def api_overview(include_bots: bool = False, q: str = ""):
 def api_user_detail(uid: int):
     conn = db()
     try:
+        _ensure_schema_once(conn)
         u = conn.execute("SELECT * FROM users WHERE telegram_id = ?", (uid,)).fetchone()
         if not u:
             raise HTTPException(404, "Игрок не найден")
@@ -339,37 +433,6 @@ def api_user_detail(uid: int):
         ud["owned_plates"] = _jload(ud.get("owned_plates"), [])
         ud["bosses_defeated"] = _jload(ud.get("bosses_defeated"), [])
         ud["achievements"] = _jload(ud.get("achievements"), {"unlocked": [], "claimed": []})
-
-        # Автомиграция новых колонок users (energy, energy_updated_at, best_offroad_m) и cars (price_crystals)
-        for col_sql in (
-            ("users", "energy", "INTEGER DEFAULT 100"),
-            ("users", "energy_updated_at", "TIMESTAMP"),
-            ("users", "best_offroad_m", "INTEGER DEFAULT 0"),
-            ("cars", "price_crystals", "INTEGER DEFAULT 0"),
-        ):
-            tbl, cname, cdef = col_sql
-            try:
-                conn.execute(f"SELECT {cname} FROM {tbl} LIMIT 1").fetchall()
-            except Exception:
-                if conn.is_pg:
-                    conn.raw.rollback()
-                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {cname} {cdef}")
-                conn.commit()
-        existing_codes = {r["code"] for r in conn.execute("SELECT code FROM cars").fetchall()}
-        missing = [c for c in SEED_CARS if c["code"] not in existing_codes]
-        if missing:
-            for c in missing:
-                conn.execute(
-                    """INSERT INTO cars (code, name, car_class, power, weight, max_rpm, idle_rpm,
-                                         gear_ratios, final_drive, wheel_radius, grip, drive_factor,
-                                         drag_area, price, price_crystals, min_level, min_rating, description)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (c["code"], c["name"], c["car_class"], c["power"], c["weight"], c["max_rpm"],
-                     c["idle_rpm"], json.dumps(c["gear_ratios"]), c["final_drive"], c["wheel_radius"],
-                     c["grip"], c["drive_factor"], c["drag_area"], c["price"], c.get("price_crystals", 0),
-                     c["min_level"], c["min_rating"], c["description"]),
-                )
-            conn.commit()
 
         all_cars = [dict(r) for r in conn.execute(
             "SELECT id, code, name, car_class, power, price, COALESCE(price_crystals, 0) AS price_crystals, min_level, min_rating FROM cars "
@@ -412,6 +475,7 @@ def api_user_update(uid: int, body: UserUpdateIn):
             updates["crystals"] = max(0, int(body.crystals))
         if body.energy is not None:
             updates["energy"] = max(0, min(100, int(body.energy)))
+            updates["energy_updated_at"] = datetime.utcnow()
         if body.best_offroad_m is not None:
             updates["best_offroad_m"] = max(0, int(body.best_offroad_m))
         if body.xp_boost_x2 is not None:
@@ -436,7 +500,11 @@ def api_user_update(uid: int, body: UserUpdateIn):
             set_sql = ", ".join(f"{k} = ?" for k in updates)
             conn.execute(f"UPDATE users SET {set_sql} WHERE telegram_id = ?", [*updates.values(), uid])
             conn.commit()
-        return {"ok": True}
+        u_new = dict(conn.execute("SELECT * FROM users WHERE telegram_id = ?", (uid,)).fetchone())
+        u_new["owned_plates"] = _jload(u_new.get("owned_plates"), [])
+        u_new["bosses_defeated"] = _jload(u_new.get("bosses_defeated"), [])
+        u_new["achievements"] = _jload(u_new.get("achievements"), {"unlocked": [], "claimed": []})
+        return {"ok": True, "user": u_new}
     finally:
         conn.close()
 
@@ -877,7 +945,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
 <div class="main" id="users-view">
   <aside class="sidebar">
     <div class="search-box">
-      <input type="text" id="q-users" placeholder="🔍 Поиск по имени, @username, ID…" oninput="loadUsers()">
+      <input type="text" id="q-users" placeholder="🔍 Поиск по имени, @username, ID…" oninput="onSearchUsers()">
       <label class="chk"><input type="checkbox" id="chk-bots" onchange="loadUsers()"> Показать ботов</label>
     </div>
     <div class="user-list" id="user-list"></div>
@@ -980,9 +1048,15 @@ ADMIN_HTML = r"""<!DOCTYPE html>
 <script>
 let selectedUid = null;
 let curDetail = null;
+let usersCache = [];
 let carFilter = '';
 let onlyOwned = false;
 let onlyAdminCars = false;
+let profileDirty = false;
+let profileSaving = false;
+let selectReqSeq = 0;
+let usersAbort = null;
+let searchTimer = null;
 
 function toast(msg, isErr = false) {
   const t = document.getElementById('toast');
@@ -993,7 +1067,7 @@ function toast(msg, isErr = false) {
   toast._t = setTimeout(() => t.style.display = 'none', 2800);
 }
 async function api(url, opts = {}) {
-  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const r = await fetch(url, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...opts });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.detail || ('Ошибка ' + r.status));
   return d;
@@ -1008,18 +1082,18 @@ function switchView(v) {
   if (v === 'market') loadMarket();
 }
 
-async function loadUsers() {
-  const q = encodeURIComponent(document.getElementById('q-users').value || '');
-  const bots = document.getElementById('chk-bots').checked ? 'true' : 'false';
-  const d = await api(`/admin/api/overview?include_bots=${bots}&q=${q}`);
-  const s = d.stats;
-  document.getElementById('stats-pill').innerHTML =
-    `Игроков: <b>${s.real_users}</b> · Машин: <b>${s.cars_total}</b> · Лотов: <b>${s.listings}</b>`;
+function onSearchUsers() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadUsers(), 220);
+}
+
+function renderUsersList() {
   const list = document.getElementById('user-list');
   list.innerHTML = '';
-  d.users.forEach((u) => {
+  usersCache.forEach((u) => {
     const el = document.createElement('div');
     el.className = 'u-item' + (u.telegram_id === selectedUid ? ' active' : '');
+    el.dataset.uid = String(u.telegram_id);
     el.onclick = () => selectUser(u.telegram_id);
     el.innerHTML = `
       <div class="u-top">
@@ -1038,18 +1112,124 @@ async function loadUsers() {
   });
 }
 
-async function selectUser(uid) {
+function syncSidebarUser(u) {
+  if (!u) return;
+  const idx = usersCache.findIndex(x => x.telegram_id === u.telegram_id);
+  if (idx >= 0) {
+    const ownedCnt = (curDetail && curDetail.cars) ? curDetail.cars.filter(c => c.owned).length : usersCache[idx].cars_cnt;
+    usersCache[idx] = { ...usersCache[idx], first_name: u.first_name, balance: u.balance, crystals: u.crystals, rating: u.rating, level: u.level, cars_cnt: ownedCnt };
+    renderUsersList();
+  }
+}
+
+async function loadUsers() {
+  if (usersAbort) usersAbort.abort();
+  usersAbort = new AbortController();
+  const q = encodeURIComponent(document.getElementById('q-users').value || '');
+  const bots = document.getElementById('chk-bots').checked ? 'true' : 'false';
+  try {
+    const d = await api(`/admin/api/overview?include_bots=${bots}&q=${q}`, { signal: usersAbort.signal });
+    const s = d.stats;
+    document.getElementById('stats-pill').innerHTML =
+      `Игроков: <b>${s.real_users}</b> · Машин: <b>${s.cars_total}</b> · Лотов: <b>${s.listings}</b>`;
+    usersCache = d.users || [];
+    renderUsersList();
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(e.message, true);
+  }
+}
+
+function collectProfileDraft() {
+  const nameEl = document.getElementById('f-name');
+  if (!nameEl) return null;
+  const numVal = (id, def = 0) => {
+    const el = document.getElementById(id);
+    if (!el) return def;
+    const raw = String(el.value || '').replace(/\s+/g, '');
+    const n = Number(raw);
+    return Number.isFinite(n) && raw !== '' ? n : def;
+  };
+  return {
+    first_name: nameEl.value,
+    balance: numVal('f-bal', 0),
+    crystals: numVal('f-cryst', 0),
+    energy: numVal('f-energy', 100),
+    best_offroad_m: numVal('f-offroad', 0),
+    xp_boost_x2: Boolean(document.getElementById('f-xp2') && document.getElementById('f-xp2').checked),
+    rating: numVal('f-rating', 1000),
+    level: numVal('f-lvl', 1),
+    win_streak: numVal('f-streak', 0),
+    races: numVal('f-races', 0),
+    wins: numVal('f-wins', 0),
+  };
+}
+
+function applyProfileDraft(draft) {
+  if (!draft) return;
+  const setIf = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+  setIf('f-name', draft.first_name);
+  setIf('f-bal', draft.balance);
+  setIf('f-cryst', draft.crystals);
+  setIf('f-energy', draft.energy);
+  setIf('f-offroad', draft.best_offroad_m);
+  setIf('f-rating', draft.rating);
+  setIf('f-lvl', draft.level);
+  setIf('f-streak', draft.win_streak);
+  setIf('f-races', draft.races);
+  setIf('f-wins', draft.wins);
+  const xpEl = document.getElementById('f-xp2');
+  if (xpEl) xpEl.checked = Boolean(draft.xp_boost_x2);
+}
+
+function setDirty(dirty) {
+  profileDirty = dirty;
+  const btn = document.getElementById('btn-save-profile');
+  if (btn) {
+    btn.className = dirty ? 'primary' : 'green';
+    btn.textContent = dirty ? '🟡 Сохранить изменения *' : '💾 Сохранить изменения';
+  }
+}
+
+async function selectUser(uid, preserveDraft = false) {
+  const prevUid = selectedUid;
+  const draft = (preserveDraft && prevUid === uid && profileDirty) ? collectProfileDraft() : null;
   selectedUid = uid;
-  await loadUsers();
-  curDetail = await api(`/admin/api/user/${uid}`);
-  renderEditor();
+  // Мгновенно подсвечиваем выбранного игрока в списке (без тормозного повторного запроса loadUsers!)
+  document.querySelectorAll('#user-list .u-item').forEach((el) => {
+    el.classList.toggle('active', el.dataset.uid === String(uid));
+  });
+  const reqId = ++selectReqSeq;
+  if (prevUid !== uid) {
+    profileDirty = false;
+    document.getElementById('editor').innerHTML = '<div class="empty">⏳ Загружаю профиль игрока…</div>';
+  }
+  try {
+    const detail = await api(`/admin/api/user/${uid}`);
+    if (reqId !== selectReqSeq || selectedUid !== uid) return; // устаревший медленный ответ игнорируем!
+    curDetail = detail;
+    renderEditor();
+    if (draft) {
+      applyProfileDraft(draft);
+      setDirty(true);
+    } else {
+      setDirty(false);
+    }
+    syncSidebarUser(detail.user);
+  } catch (e) {
+    if (reqId === selectReqSeq) toast(e.message, true);
+  }
 }
 
 function addVal(id, delta) {
   const el = document.getElementById(id);
-  el.value = Math.max(0, (Number(el.value) || 0) + delta);
+  const raw = String(el.value || '').replace(/\s+/g, '');
+  el.value = Math.max(0, Math.round((Number(raw) || 0) + delta));
+  setDirty(true);
 }
-function setVal(id, val) { document.getElementById(id).value = val; }
+function setVal(id, val) {
+  document.getElementById(id).value = val;
+  setDirty(true);
+}
 
 function renderEditor() {
   if (!curDetail) return;
@@ -1062,9 +1242,9 @@ function renderEditor() {
     <div class="card">
       <h2>
         <span>👤 ${u.first_name} <span style="color:var(--mut);font-size:12px">ID ${u.telegram_id}${u.username ? ' · @' + u.username : ''}</span></span>
-        <button class="green" onclick="saveProfile()">💾 Сохранить изменения</button>
+        <button class="green" id="btn-save-profile" onclick="saveProfile()">💾 Сохранить изменения</button>
       </h2>
-      <div class="grid">
+      <div class="grid" id="profile-inputs">
         <div class="field">
           <label>Имя</label>
           <input type="text" id="f-name" value="${(u.first_name || '').replace(/"/g, '&quot;')}">
@@ -1204,6 +1384,16 @@ function renderEditor() {
       </div>
     </div>
   `;
+  const profGrid = document.getElementById('profile-inputs');
+  if (profGrid) {
+    profGrid.querySelectorAll('input').forEach((inp) => {
+      inp.addEventListener('input', () => setDirty(true));
+      inp.addEventListener('change', () => setDirty(true));
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); saveProfile(); }
+      });
+    });
+  }
   renderCarsGrid();
 }
 
@@ -1250,33 +1440,39 @@ function renderCarsGrid() {
 }
 
 async function saveProfile() {
+  if (profileSaving || !selectedUid) return;
+  const payload = collectProfileDraft();
+  if (!payload) return;
+  profileSaving = true;
+  const btn = document.getElementById('btn-save-profile');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Сохраняю…'; }
   try {
-    await api(`/admin/api/user/${selectedUid}/update`, {
+    const res = await api(`/admin/api/user/${selectedUid}/update`, {
       method: 'POST',
-      body: JSON.stringify({
-        first_name: document.getElementById('f-name').value,
-        balance: Number(document.getElementById('f-bal').value),
-        crystals: Number(document.getElementById('f-cryst').value),
-        energy: Number(document.getElementById('f-energy').value),
-        best_offroad_m: Number(document.getElementById('f-offroad').value),
-        xp_boost_x2: Boolean(document.getElementById('f-xp2') && document.getElementById('f-xp2').checked),
-        rating: Number(document.getElementById('f-rating').value),
-        level: Number(document.getElementById('f-lvl').value),
-        win_streak: Number(document.getElementById('f-streak').value),
-        races: Number(document.getElementById('f-races').value),
-        wins: Number(document.getElementById('f-wins').value),
-      }),
+      body: JSON.stringify(payload),
     });
+    if (res.user && curDetail) {
+      curDetail.user = res.user;
+      applyProfileDraft(res.user);
+      syncSidebarUser(res.user);
+    }
+    setDirty(false);
     toast('✅ Профиль сохранён в БД!');
-    await selectUser(selectedUid);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    profileSaving = false;
+    const b = document.getElementById('btn-save-profile');
+    if (b) b.disabled = false;
+    setDirty(profileDirty);
+  }
 }
 
 async function carAct(carId, action) {
   try {
     await api(`/admin/api/user/${selectedUid}/car`, { method: 'POST', body: JSON.stringify({ car_id: carId, action }) });
     toast('✅ Гараж обновлён!');
-    await selectUser(selectedUid);
+    await selectUser(selectedUid, true);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1399,7 +1595,7 @@ async function saveTuneModal() {
     });
     toast('✅ Тюнинг сохранён в БД!');
     closeTuneModal();
-    await selectUser(selectedUid);
+    await selectUser(selectedUid, true);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1407,21 +1603,21 @@ async function plateAct(action, plate = null) {
   try {
     await api(`/admin/api/user/${selectedUid}/plate`, { method: 'POST', body: JSON.stringify({ action, plate }) });
     toast('✅ Номера обновлены!');
-    await selectUser(selectedUid);
+    await selectUser(selectedUid, true);
   } catch (e) { toast(e.message, true); }
 }
 
 async function toggleBoss(bossId) {
   try {
     await api(`/admin/api/user/${selectedUid}/boss`, { method: 'POST', body: JSON.stringify({ boss_id: bossId }) });
-    await selectUser(selectedUid);
+    await selectUser(selectedUid, true);
   } catch (e) { toast(e.message, true); }
 }
 
 async function achAct(action, achId = null) {
   try {
     await api(`/admin/api/user/${selectedUid}/ach`, { method: 'POST', body: JSON.stringify({ action, ach_id: achId }) });
-    await selectUser(selectedUid);
+    await selectUser(selectedUid, true);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1429,7 +1625,7 @@ async function clearGhosts() {
   if (!confirm('Удалить все призраки (историю заездов) этого игрока?')) return;
   const r = await api(`/admin/api/user/${selectedUid}/clear_ghosts`, { method: 'POST' });
   toast(`🧹 Удалено призраков: ${r.deleted}`);
-  await selectUser(selectedUid);
+  await selectUser(selectedUid, true);
 }
 
 async function deleteUser() {
