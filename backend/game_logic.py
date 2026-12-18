@@ -46,7 +46,7 @@ def shift_zone_for_car(car: dict) -> tuple[float, float, str]:
     min_r = int(car.get("min_rating") or 0)
     if cls == "M":
         return 0.76, 0.97, "Рофл"
-    if cls == "X" or min_r >= 9000:
+    if cls == "X" or min_r >= 14000:
         return 0.925, 0.97, "Хардкор"
     if cls == "S":
         if code.startswith("kamaz"):
@@ -154,8 +154,7 @@ class CarSim:
                 self.rpm = wr
             if self.rpm >= self.max_rpm:
                 self.rpm = float(self.max_rpm)
-                if math.floor(self.t * 20) % 2 == 0:
-                    thr = 0.0
+                thr = 0.0  # жёсткая отсечка: скорость на текущей передаче больше не растёт
             F = self.torque(self.rpm) * thr * self.ratio(self.gear) * self.eff / self.R
             if self.boost_timer > 0:
                 F *= self.boost_mul
@@ -171,6 +170,10 @@ class CarSim:
         a = (F - drag) / self.mass
         prev_d, prev_t = self.d, self.t
         self.v = max(0.0, v + a * dt)
+        if self.shift_timer <= 0 and self.gear > 0:
+            v_max_gear = self.max_rpm * math.pi / 30 * self.R / self.ratio(self.gear)
+            if self.v > v_max_gear:
+                self.v = v_max_gear
         self.d += self.v * dt
         self.t += dt
         if self.boost_timer > 0:
@@ -235,57 +238,48 @@ def bot_run(car: dict, skill: float, rng: random.Random, distance: int = 402, we
 def adaptive_bot_run(opp_car: dict, my_car: dict, distance: int = 402, weather: str = "clear",
                      rng: random.Random | None = None):
     """Честный баланс по реальным характеристикам машин (best_time):
-    - НИКОГДА не ускоряет более слабую машину быстрее её реальной физики
-      (сток Копейка честно едет ~20с и не может нагнуть 200-сильную Искру).
-    - На равных машинах бот едет с живыми человеческими помарками (~1.8–4.8% от идеала),
-      чтобы при нормальном переключении игрок уверенно побеждал.
-    - В ~28% заездов против равного или немного более сильного соперника бот допускает
-      ошибку на старте/переключении (едет плотно, но проигрывает чистому заезду игрока)."""
+    - Слабая машина едет в меру своих сил без накрутки.
+    - Равные и более сильные соперники едут бодро и не поддаются сильным билдам (например, заряженной Копейке)."""
     rng = rng or random.Random()
     my_bt = best_time(my_car, distance=distance, weather=weather)
     opp_bt = best_time(opp_car, distance=distance, weather=weather)
     has_opp_nitro = int(opp_car.get("nitro_lvl", 0)) > 0
     ratio = opp_bt / max(0.1, my_bt)
 
-    # 1) Соперник СЛАБЕЕ по характеристикам — едет ЧЕСТНО на своей машине (никакого ускорения!)
+    # 1) Соперник слабее по характеристикам — едет честно на хорошем скилле (без накрутки быстрее своей физики)
     if ratio > 1.03:
-        ft, tel = bot_run(opp_car, rng.uniform(0.38, 0.68), rng, distance=distance,
-                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.70)
+        ft, tel = bot_run(opp_car, rng.uniform(0.55, 0.82), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.85)
         return ft, tel
 
-    # 2) ~28% шанс «человеческой» помарки у равного/чуть более сильного соперника (ТОЛЬКО замедление!)
-    if ratio >= 0.82 and rng.random() < 0.28:
-        ft, tel = bot_run(opp_car, rng.uniform(0.28, 0.54), rng, distance=distance,
-                          weather=weather, use_nitro=False)
+    # 2) Небольшой (~12%) шанс помарки только у равного/близкого соперника (чтобы не дарить лёгкие победы над топами)
+    if ratio >= 0.92 and rng.random() < 0.12:
+        ft, tel = bot_run(opp_car, rng.uniform(0.45, 0.68), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.45)
         if not ft or not tel:
             return ft, tel
-        target = my_bt * rng.uniform(1.032, 1.082)
+        target = max(opp_bt * 1.015, my_bt * rng.uniform(1.005, 1.028))
         if ft < target:
             ft, tel = _scale_tel(tel, target / ft)
         return ft, tel
 
-    # 3) Равные или близкие машины (0.95..1.03) — живой соперник с человеческой реакцией
+    # 3) Равные машины (0.95..1.03) — крепкий, быстрый призрак
     if ratio >= 0.95:
-        ft, tel = bot_run(opp_car, rng.uniform(0.32, 0.62), rng, distance=distance,
-                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.65)
+        ft, tel = bot_run(opp_car, rng.uniform(0.58, 0.85), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.85)
         if not ft or not tel:
             return ft, tel
-        min_human = opp_bt * rng.uniform(1.018, 1.048)
+        min_human = opp_bt * rng.uniform(1.004, 1.020)
         if ft < min_human:
             ft, tel = _scale_tel(tel, min_human / ft)
         return ft, tel
 
-    # 4) Соперник мощнее (ratio < 0.95) — остаётся сильным, но без робот-идеала
-    ft, tel = bot_run(opp_car, rng.uniform(0.40, 0.68), rng, distance=distance,
-                      weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.70)
+    # 4) Соперник мощнее (ratio < 0.95) — держит реальный темп своей машины без поддавков!
+    ft, tel = bot_run(opp_car, rng.uniform(0.68, 0.92), rng, distance=distance,
+                      weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.90)
     if not ft or not tel:
         return ft, tel
-    if ratio >= 0.86:
-        # Чуть сильнее — плотная гонка: реально обогнать при хорошем заезде, но слабые переключения проиграют
-        min_human = max(opp_bt * rng.uniform(1.028, 1.065), my_bt * rng.uniform(0.992, 1.038))
-    else:
-        # Заметно более быстрая машина — честное преимущество характеристик
-        min_human = opp_bt * rng.uniform(1.025, 1.06)
+    min_human = opp_bt * rng.uniform(1.003, 1.018)
     if ft < min_human:
         ft, tel = _scale_tel(tel, min_human / ft)
     return ft, tel
@@ -626,7 +620,7 @@ def tuning_price_mult(car_price: int, min_rating: int = 0, code: str = "", price
     """Множитель цены тюнинга пропорционально стоимости авто (или рейтингу/кристаллам эксклюзива)."""
     virt = ADMIN_CAR_VIRTUAL_PRICE.get(code, 0) if code else 0
     cryst_val = min(4_500_000, price_crystals * 2200) if price_crystals > 0 else 0
-    excl_val = min(4_500_000, max(300_000, (min_rating - 1800) * 550)) if min_rating > 0 else 0
+    excl_val = min(4_500_000, max(450_000, (min_rating - 2000) * 320)) if min_rating > 0 else 0
     eff_price = max(car_price, excl_val, virt, cryst_val)
     if eff_price <= 8000:
         return 1.0
@@ -648,11 +642,11 @@ def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "", price_cr
             return 0.40
         return 0.25
     if min_rating > 0:
-        if min_rating >= 9000:
+        if min_rating >= 14000:
             return 0.55  # Bugatti Chiron: +55%
-        # Эксклюзивы 2150..3500 🏆: плавно от +24% до +42%
-        k = max(0.0, min(1.0, (min_rating - 2150) / 1350.0))
-        return round(0.24 + 0.18 * k, 2)
+        # Эксклюзивы 3000..12800 🏆: плавно от +24% до +44%
+        k = max(0.0, min(1.0, (min_rating - 3000) / 10000.0))
+        return round(0.24 + 0.20 * k, 2)
     if car_price <= 0:
         return 0.0
     # Обычные машины 8 000..2 800 000 ₽: плавно от +2% до +32%

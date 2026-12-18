@@ -1674,16 +1674,13 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
     my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
     if not my_car:
         raise HTTPException(400, "Не выбрана машина")
-    cur_e, next_sec = _sync_user_energy(user)
-    if cur_e < OFFROAD_ENERGY_COST:
-        raise HTTPException(
-            400,
-            f"Недостаточно энергии ({cur_e}/{OFFROAD_ENERGY_COST} ⚡). +1 ⚡ через {next_sec} с или пополни до 100 ⚡ за {ENERGY_REFILL_CRYSTALS} 💎!",
-        )
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if cur_e >= MAX_ENERGY:
-        user.energy_updated_at = now
-    user.energy = cur_e - OFFROAD_ENERGY_COST
+    cur_e, _ = _sync_user_energy(user)
+    with_reward = cur_e >= OFFROAD_ENERGY_COST
+    if with_reward:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if cur_e >= MAX_ENERGY:
+            user.energy_updated_at = now
+        user.energy = cur_e - OFFROAD_ENERGY_COST
 
     biome = body.biome if (body and body.biome in OFFROAD_BIOMES) else random.choice(OFFROAD_BIOMES)
     seed = random.randint(100_000, 999_999_999)
@@ -1694,7 +1691,7 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
 
     sess = OffroadSession(
         user_id=user.telegram_id, car_id=my_car.id, seed=seed,
-        biome=biome, tuning=my_tuning,
+        biome=biome, tuning=my_tuning, with_reward=with_reward,
     )
     s.add(sess)
     await s.commit()
@@ -1703,6 +1700,7 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
         "seed": seed,
         "biome": biome,
         "tod": _random_tod(),
+        "with_reward": with_reward,
         "best_offroad_m": user.best_offroad_m or 0,
         "car": my_car_tuned,
         "user": await user_payload(s, user),
@@ -1726,49 +1724,65 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
     car = await s.get(Car, sess.car_id)
     cd = await apply_tuning_db(s, car, sess.tuning) if car else {}
     old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
-    rew = offroad_payout(
-        dist,
-        coins_rub=body.coins_rub,
-        flips=body.flips,
-        car_class=car.car_class if car else "D",
-        level=old_lvl,
-        coin_bonus=cd.get("coin_bonus", 0.0),
-    )
+    with_reward = bool(getattr(sess, "with_reward", True))
 
-    if rew["xp"] > 0 and getattr(user, "xp_boost_x2", False):
-        rew["xp"] *= 2
-    user.balance += rew["total"]
-    user.xp = (user.xp or 0) + rew["xp"]
-    new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
-    user.level = new_lvl
+    if with_reward:
+        rew = offroad_payout(
+            dist,
+            coins_rub=body.coins_rub,
+            flips=body.flips,
+            car_class=car.car_class if car else "D",
+            level=old_lvl,
+            coin_bonus=cd.get("coin_bonus", 0.0),
+        )
+        if rew["xp"] > 0 and getattr(user, "xp_boost_x2", False):
+            rew["xp"] *= 2
+        user.balance += rew["total"]
+        user.xp = (user.xp or 0) + rew["xp"]
+        new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
+        user.level = new_lvl
+    else:
+        rew = {
+            "total": 0, "dist_rub": 0, "cp_rub": 0, "coins_rub": 0, "flips_rub": 0,
+            "flips": min(max(0, int(body.flips)), max(1, dist // 55)),
+            "checkpoints": dist // 250, "xp": 0,
+        }
+        new_lvl = old_lvl
 
     prev_best = user.best_offroad_m or 0
     is_record = dist > prev_best and dist >= 20
     if dist > prev_best:
         user.best_offroad_m = dist
 
-    ach_hits = []
-    if dist >= 500:
-        ach_hits.append("offroad_500")
-    if dist >= 1000:
-        ach_hits.append("offroad_1000")
-    if dist >= 2000:
-        ach_hits.append("offroad_2000")
     new_achievements = []
-    if ach_hits:
-        ach_state, new_achievements = unlock_achievements(user.achievements, ach_hits)
-        user.achievements = ach_state
+    if with_reward:
+        ach_hits = []
+        if dist >= 500:
+            ach_hits.append("offroad_500")
+        if dist >= 1000:
+            ach_hits.append("offroad_1000")
+        if dist >= 2000:
+            ach_hits.append("offroad_2000")
+        if ach_hits:
+            ach_state, new_achievements = unlock_achievements(user.achievements, ach_hits)
+            user.achievements = ach_state
+        car_wear, car_broken = await _add_car_wear(s, user.telegram_id, sess.car_id)
+    else:
+        uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == sess.car_id))
+        t_cur = normalize_tuning(uc_me.tuning if uc_me else None)
+        car_wear = int(t_cur.get("wear", 0))
+        car_broken = car_wear >= MAX_CAR_WEAR
 
     sess.finished = True
     sess.distance = dist
     sess.payout = rew["total"]
     sess.reason = (body.reason or "fuel")[:32]
-    car_wear, car_broken = await _add_car_wear(s, user.telegram_id, sess.car_id)
     await s.commit()
     return {
         "distance": dist,
         "payout": rew["total"],
         "breakdown": rew,
+        "with_reward": with_reward,
         "is_record": is_record,
         "best_offroad_m": user.best_offroad_m or 0,
         "leveled_up": new_lvl > old_lvl,

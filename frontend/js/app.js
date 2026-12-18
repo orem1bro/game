@@ -944,13 +944,24 @@
     if ($('off-best-txt')) $('off-best-txt').textContent = `${money(state.user.best_offroad_m || 0)} м`;
     document.querySelectorAll('#offroad-biome-opts .setup-opt').forEach((b) =>
       b.classList.toggle('active', b.dataset.biome === offroadBiome));
+    const e = getLiveEnergy();
+    const cost = (state.user && state.user.offroad_energy_cost) || 20;
+    const hasEn = e.cur >= cost;
+    const goBtn = $('btn-offroad-go');
+    if (goBtn) {
+      goBtn.textContent = hasEn ? `🏔️ В БЕЗДОРОЖЬЕ · −${cost} ⚡` : '🏔️ ЕХАТЬ БЕЗ ЭНЕРГИИ (без ₽)';
+    }
     const car = curCar() || selectedCar();
     if (car && $('off-car-tip')) {
       const t = car.tuning || {};
       const offSum = (t.off_tires || 0) + (t.off_gearbox || 0) + (t.off_susp || 0) + (t.off_snorkel || 0) + (t.off_bumper || 0);
-      $('off-car-tip').textContent = offSum > 0
-        ? `🚜 ${car.name}: оффроуд-тюнинг активен (${offSum}/15 ур.) — готов месить грязь!`
-        : `💡 ${car.name}: загляни в «Тюнинг → 🏔️ Оффроуд», чтобы поставить грязевую резину и лифт!`;
+      if (!hasEn) {
+        $('off-car-tip').textContent = `⚡ Энергии мало (${e.cur}/${cost} ⚡) — можно кататься бесплатно, но рубли и XP даются только за −${cost} ⚡!`;
+      } else {
+        $('off-car-tip').textContent = offSum > 0
+          ? `🚜 ${car.name}: оффроуд-тюнинг активен (${offSum}/15 ур.) — готов месить грязь!`
+          : `💡 ${car.name}: загляни в «Тюнинг → 🏔️ Оффроуд», чтобы поставить грязевую резину и лифт!`;
+      }
     }
     $('offroad-setup-modal').classList.remove('hidden');
     TG.haptic('select');
@@ -958,14 +969,6 @@
 
   async function startOffroadGame() {
     if (state.busy) return;
-    const e = getLiveEnergy();
-    const cost = (state.user && state.user.offroad_energy_cost) || 20;
-    if (e.cur < cost) {
-      $('offroad-setup-modal').classList.add('hidden');
-      openEnergyModal();
-      toast(`Нужно ${cost} ⚡ энергии! Восстанови или подожди таймер.`);
-      return;
-    }
     state.busy = true;
     EngineAudio.ensure(); // синхронно в обработчике клика, чтобы WebView разблокировал звук!
     try {
@@ -990,6 +993,7 @@
         seed: sess.seed,
         biome: sess.biome,
         tod: sess.tod,
+        withReward: sess.with_reward !== false,
         bestRecordM: sess.best_offroad_m || 0,
         level: (state.user && state.user.level) || 1,
       }, onOffroadFinish);
@@ -1035,16 +1039,25 @@
       energyAnchorMs = Date.now();
       renderUser();
       const b = r.breakdown || {};
+      const rewarded = r.with_reward !== false;
       $('offres-dist').textContent = `${money(r.distance)} м`;
-      $('offres-dist-rub').textContent = `+${money((b.dist_rub || 0) + (b.cp_rub || 0))} ₽`;
-      $('offres-coins-rub').textContent = `+${money(b.coins_rub || 0)} ₽`;
-      $('offres-flips').textContent = `${b.flips || 0}` + ((b.flips_rub || 0) > 0 ? ` (+${money(b.flips_rub)} ₽)` : '');
-      $('offres-xp').textContent = `+${money(b.xp || 0)} XP`;
-      $('offres-payout').textContent = `+${money(r.payout)} ₽`;
+      $('offres-dist-rub').textContent = rewarded ? `+${money((b.dist_rub || 0) + (b.cp_rub || 0))} ₽` : '0 ₽ (без энергии)';
+      $('offres-coins-rub').textContent = rewarded ? `+${money(b.coins_rub || 0)} ₽` : '0 ₽';
+      $('offres-flips').textContent = `${b.flips || 0}` + (rewarded && (b.flips_rub || 0) > 0 ? ` (+${money(b.flips_rub)} ₽)` : '');
+      $('offres-xp').textContent = rewarded ? `+${money(b.xp || 0)} XP` : '0 XP';
+      $('offres-payout').textContent = rewarded ? `+${money(r.payout)} ₽` : '0 ₽ (без ₽)';
       $('offres-record').classList.toggle('hidden', !r.is_record);
-      $('offres-sub').textContent = r.leveled_up
-        ? `⭐ Новый уровень ${r.level}! Рекорд: ${money(r.best_offroad_m)} м`
-        : `Твой рекорд бездорожья: ${money(r.best_offroad_m)} м · Энергия: ⚡ ${r.user.energy}/${r.user.max_energy}`;
+      $('offres-sub').textContent = !rewarded
+        ? `Заезд без энергии — рубли ₽ не начислены · Рекорд: ${money(r.best_offroad_m)} м`
+        : (r.leveled_up
+          ? `⭐ Новый уровень ${r.level}! Рекорд: ${money(r.best_offroad_m)} м`
+          : `Твой рекорд бездорожья: ${money(r.best_offroad_m)} м · Энергия: ⚡ ${r.user.energy}/${r.user.max_energy}`);
+      const againOffBtn = $('btn-offres-again');
+      if (againOffBtn) {
+        const liveE = getLiveEnergy();
+        const costE = (r.user && r.user.offroad_energy_cost) || 20;
+        againOffBtn.textContent = liveE.cur >= costE ? `🏔️ Ещё (−${costE} ⚡)` : '🏔️ Ещё (без ₽)';
+      }
       if (r.new_achievements && r.new_achievements.length) {
         const names = r.new_achievements.map((a) => `${a.icon} ${a.title} (+${a.reward} 💎)`).join(', ');
         toast(`🏅 Новая ачивка: ${names}! Забери в Заданиях`, 4500);

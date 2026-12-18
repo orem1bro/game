@@ -17,7 +17,7 @@ const PHYS = {
     const code = String((car && car.code) || '');
     const minR = Number((car && car.min_rating) || 0);
     if (cls === 'M') return [0.76, 0.97, 'Рофл'];
-    if (cls === 'X' || minR >= 9000) return [0.925, 0.97, 'Хардкор'];
+    if (cls === 'X' || minR >= 14000) return [0.925, 0.97, 'Хардкор'];
     if (cls === 'S') return code.startsWith('kamaz') ? [0.855, 0.97, 'Средняя'] : [0.91, 0.97, 'Эксперт'];
     if (cls === 'A') return [0.895, 0.97, 'Сложная'];
     if (cls === 'B') return minR > 0 ? [0.88, 0.97, 'Сложная'] : [0.865, 0.97, 'Усложнённая'];
@@ -145,11 +145,11 @@ class CarPhysics {
         this.rpm = wr;
       }
       if (this.rpm >= this.maxRpm) {
-        // отсечка: зажигание прерывается каждые 50 мс → машина теряет темп
+        // жёсткая отсечка: зажигание и подача топлива отрубаются — скорость на текущей передаче больше не растёт!
         this.rpm = this.maxRpm;
         this.onLimiter = true;
         this.limiterTime += dt;
-        if (Math.floor(this.t * 20) % 2 === 0) thr = 0;
+        thr = 0;
       }
       F = this.torque(this.rpm) * thr * this.ratio(this.gear) * this.eff / this.R;
       if (this.boostTimer > 0) F *= this.boostMul;
@@ -167,6 +167,13 @@ class CarPhysics {
     this.a = (F - drag) / this.mass;
     const prevD = this.d, prevT = this.t;
     this.v = Math.max(0, v + this.a * dt);
+    if (this.shiftTimer <= 0 && this.gear > 0) {
+      const vMaxGear = this.maxRpm * Math.PI / 30 * this.R / this.ratio(this.gear);
+      if (this.v > vMaxGear) {
+        this.v = vMaxGear;
+        this.a = Math.min(0, this.a);
+      }
+    }
     this.d += this.v * dt;
     this.t += dt;
     if (this.boostTimer > 0) this.boostTimer -= dt;

@@ -9,6 +9,7 @@ class OffroadGame {
     this.seed = Number(opts.seed) || 123456;
     this.biome = opts.biome || 'forest';
     this.tod = opts.tod || 'day';
+    this.withReward = opts.withReward !== false;
     this.bestRecordM = Number(opts.bestRecordM) || 0;
     this.playerLevel = Math.max(1, Math.min(30, Number(opts.level) || 1));
     // Базовый номинал монеты зависит от уровня игрока (3 ₽ на 1 ур. .. 160 ₽ на 30 ур.)
@@ -1213,9 +1214,14 @@ class OffroadGame {
     ctx.fillStyle = fCol;
     ctx.beginPath(); ctx.roundRect(fx, fy + 13, Math.max(0, (fw * this.fuel) / 100), 10, 5); ctx.fill();
 
-    // Монеты + сальто
-    ctx.fillStyle = '#fbbf24'; ctx.font = '800 12px Arial'; ctx.textAlign = 'right';
-    ctx.fillText(`💰 +${Math.round(this.coinsRub)} ₽` + (this.flips > 0 ? ` · 🔥×${this.flips}` : ''), bx + bw - 12, fy + 27);
+    // Монеты + сальто (или плашка тренировки без энергии)
+    ctx.fillStyle = this.withReward ? '#fbbf24' : '#94a3b8'; ctx.font = '800 12px Arial'; ctx.textAlign = 'right';
+    ctx.fillText(
+      this.withReward
+        ? (`💰 +${Math.round(this.coinsRub)} ₽` + (this.flips > 0 ? ` · 🔥×${this.flips}` : ''))
+        : '🆓 Без энергии (без ₽)',
+      bx + bw - 12, fy + 27,
+    );
 
     // Тревога «МАЛО БЕНЗИНА!»
     if (lowFuel && this.fuel > 0 && Math.floor(this.time * 5) % 2 === 0) {
