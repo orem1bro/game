@@ -1192,10 +1192,14 @@ OFFROAD_CLASS_MULT = {"M": 1.05, "D": 1.15, "C": 1.35, "B": 1.60, "A": 1.85, "S"
 
 
 def offroad_coin_base(level: int) -> int:
-    """Базовый номинал монеты в бездорожье в зависимости от уровня (от 25 ₽ на 1 ур. до 1 650 ₽ на 30 ур.)."""
+    """Базовый номинал монеты в бездорожье в зависимости от уровня (от 3 ₽ на 1 ур. до 160 ₽ на 30 ур.)."""
     lvl = max(1, min(30, int(level or 1)))
-    raw = 25.0 * (1.155 ** (lvl - 1))
-    return max(25, int(round(raw / 25.0) * 25))
+    raw = 2.5 * (1.155 ** (lvl - 1))
+    if raw < 20:
+        return max(2, int(round(raw)))
+    if raw < 100:
+        return int(round(raw / 5.0) * 5)
+    return int(round(raw / 10.0) * 10)
 
 
 def offroad_payout(distance: int, coins_rub: int = 0, flips: int = 0,
@@ -1204,16 +1208,16 @@ def offroad_payout(distance: int, coins_rub: int = 0, flips: int = 0,
     d = max(0, int(distance))
     if d <= 0:
         return {"total": 0, "dist_rub": 0, "cp_rub": 0, "coins_rub": 0, "flips_rub": 0, "xp": 0}
-    # Прогрессивная шкала за метры: первые 300м -> 2.4 ₽/м, 300..800м -> 3.6 ₽/м, 800м+ -> 5.2 ₽/м
-    b1 = min(d, 300) * 2.4
-    b2 = max(0, min(d, 800) - 300) * 3.6
-    b3 = max(0, d - 800) * 5.2
+    # Прогрессивная шкала за метры (снижена в 1.5 раза): 0..300м -> 1.6 ₽/м, 300..800м -> 2.4 ₽/м, 800м+ -> 3.5 ₽/м
+    b1 = min(d, 300) * 1.6
+    b2 = max(0, min(d, 800) - 300) * 2.4
+    b3 = max(0, d - 800) * 3.5
     mult = OFFROAD_CLASS_MULT.get(car_class, 1.15) * level_multiplier(level) * (1.0 + max(0.0, coin_bonus))
     dist_rub = int((b1 + b2 + b3) * mult)
     cp_cnt = d // 250
-    cp_rub = int(cp_cnt * 240 * mult)
+    cp_rub = int(cp_cnt * 160 * mult)
     c_base = offroad_coin_base(level)
-    safe_coins = min(max(0, int(coins_rub)), int(d * (c_base * 0.16) + c_base * 10 + 250))
+    safe_coins = min(max(0, int(coins_rub)), int(d * (c_base * 0.16) + c_base * 10 + 80))
     safe_flips = min(max(0, int(flips)), max(1, d // 55))
     flips_rub = int(safe_flips * 450 * max(1.0, level_multiplier(level) * 0.75))
     coins_scaled = int(safe_coins * max(1.0, (1.0 + max(0.0, coin_bonus))))

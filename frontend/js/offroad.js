@@ -11,8 +11,11 @@ class OffroadGame {
     this.tod = opts.tod || 'day';
     this.bestRecordM = Number(opts.bestRecordM) || 0;
     this.playerLevel = Math.max(1, Math.min(30, Number(opts.level) || 1));
-    // Базовый номинал монеты зависит от уровня игрока (25 ₽ на 1 ур. .. 1 650 ₽ на 30 ур.)
-    this.coinBase = Math.max(25, Math.round((25 * Math.pow(1.155, this.playerLevel - 1)) / 25) * 25);
+    // Базовый номинал монеты зависит от уровня игрока (3 ₽ на 1 ур. .. 160 ₽ на 30 ур.)
+    const rawCoin = 2.5 * Math.pow(1.155, this.playerLevel - 1);
+    this.coinBase = rawCoin < 20
+      ? Math.max(2, Math.round(rawCoin))
+      : (rawCoin < 100 ? Math.round(rawCoin / 5) * 5 : Math.round(rawCoin / 10) * 10);
     this.onFinish = onFinish;
 
     const sp = CarArt.spec(this.car.code);
@@ -221,8 +224,8 @@ class OffroadGame {
         const peakY = this.heights[this.heights.length - 1];
         const peakX = this.genX;
         if (peakX >= this.nextCoinX) {
-          const hillCoin = Math.round((this.coinBase * (1.25 + diff * 0.35)) / 25) * 25;
-          this._spawnCoinArc(peakX - 4, 5, Math.max(25, hillCoin), 1.35);
+          const hillCoin = Math.max(2, Math.round(this.coinBase * (1.25 + diff * 0.35)));
+          this._spawnCoinArc(peakX - 4, 5, hillCoin, 1.35);
           this.nextCoinX = peakX + 96 + r() * 54;
         }
         const nDn = Math.max(6, Math.round(dnLen / this.STEP));
