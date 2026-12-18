@@ -861,7 +861,7 @@
   async function startOffroadGame() {
     if (state.busy) return;
     const e = getLiveEnergy();
-    const cost = (state.user && state.user.offroad_energy_cost) || 5;
+    const cost = (state.user && state.user.offroad_energy_cost) || 20;
     if (e.cur < cost) {
       $('offroad-setup-modal').classList.add('hidden');
       openEnergyModal();

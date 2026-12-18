@@ -166,7 +166,8 @@ class OffroadGame {
       const diff = Math.min(1.0, (x0 - 30) / 1500);
       const roll = r();
 
-      if (roll < 0.32) {
+      const mudChance = this.biome === 'mud_village' ? 0.56 : 0.48;
+      if (roll < 0.28) {
         // Холм + спуск (гарантированно проходимый уклон!)
         const upLen = 14 + r() * 16;
         const dnLen = 12 + r() * 16;
@@ -190,18 +191,18 @@ class OffroadGame {
           const k = 0.5 - 0.5 * Math.cos((Math.PI * i) / nDn);
           this._pushPoint(peakY - hDrop * k);
         }
-      } else if (roll < 0.50) {
-        // Вязкая грязевая низина (Mud pit)
-        const len = 13 + r() * 11;
-        const depth = 0.65 + r() * 0.45;
-        const n = Math.max(8, Math.round(len / this.STEP));
-        const zStart = this.genX + 1.6;
+      } else if (roll < mudChance) {
+        // Вязкая грязевая яма (Mud pit — хорошо заметная лужа густой грязи без травы!)
+        const len = 14 + r() * 12;
+        const depth = 0.72 + r() * 0.48;
+        const n = Math.max(10, Math.round(len / this.STEP));
+        const zStart = this.genX + 0.4;
         for (let i = 1; i <= n; i++) {
           const u = i / n;
           const dip = Math.sin(Math.PI * u) * depth;
           this._pushPoint(y0 - dip);
         }
-        this.zones.push({ x1: zStart, x2: this.genX - 1.6, type: 'mud', ySurf: y0 - depth * 0.22 });
+        this.zones.push({ x1: zStart, x2: this.genX - 0.4, type: 'mud', ySurf: y0 - depth * 0.14 });
       } else if (roll < 0.66) {
         // Гать из брёвен (бревна на дороге!)
         const count = 3 + Math.floor(r() * (3 + Math.round(diff * 3)));
@@ -674,23 +675,7 @@ class OffroadGame {
       }
     }
 
-    // 3) Овраги под деревянными мостиками + грязь и вода в ямах
-    for (let i = 0; i < this.zones.length; i++) {
-      const z = this.zones[i];
-      if (z.x2 < xMin || z.x1 > xMax) continue;
-      if (z.type === 'mud' || z.type === 'puddle') {
-        ctx.fillStyle = z.type === 'mud' ? 'rgba(92, 54, 24, 0.92)' : 'rgba(38, 152, 235, 0.68)';
-        ctx.beginPath();
-        ctx.moveTo(sx(z.x1), sy(z.ySurf));
-        ctx.lineTo(sx(z.x2), sy(z.ySurf));
-        for (let wx = z.x2; wx >= z.x1; wx -= this.STEP) {
-          ctx.lineTo(sx(wx), sy(this.baseGroundY(wx) - 0.15));
-        }
-        ctx.closePath(); ctx.fill();
-      }
-    }
-
-    // 4) Основной массив земли + верхний слой травы/снега/грязи
+    // 3) Основной массив земли
     ctx.fillStyle = pal.earth;
     ctx.beginPath();
     const startI = Math.max(0, Math.floor(xMin / this.STEP));
@@ -703,14 +688,116 @@ class OffroadGame {
     ctx.closePath();
     ctx.fill();
 
-    // Полоска дёрна / травы / снега сверху
+    // 4) Грязевые ямы и лужи воды ПОВЕРХ земли (чтобы их было отлично видно!)
+    const isBareDirtAt = (wx) => {
+      for (let k = 0; k < this.zones.length; k++) {
+        const z = this.zones[k];
+        if ((z.type === 'mud' || z.type === 'puddle' || z.type === 'bridge') && wx >= z.x1 - 0.7 && wx <= z.x2 + 0.7) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
+      if (z.x2 < xMin || z.x1 > xMax) continue;
+      if (z.type === 'mud') {
+        // Жирная тёмно-коричневая жижа в низине + комья грязи по краям и мокрый блеск
+        const yTop = sy(z.ySurf);
+        const mg = ctx.createLinearGradient(0, yTop - 6, 0, yTop + S * 1.1);
+        mg.addColorStop(0, '#6e3f19');
+        mg.addColorStop(0.35, '#4a270d');
+        mg.addColorStop(1, '#291405');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        let started = false;
+        const pts = [];
+        for (let wx = z.x1 - 0.4; wx <= z.x2 + 0.4; wx += this.STEP * 0.5) {
+          const gy = this.baseGroundY(wx);
+          const surf = Math.max(gy + 0.04, z.ySurf + Math.sin(wx * 2.3 + this.time * 2.2) * 0.025);
+          pts.push([wx, gy, surf]);
+          if (!started) { ctx.moveTo(sx(wx), sy(surf)); started = true; }
+          else ctx.lineTo(sx(wx), sy(surf));
+        }
+        for (let k = pts.length - 1; k >= 0; k--) {
+          ctx.lineTo(sx(pts[k][0]), sy(pts[k][1] - 0.24));
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Размешанная грязная кромка дна и берегов (вместо травы!)
+        ctx.strokeStyle = '#3b1f0a';
+        ctx.lineWidth = Math.max(5, S * 0.26);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let k = 0; k < pts.length; k++) {
+          const px = sx(pts[k][0]), py = sy(pts[k][1]);
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Глянцевая мокрая плёнка и комки грязи на поверхности лужи
+        ctx.strokeStyle = 'rgba(186, 124, 72, 0.65)';
+        ctx.lineWidth = Math.max(2.5, S * 0.10);
+        ctx.beginPath();
+        ctx.moveTo(sx(z.x1 + 0.6), sy(z.ySurf));
+        ctx.lineTo(sx(z.x2 - 0.6), sy(z.ySurf));
+        ctx.stroke();
+
+        ctx.fillStyle = '#593112';
+        for (let wx = z.x1 + 0.3; wx <= z.x2 - 0.2; wx += 1.35) {
+          const bub = Math.sin(this.time * 3.2 + wx * 2.7) * 0.03;
+          const by = Math.max(this.baseGroundY(wx), z.ySurf) + bub;
+          ctx.beginPath();
+          ctx.ellipse(sx(wx), sy(by), S * 0.24, S * 0.09, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (z.type === 'puddle') {
+        // Грязное мокрое дно без травы + прозрачная голубая вода сверху
+        ctx.strokeStyle = '#4a321c';
+        ctx.lineWidth = Math.max(5, S * 0.24);
+        ctx.beginPath();
+        let st0 = false;
+        for (let wx = z.x1 - 0.5; wx <= z.x2 + 0.5; wx += this.STEP * 0.5) {
+          const px = sx(wx), py = sy(this.baseGroundY(wx));
+          if (!st0) { ctx.moveTo(px, py); st0 = true; } else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(38, 166, 245, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(sx(z.x1), sy(z.ySurf));
+        ctx.lineTo(sx(z.x2), sy(z.ySurf));
+        for (let wx = z.x2; wx >= z.x1; wx -= this.STEP * 0.5) {
+          ctx.lineTo(sx(wx), sy(Math.min(z.ySurf, this.baseGroundY(wx)) - 0.14));
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(205, 243, 255, 0.78)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sx(z.x1 + 0.5), sy(z.ySurf));
+        ctx.lineTo(sx(z.x2 - 0.5), sy(z.ySurf));
+        ctx.stroke();
+      }
+    }
+
+    // 4.5) Полоска травы / снега ТОЛЬКО там, где НЕТ грязи, воды и мостиков!
     ctx.strokeStyle = pal.grass;
     ctx.lineWidth = Math.max(4, S * 0.22);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.beginPath();
+    let penDown = false;
     for (let i = startI; i <= endI; i++) {
-      const px = sx(i * this.STEP), py = sy(this.heights[i]);
-      if (i === startI) ctx.moveTo(px, py);
+      const wx = i * this.STEP;
+      if (isBareDirtAt(wx)) {
+        penDown = false;
+        continue;
+      }
+      const px = sx(wx), py = sy(this.heights[i]);
+      if (!penDown) { ctx.moveTo(px, py); penDown = true; }
       else ctx.lineTo(px, py);
     }
     ctx.stroke();

@@ -1138,8 +1138,8 @@ ACHIEVEMENTS_BY_ID = {a["id"]: a for a in ACHIEVEMENTS}
 
 # ---------- Энергия и режим «Бездорожье» (Hill Climb) ----------
 MAX_ENERGY = 100
-OFFROAD_ENERGY_COST = 5
-ENERGY_REGEN_SEC = 90           # +1 ⚡ каждые 90 сек (5 ⚡ за 7.5 мин, 100 ⚡ за 2.5 часа)
+OFFROAD_ENERGY_COST = 20
+ENERGY_REGEN_SEC = 90           # +1 ⚡ каждые 90 сек (20 ⚡ за 30 мин, 100 ⚡ за 2.5 часа)
 ENERGY_REFILL_CRYSTALS = 30     # пополнение до 100 ⚡ за 30 💎
 OFFROAD_BIOMES = ("forest", "mud_village", "winter")
 OFFROAD_CLASS_MULT = {"M": 1.05, "D": 1.15, "C": 1.35, "B": 1.60, "A": 1.85, "S": 2.05, "X": 2.35}
