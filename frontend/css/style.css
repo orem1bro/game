@@ -47,7 +47,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .prating { color: var(--muted); font-size: 12px; white-space: nowrap; display: flex; align-items: center; gap: 4px; margin-top: 1px; }
 .top-right-mini { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .currencies-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-shrink: 0; }
-.currencies-row .balance { flex: 1; justify-content: space-between; }
+.currencies-row .balance { flex: 1; justify-content: flex-end; gap: 6px; }
 .currencies-row .crystals { flex: 0 0 auto; }
 .balance { background: var(--panel); padding: 6px 11px; border-radius: 14px; font-weight: 800; color: var(--accent2);
   border: 1px solid #3a3a52; white-space: nowrap; font-size: 13px; }
