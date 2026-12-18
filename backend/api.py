@@ -55,7 +55,6 @@ class TuneIn(BaseModel):
 
 class FindOpponentIn(BaseModel):
     distance: int = 402
-    duel_ghost_id: int | None = None
 
 
 class MatchCancelIn(BaseModel):
@@ -361,18 +360,17 @@ async def garage_payload(s: AsyncSession, u: User) -> dict:
 async def auth(body: AuthIn | None = None, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
     sp = (body.start_param if body else None) or ""
     ref_awarded = False
-    duel_ghost_id = None
+    duel_room_token = None
     if sp.startswith("ref_"):
         try:
             ref_awarded = bool(await apply_referral(s, user, int(sp[4:])))
         except ValueError:
             pass
-    elif sp.startswith("duel_"):
-        try:
-            duel_ghost_id = int(sp[5:])
-        except ValueError:
-            pass
-    return {"user": await user_payload(s, user), "ref_awarded": ref_awarded, "duel_ghost_id": duel_ghost_id}
+    elif sp.startswith("room_"):
+        tok = sp[5:].strip()
+        if tok:
+            duel_room_token = tok
+    return {"user": await user_payload(s, user), "ref_awarded": ref_awarded, "duel_room_token": duel_room_token}
 
 
 @router.get("/garage")
@@ -785,140 +783,109 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     req_dist = body.distance if (body and body.distance in (402, 800, 4000)) else 402
     weather = _random_weather()
     tod = _random_tod()
-    is_duel = False
     uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
     _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
-    if body and body.duel_ghost_id:
-        row = (await s.execute(
-            select(RaceGhost, User, Car)
-            .join(User, User.telegram_id == RaceGhost.user_id)
+    # 1) Ищем реального соперника (даже если он ещё не ездил на новом сервере после переноса!)
+    opp = None
+    ghost = None
+    opp_car = None
+    has_car = select(UserCar.id).where(UserCar.user_id == User.telegram_id).exists()
+    real_users = (await s.scalars(
+        select(User)
+        .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_car)
+    )).all()
+    if real_users:
+        # Предпочитаем близких по рейтингу, но допускаем любого реального игрока
+        close = [u for u in real_users if abs((u.rating or 1000) - (user.rating or 1000)) <= 600]
+        opp = random.choice(close or real_users)
+        # Самая быстрая машина соперника (где время на этой дистанции минимально; иначе на любой дистанции)
+        best_row = (await s.execute(
+            select(RaceGhost, Car)
             .join(Car, Car.id == RaceGhost.car_id)
-            .where(RaceGhost.id == body.duel_ghost_id)
+            .where(RaceGhost.user_id == opp.telegram_id, RaceGhost.distance == req_dist)
+            .order_by(RaceGhost.finish_time.asc(), RaceGhost.id.desc())
+            .limit(1)
         )).first()
-        if not row:
-            raise HTTPException(404, "Дуэль не найдена или устарела")
-        ghost, opp, opp_car = row
-        if opp.telegram_id == user.telegram_id:
-            raise HTTPException(400, "Нельзя участвовать в собственной дуэли!")
-        duel_matches = (await s.execute(
-            select(Match.user_id, Match.finished).where(
-                Match.ghost_id == ghost.id,
-                Match.is_duel.is_(True),
-            )
-        )).all()
-        if any(fin for _, fin in duel_matches):
-            raise HTTPException(400, "Эта ссылка на дуэль уже использована! По ссылке может сыграть только 1 человек и 1 раз.")
-        if any(uid != user.telegram_id for uid, _ in duel_matches):
-            raise HTTPException(400, "Эту дуэль уже принял другой игрок! По одной ссылке может сыграть только 1 человек.")
-        req_dist = ghost.distance or 402
-        is_duel = True
-        uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
-        opp_tuning = normalize_tuning(uc_opp.tuning if uc_opp else ghost.tuning)
-        opp_car_tuned = await apply_tuning_db(s, opp_car, opp_tuning)
-        opp_ft = ghost.finish_time
-        opp_tel = ghost.telemetry_data
-    else:
-        # 1) Ищем реального соперника (даже если он ещё не ездил на новом сервере после переноса!)
-        opp = None
-        ghost = None
-        opp_car = None
-        has_car = select(UserCar.id).where(UserCar.user_id == User.telegram_id).exists()
-        real_users = (await s.scalars(
-            select(User)
-            .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_car)
-        )).all()
-        if real_users:
-            # Предпочитаем близких по рейтингу, но допускаем любого реального игрока
-            close = [u for u in real_users if abs((u.rating or 1000) - (user.rating or 1000)) <= 600]
-            opp = random.choice(close or real_users)
-            # Самая быстрая машина соперника (где время на этой дистанции минимально; иначе на любой дистанции)
+        if not best_row:
             best_row = (await s.execute(
                 select(RaceGhost, Car)
                 .join(Car, Car.id == RaceGhost.car_id)
-                .where(RaceGhost.user_id == opp.telegram_id, RaceGhost.distance == req_dist)
+                .where(RaceGhost.user_id == opp.telegram_id)
                 .order_by(RaceGhost.finish_time.asc(), RaceGhost.id.desc())
                 .limit(1)
             )).first()
-            if not best_row:
-                best_row = (await s.execute(
-                    select(RaceGhost, Car)
-                    .join(Car, Car.id == RaceGhost.car_id)
-                    .where(RaceGhost.user_id == opp.telegram_id)
-                    .order_by(RaceGhost.finish_time.asc(), RaceGhost.id.desc())
-                    .limit(1)
-                )).first()
-            if best_row:
-                ghost, opp_car = best_row
-            else:
-                # У игрока есть машины в гараже, но ещё нет призраков в Neon — берём его самую мощную машину!
-                opp_ucs = (await s.execute(
-                    select(UserCar, Car)
-                    .join(Car, Car.id == UserCar.car_id)
-                    .where(UserCar.user_id == opp.telegram_id)
-                )).all()
-                if opp_ucs:
-                    best_pwr, best_c = -1, None
-                    for uc_row, c_row in opp_ucs:
-                        ct = await apply_tuning_db(s, c_row, uc_row.tuning)
-                        if ct["power"] > best_pwr:
-                            best_pwr, best_c = ct["power"], c_row
-                    opp_car = best_c
-        # 2) Если реальных соперников вообще нет — подбираем бота с близким по темпу авто
-        if not opp or not opp_car:
-            bot_rows = (await s.execute(
-                select(RaceGhost, User, Car)
-                .join(User, User.telegram_id == RaceGhost.user_id)
-                .join(Car, Car.id == RaceGhost.car_id)
-                .where(RaceGhost.user_id != user.telegram_id, RaceGhost.distance == req_dist)
-                .order_by(func.random()).limit(30)
-            )).all()
-            if not bot_rows:
-                raise HTTPException(404, "Соперники не найдены, попробуйте позже")
-            my_bt = best_time(my_car_tuned, distance=req_dist, weather=weather)
-            # Предпочитаем ботов с близким временем (0.88x..1.20x от темпа нашей машины)
-            close_bots = [r for r in bot_rows if my_bt * 0.88 <= (r[0].finish_time or 99) <= my_bt * 1.20]
-            if close_bots:
-                ghost, opp, opp_car = random.choice(close_bots)
-            else:
-                bot_rows.sort(key=lambda r: abs((r[0].finish_time or 99) - my_bt))
-                ghost, opp, opp_car = random.choice(bot_rows[:5])
-
-        # Всегда берём ПОСЛЕДНИЙ актуальный тюнинг этой машины из гаража соперника (никаких старых стоков!)
-        uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
-        if uc_opp:
-            opp_tuning = normalize_tuning(uc_opp.tuning)
-        elif ghost:
-            latest_g = await s.scalar(
-                select(RaceGhost).where(RaceGhost.user_id == opp.telegram_id, RaceGhost.car_id == opp_car.id)
-                .order_by(RaceGhost.id.desc()).limit(1)
-            )
-            opp_tuning = normalize_tuning(latest_g.tuning if latest_g else ghost.tuning)
+        if best_row:
+            ghost, opp_car = best_row
         else:
-            opp_tuning = normalize_tuning(None)
-        opp_car_tuned = await apply_tuning_db(s, opp_car, opp_tuning)
-        # Адаптивный бот садится за быструю прокачанную машину соперника
-        opp_ft, opp_tel = adaptive_bot_run(opp_car_tuned, my_car_tuned, distance=req_dist, weather=weather)
-        if not opp_ft or not opp_tel:
-            if ghost:
-                opp_ft, opp_tel = ghost.finish_time, ghost.telemetry_data
-            else:
-                raise HTTPException(500, "Не удалось рассчитать заезд соперника")
-        if ghost is None:
-            # Создаём стартовый призрак перенесённого игрока, чтобы Match и рейтинг работали штатно
-            ghost = RaceGhost(
-                user_id=opp.telegram_id, car_id=opp_car.id, distance=req_dist,
-                finish_time=opp_ft, telemetry_data=opp_tel,
-                tuning=opp_tuning, rating_snapshot=opp.rating,
-            )
-            s.add(ghost)
-            await s.flush()
+            # У игрока есть машины в гараже, но ещё нет призраков в Neon — берём его самую мощную машину!
+            opp_ucs = (await s.execute(
+                select(UserCar, Car)
+                .join(Car, Car.id == UserCar.car_id)
+                .where(UserCar.user_id == opp.telegram_id)
+            )).all()
+            if opp_ucs:
+                best_pwr, best_c = -1, None
+                for uc_row, c_row in opp_ucs:
+                    ct = await apply_tuning_db(s, c_row, uc_row.tuning)
+                    if ct["power"] > best_pwr:
+                        best_pwr, best_c = ct["power"], c_row
+                opp_car = best_c
+    # 2) Если реальных соперников вообще нет — подбираем бота с близким по темпу авто
+    if not opp or not opp_car:
+        bot_rows = (await s.execute(
+            select(RaceGhost, User, Car)
+            .join(User, User.telegram_id == RaceGhost.user_id)
+            .join(Car, Car.id == RaceGhost.car_id)
+            .where(RaceGhost.user_id != user.telegram_id, RaceGhost.distance == req_dist)
+            .order_by(func.random()).limit(30)
+        )).all()
+        if not bot_rows:
+            raise HTTPException(404, "Соперники не найдены, попробуйте позже")
+        my_bt = best_time(my_car_tuned, distance=req_dist, weather=weather)
+        # Предпочитаем ботов с близким временем (0.88x..1.20x от темпа нашей машины)
+        close_bots = [r for r in bot_rows if my_bt * 0.88 <= (r[0].finish_time or 99) <= my_bt * 1.20]
+        if close_bots:
+            ghost, opp, opp_car = random.choice(close_bots)
+        else:
+            bot_rows.sort(key=lambda r: abs((r[0].finish_time or 99) - my_bt))
+            ghost, opp, opp_car = random.choice(bot_rows[:5])
+
+    # Всегда берём ПОСЛЕДНИЙ актуальный тюнинг этой машины из гаража соперника (никаких старых стоков!)
+    uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
+    if uc_opp:
+        opp_tuning = normalize_tuning(uc_opp.tuning)
+    elif ghost:
+        latest_g = await s.scalar(
+            select(RaceGhost).where(RaceGhost.user_id == opp.telegram_id, RaceGhost.car_id == opp_car.id)
+            .order_by(RaceGhost.id.desc()).limit(1)
+        )
+        opp_tuning = normalize_tuning(latest_g.tuning if latest_g else ghost.tuning)
+    else:
+        opp_tuning = normalize_tuning(None)
+    opp_car_tuned = await apply_tuning_db(s, opp_car, opp_tuning)
+    # Адаптивный бот садится за быструю прокачанную машину соперника
+    opp_ft, opp_tel = adaptive_bot_run(opp_car_tuned, my_car_tuned, distance=req_dist, weather=weather)
+    if not opp_ft or not opp_tel:
+        if ghost:
+            opp_ft, opp_tel = ghost.finish_time, ghost.telemetry_data
+        else:
+            raise HTTPException(500, "Не удалось рассчитать заезд соперника")
+    if ghost is None:
+        # Создаём стартовый призрак перенесённого игрока, чтобы Match и рейтинг работали штатно
+        ghost = RaceGhost(
+            user_id=opp.telegram_id, car_id=opp_car.id, distance=req_dist,
+            finish_time=opp_ft, telemetry_data=opp_tel,
+            tuning=opp_tuning, rating_snapshot=opp.rating,
+        )
+        s.add(ghost)
+        await s.flush()
 
     match = Match(user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
                   distance=req_dist, weather=weather, ghost_id=ghost.id,
-                  opp_finish_time=opp_ft, is_duel=is_duel)
+                  opp_finish_time=opp_ft, is_duel=False)
     s.add(match)
     await s.commit()
     return {
@@ -926,7 +893,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         "distance": req_dist,
         "weather": weather,
         "tod": tod,
-        "is_duel": is_duel,
+        "is_duel": False,
         "player_car": my_car_tuned,
         "opponent": {
             "name": opp.first_name, "username": opp.username, "photo_url": opp.photo_url,
@@ -1295,22 +1262,6 @@ async def select_plate(body: PlateIn, user: User = Depends(get_current_user), s:
     user.plate = body.plate
     await s.commit()
     return {"user": await user_payload(s, user)}
-
-
-@router.get("/my_duel_ghost")
-async def my_duel_ghost(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
-    g = await s.scalar(
-        select(RaceGhost).where(RaceGhost.user_id == user.telegram_id)
-        .order_by(RaceGhost.id.desc()).limit(1)
-    )
-    if not g:
-        raise HTTPException(400, "Сначала проедьте хотя бы один заезд")
-    used = await s.scalar(
-        select(Match.id).where(Match.ghost_id == g.id, Match.is_duel.is_(True)).limit(1)
-    )
-    if used:
-        raise HTTPException(400, "Последний заезд уже использован в дуэли — проедь новый заезд для свежей ссылки!")
-    return {"ghost_id": g.id, "distance": g.distance or 402, "finish_time": g.finish_time}
 
 
 @router.post("/c_dev")

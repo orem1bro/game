@@ -17,7 +17,7 @@ from .config import (ADMIN_TELEGRAM_IDS, BOT_TOKEN, BOT_USERNAME, DEV_SECRET_COD
                      REF_BONUS_CRYSTALS, WEBAPP_URL)
 from .database import SessionLocal
 from .game_logic import ADMIN_ONLY_CAR_CODES, PLATE_STORAGE_UPGRADES, STAR_PACKS, level_progress, max_level_xp
-from .models import Car, Match, RaceGhost, StarPayment, User, UserCar
+from .models import Car, DuelRoom, Match, RaceGhost, StarPayment, User, UserCar
 
 log = logging.getLogger("bot")
 router = Router()
@@ -38,49 +38,56 @@ async def cmd_start(message: Message, command: CommandObject):
     async with SessionLocal() as s:
         user = await upsert_user(s, _tg_user(message))
 
-        # Дуэль по ссылке: /start duel_<ghost_id>
-        if arg.startswith("duel_"):
-            try:
-                gid = int(arg[5:])
-                row = (await s.execute(
-                    select(RaceGhost, User, Car)
-                    .join(User, User.telegram_id == RaceGhost.user_id)
-                    .join(Car, Car.id == RaceGhost.car_id)
-                    .where(RaceGhost.id == gid)
-                )).first()
-            except ValueError:
-                row = None
-            if row:
-                g, opp, car = row
-                duel_claimed = (await s.execute(
-                    select(Match.user_id, Match.finished).where(
-                        Match.ghost_id == g.id,
-                        Match.is_duel.is_(True),
-                    )
-                )).all()
-                if any(fin for _, fin in duel_claimed) or any(uid != message.from_user.id for uid, _ in duel_claimed):
-                    await message.answer(
-                        "⛔ <b>Эта дуэль уже недоступна!</b>\n\n"
-                        "По одной ссылке на дуэль может сыграть только <b>1 человек и 1 раз</b>.",
-                        reply_markup=play_keyboard(),
-                    )
-                    return
-                if opp.telegram_id == message.from_user.id:
-                    await message.answer(
-                        "⚔️ Это твоя собственная ссылка на дуэль — перешли её другу, чтобы он принял вызов!",
-                        reply_markup=play_keyboard(),
-                    )
-                    return
-                plate = f" [{html.escape(opp.plate)}]" if opp.plate else ""
+        # Живая онлайн-дуэль по одноразовой ссылке: /start room_<token>
+        if arg.startswith("room_"):
+            tok = arg[5:].strip()
+            room = await s.get(DuelRoom, tok) if tok else None
+            if not room or room.status != "waiting":
                 await message.answer(
-                    f"⚔️ <b>Тебя вызвали на дуэль!</b>\n\n"
-                    f"Соперник: <b>{html.escape(opp.first_name)}</b>{plate}\n"
-                    f"Машина: <b>{html.escape(car.name)}</b>\n"
-                    f"Дистанция: <b>{g.distance or 402} м</b> · время: <b>{g.finish_time:.3f} с</b>\n\n"
-                    "Примешь вызов?",
-                    reply_markup=play_keyboard("⚔️ Принять дуэль!", f"duel={g.id}"),
+                    "⛔ <b>Эта ссылка на онлайн-дуэль больше не действует!</b>\n\n"
+                    "Комната уже закрыта или заезд уже состоялся (ссылка работает ровно 1 раз).",
+                    reply_markup=play_keyboard(),
                 )
                 return
+            if room.host_id == message.from_user.id:
+                await message.answer(
+                    "⚔️ Это твоя комната онлайн-дуэли — перешли ссылку другу, чтобы он зашёл в лобби!",
+                    reply_markup=play_keyboard("⚔️ Вернуться в комнату", f"room={tok}"),
+                )
+                return
+            if room.guest_id is not None and room.guest_id != message.from_user.id:
+                await message.answer(
+                    "⛔ <b>В эту дуэль уже зашёл другой игрок!</b>\n\n"
+                    "Одноразовая ссылка работает только для одного соперника.",
+                    reply_markup=play_keyboard(),
+                )
+                return
+            host = await s.get(User, room.host_id)
+            host_car = await s.get(Car, host.selected_car_id) if (host and host.selected_car_id) else None
+            plate = f" [{html.escape(host.plate)}]" if (host and host.plate) else ""
+            dist_lbl = "4 км" if (room.distance or 402) >= 4000 else f"{room.distance or 402} м"
+            ENV_RU = {
+                "city": "🏢 Район", "industrial": "🏭 Промзона", "highway": "🌲 Трасса",
+                "bridge": "🌉 Мост", "airport": "✈️ Аэродром", "village": "🏡 Деревня", "moscow": "🏙️ Сити",
+            }
+            await message.answer(
+                f"⚔️ <b>Тебя зовут на онлайн-дуэль 1×1!</b>\n\n"
+                f"Соперник: <b>{html.escape(host.first_name if host else 'Гонщик')}</b>{plate}\n"
+                f"Машина: <b>{html.escape(host_car.name if host_car else '—')}</b>\n"
+                f"Трасса: <b>{dist_lbl}</b> · {ENV_RU.get(room.env, room.env)}\n"
+                "Заезд в реальном времени на интерес (без ставок, износа и кубков).\n\n"
+                "Жми кнопку ниже, чтобы зайти в лобби 👇",
+                reply_markup=play_keyboard("⚔️ Войти в онлайн-дуэль!", f"room={tok}"),
+            )
+            return
+
+        if arg.startswith("duel_"):
+            await message.answer(
+                "⚔️ <b>Асинхронные дуэли заменены на онлайн-дуэли в реальном времени!</b>\n"
+                "Создай комнату в игре и отправь другу свежую ссылку.",
+                reply_markup=play_keyboard(),
+            )
+            return
 
         # Рефералка: /start ref_<telegram_id>
         ref_note = ""

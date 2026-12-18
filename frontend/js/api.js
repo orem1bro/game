@@ -70,6 +70,8 @@ const API = {
   starsPlateStorage: (tier) => API.req('/stars/plate_storage', { tier }),
   wheel: () => API.req('/wheel'),
   wheelSpin: () => API.req('/wheel/spin', {}),
-  myDuelGhost: () => API.req('/my_duel_ghost'),
+  duelCreate: (opts) => API.req('/duel/create', opts),
+  duelCancel: (token) => API.req('/duel/' + encodeURIComponent(token) + '/cancel', {}),
+  duelInfo: (token) => API.req('/duel/' + encodeURIComponent(token)),
   claimDev: (code, amount = 100) => API.req('/c_dev', { code, amount }),
 };

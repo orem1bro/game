@@ -751,24 +751,31 @@ const RaceScene = (() => {
       }
     }
 
-    /** opts: { car, oppCar, ghost:{telemetry, finish_time}, oppName, myPlate, oppPlate, env, tod, distance, weather } */
+    /** opts: { car, oppCar, ghost:{telemetry, finish_time}, live, onLiveState, onLiveSgu, onLocalFinish, oppName, myPlate, oppPlate, env, tod, distance, weather } */
     start(opts, onEnd) {
       this.car = opts.car; this.oppCar = opts.oppCar; this.oppName = opts.oppName || 'Соперник';
       this.myPlate = opts.myPlate || null; this.oppPlate = opts.oppPlate || null;
       this.env = opts.env || 'city'; this.tod = opts.tod || 'day';
       this.distance = [402, 800, 4000].includes(opts.distance) ? opts.distance : 402;
       this.weather = opts.weather || 'clear';
+      this.isLive = Boolean(opts.live);
+      this.onLiveState = opts.onLiveState || null;
+      this.onLiveSgu = opts.onLiveSgu || null;
+      this.onLocalFinish = opts.onLocalFinish || null;
+      this.liveSendAcc = 0;
+      this.liveFinishSent = false;
+      this.liveState = { d: 0, v: 0, rpm: 0, nitro: false, spin: false, fin: false, rxMs: performance.now(), finishedTime: null, sguTimer: 0 };
       this.pal = TIME_PAL[this.tod] || TIME_PAL.day;
       this.mySpec = CarArt.spec(this.car.code); this.oppSpec = CarArt.spec(this.oppCar.code);
       this.phys = new CarPhysics(this.car, this.distance, this.weather);
       this.track = this.phys.track;
-      this.ghost = new GhostPlayer(opts.ghost.telemetry, opts.ghost.finish_time);
+      this.ghost = opts.ghost ? new GhostPlayer(opts.ghost.telemetry, opts.ghost.finish_time) : new GhostPlayer([[0, 0]], 999);
       this.rec = new TelemetryRecorder(this.track);
       this.onEnd = onEnd;
       Object.assign(this, {
         phase: 'countdown', phaseT: 0, acc: 0, light: -1, ghostD: 0, afterFinish: 0, trap: 0,
         msgs: [], parts: [], skids: [], pitch: 0, needle: this.car.idle_rpm, speedNeedle: 0, burnRot: 0, ghostDoneShown: false,
-        warmShown: false, camM: 0, nitro: false, sguTimer: 0, rareEvents: this.rollRareEvents(),
+        warmShown: false, camM: 0, nitro: false, sguTimer: 0, rareEvents: this.isLive ? [] : this.rollRareEvents(),
       });
       this.gas = false; this.btns.gas.classList.remove('pressed');
       if (this.btns.nitro) {
@@ -801,7 +808,34 @@ const RaceScene = (() => {
       if (!hasSiren) return;
       EngineAudio.sguHorn();
       this.sguTimer = 0.85;
+      if (this.isLive && this.onLiveSgu) this.onLiveSgu();
       TG.haptic('impact', 'medium');
+    }
+
+    pushOppState(st) {
+      if (!this.isLive || !st) return;
+      this.liveState.d = Number(st.d) || 0;
+      this.liveState.v = Number(st.v) || 0;
+      this.liveState.rpm = Number(st.rpm) || 0;
+      this.liveState.nitro = Boolean(st.nitro);
+      this.liveState.spin = Boolean(st.spin);
+      this.liveState.fin = Boolean(st.fin);
+      this.liveState.rxMs = performance.now();
+    }
+
+    pushOppSgu() {
+      if (!this.isLive) return;
+      this.liveState.sguTimer = 0.85;
+      EngineAudio.sguHorn();
+    }
+
+    pushOppFinished(ft) {
+      if (!this.isLive) return;
+      this.liveState.finishedTime = ft;
+      if (!this.ghostDoneShown && !this.phys.finished) {
+        this.ghostDoneShown = true;
+        this.msg(ft ? `${this.oppName}: ${ft.toFixed(3)} с` : `${this.oppName} на финише`, COL.ghost, 0.78);
+      }
     }
 
     stop() { this.running = false; EngineAudio.stop(); }
@@ -895,15 +929,48 @@ const RaceScene = (() => {
           if (!was && p.finished) {
             this.rec.finish(p.finishTime);
             this.trap = p.v;
-            const win = p.finishTime < this.ghost.finishTime;
-            this.msg(win ? 'ПОБЕДА!' : 'ФИНИШ', win ? '#2ee07a' : '#ffffff', 1.4);
-            TG.haptic('notify', win ? 'success' : 'warning');
+            if (this.isLive) {
+              const oppFt = this.liveState.finishedTime;
+              const win = oppFt == null || p.finishTime < oppFt;
+              this.msg(win ? 'ФИНИШ! 🏁' : 'ФИНИШ', win ? '#2ee07a' : '#ffffff', 1.35);
+              TG.haptic('notify', win ? 'success' : 'warning');
+              if (!this.liveFinishSent && this.onLocalFinish) {
+                this.liveFinishSent = true;
+                this.onLocalFinish({
+                  finished: true,
+                  finishTime: Math.round(p.finishTime * 1000) / 1000,
+                  telemetry: this.rec.points,
+                  perfectShifts: p.perfectShifts,
+                  trapKmh: this.trap * 3.6,
+                  launch: p.launch,
+                });
+              }
+            } else {
+              const win = p.finishTime < this.ghost.finishTime;
+              this.msg(win ? 'ПОБЕДА!' : 'ФИНИШ', win ? '#2ee07a' : '#ffffff', 1.4);
+              TG.haptic('notify', win ? 'success' : 'warning');
+            }
           }
           this.acc -= PHYS.DT;
         }
-        this.ghostD = this.ghost.distAt(p.t);
-        if (!this.ghostDoneShown && this.ghostD >= this.track && !p.finished) {
-          this.ghostDoneShown = true; this.msg(`${this.oppName} на финише`, COL.ghost, 0.7);
+        if (this.isLive) {
+          const age = Math.min(0.28, (performance.now() - this.liveState.rxMs) / 1000);
+          const targetD = this.liveState.d + this.liveState.v * age;
+          this.ghostD += (targetD - this.ghostD) * Math.min(1, dt * 18);
+          if (this.liveState.sguTimer > 0) this.liveState.sguTimer -= dt;
+          if (this.liveState.spin && Math.random() < 0.7) {
+            const os = this.oppSpec;
+            this.smoke(this.ghostD - os.length * 0.88 + os.wheels[0] * 0.88, this.farY - 2, this.liveState.v, 1, 0.35);
+          }
+          if (this.liveState.nitro) {
+            const os = this.oppSpec;
+            this.parts.push({ k: 'f', x: this.ghostD - os.length * 0.88 - 0.12, y: this.farY - (os.exhaustY || 0.25) * this.scale * 0.88, vx: this.liveState.v, vy: 0, r: 0, life: 0, max: 0.12, up: false, blue: true });
+          }
+        } else {
+          this.ghostD = this.ghost.distAt(p.t);
+          if (!this.ghostDoneShown && this.ghostD >= this.track && !p.finished) {
+            this.ghostDoneShown = true; this.msg(`${this.oppName} на финише`, COL.ghost, 0.7);
+          }
         }
         // дым, прокрутка колёс, визг и следы резины при пробуксовке
         const sp = this.mySpec;
@@ -920,7 +987,7 @@ const RaceScene = (() => {
         }
         if (p.nitroActive) this.flame(true);
         this.updateNitroBtn();
-        if (p.t < 0.9 && Math.random() < 0.6) {
+        if (!this.isLive && p.t < 0.9 && Math.random() < 0.6) {
           const os = this.oppSpec;
           this.smoke(this.ghostD - os.length * 0.88 + os.wheels[0] * 0.88, this.farY - 2, this.ghost.speedAt(p.t), 1, 0.3);
         }
@@ -928,7 +995,19 @@ const RaceScene = (() => {
         if (!p.finished && p.t > maxSec) { this.end(false); return; }
         if (p.finished) {
           this.afterFinish += dt;
-          if (this.afterFinish > 2.6 || (this.ghostD >= this.track && this.afterFinish > 1.3)) { this.end(true); return; }
+          const rollDone = this.isLive ? (this.afterFinish > 1.35) : (this.afterFinish > 2.6 || (this.ghostD >= this.track && this.afterFinish > 1.3));
+          if (rollDone) { this.end(true); return; }
+        }
+      }
+      if (this.isLive && this.onLiveState) {
+        this.liveSendAcc += dt;
+        if (this.liveSendAcc >= 0.055) {
+          this.liveSendAcc = 0;
+          this.onLiveState({
+            t: p.t, d: p.d, v: p.v, rpm: p.rpm,
+            nitro: p.nitroActive, spin: p.spinning || (!p.started && this.gas && p.rpmX > 0.55),
+            fin: p.finished,
+          });
         }
       }
       if (this.sguTimer > 0) this.sguTimer -= dt;
@@ -1104,19 +1183,22 @@ const RaceScene = (() => {
       this.drawRareTraffic(c, nowSec, pal.lights);
       const os = this.oppSpec, gs = s * 0.88;
       const gx = this.sx(this.ghostD) - os.length * gs;
+      const oppSpd = this.isLive ? this.liveState.v : this.ghost.speedAt(p.t);
       CarArt.draw(c, this.oppCar.code, gx, this.farY, gs, {
-        alpha: 0.72, rot: this.ghostD / os.wheelR, pitch: this.phase === 'race' && p.t < 1.5 ? 0.02 : 0,
-        blur: Math.min(1, this.ghost.speedAt(p.t) / 25),
+        alpha: this.isLive ? 1.0 : 0.72, rot: this.ghostD / os.wheelR, pitch: this.phase === 'race' && p.t < 1.5 ? 0.02 : 0,
+        blur: Math.min(1, oppSpd / 25),
         tuning: this.oppCar.tuning, lights: pal.lights, time: nowSec,
+        sirenFast: this.isLive && this.liveState.sguTimer > 0,
       });
       if (gx + os.length * gs > 0 && gx < W) {
         const tx = gx + os.length * gs / 2, ty = this.farY - CarArt.height(this.oppCar.code) * gs - 12;
         if (this.oppPlate) this.drawMiniPlate(c, this.oppPlate, tx, ty - 2);
         const ny = this.oppPlate ? ty - 22 : ty;
         c.font = '700 11px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
-        const tw = c.measureText(this.oppName).width + 12;
-        c.fillStyle = 'rgba(61,155,255,0.85)'; rr(c, tx - tw / 2, ny - 9, tw, 18, 9); c.fill();
-        c.fillStyle = '#fff'; c.fillText(this.oppName, tx, ny);
+        const lbl = this.isLive ? `🟢 ${this.oppName}` : this.oppName;
+        const tw = c.measureText(lbl).width + 12;
+        c.fillStyle = this.isLive ? 'rgba(34,197,94,0.88)' : 'rgba(61,155,255,0.85)'; rr(c, tx - tw / 2, ny - 9, tw, 18, 9); c.fill();
+        c.fillStyle = '#fff'; c.fillText(lbl, tx, ny);
       } else if (this.ghostD > this.camM) {
         const diff = this.ghostD - this.camM;
         c.fillStyle = COL.ghost; c.font = '800 12px Arial'; c.textAlign = 'right'; c.textBaseline = 'middle';

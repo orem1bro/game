@@ -34,3 +34,5 @@ MAX_LEVEL = 30
 REF_BONUS_CRYSTALS = 20
 DEV_USER_ID = 1  # пользователь для теста в обычном браузере (DEV_MODE)
 MATCH_TTL_SEC = 900
+DUEL_ROOM_CRYSTALS = 10
+DUEL_ROOM_TTL_SEC = 600

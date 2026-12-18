@@ -180,3 +180,23 @@ class OffroadSession(Base):
     payout: Mapped[int] = mapped_column(Integer, default=0)
     reason: Mapped[str] = mapped_column(String(32), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class DuelRoom(Base):
+    """Одноразовая онлайн-комната дуэли 1×1 в реальном времени (10 💎 платит создатель)."""
+    __tablename__ = "duel_rooms"
+
+    token: Mapped[str] = mapped_column(String(24), primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("users.telegram_id"), index=True)
+    guest_id: Mapped[int | None] = mapped_column(ForeignKey("users.telegram_id"), nullable=True, index=True)
+    distance: Mapped[int] = mapped_column(Integer, default=402)
+    env: Mapped[str] = mapped_column(String(24), default="city")
+    weather: Mapped[str] = mapped_column(String(16), default="clear")
+    tod: Mapped[str] = mapped_column(String(16), default="day")
+    cost_crystals: Mapped[int] = mapped_column(Integer, default=10)
+    refunded: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="waiting", index=True)
+    winner_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    host_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    guest_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

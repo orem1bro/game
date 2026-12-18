@@ -818,7 +818,7 @@
     TG.backButton(backToGarage);
   }
 
-  async function goMatch(duelGhostId = null) {
+  async function goMatch() {
     if (state.busy) return;
     const car = curCar();
     state.busy = true;
@@ -836,11 +836,7 @@
     TG.backButton(backToGarage);
     try {
       const req = { distance: state.distance };
-      if (duelGhostId && typeof duelGhostId === 'number') {
-        req.duel_ghost_id = duelGhostId;
-        state.env = ENVS[Math.floor(Math.random() * ENVS.length)].id;
-      }
-      const [m] = await Promise.all([API.findOpponent(req), sleep(duelGhostId ? 400 : 900)]);
+      const [m] = await Promise.all([API.findOpponent(req), sleep(900)]);
       state.match = m;
       renderMatch(m);
       TG.haptic('notify', 'success');
@@ -1246,6 +1242,7 @@
   }
 
   function fillResult(r, res, m) {
+    duelState.lastResultMode = false;
     const title = $('res-title');
     title.textContent = !res.finished ? 'СХОД' : (r.win ? (m.is_boss ? '👑 БОСС ПОВЕРЖЕН!' : 'ПОБЕДА!') : 'ПОРАЖЕНИЕ');
     title.className = r.win ? 'win' : 'lose';
@@ -1284,7 +1281,7 @@
     }
     $('res-pb').classList.toggle('hidden', !r.personal_best);
     state.lastGhostId = r.ghost_id || null;
-    $('btn-res-duel').classList.toggle('hidden', !r.ghost_id);
+    $('btn-res-duel').classList.remove('hidden');
   }
 
   function shareTelegramLink(url, text) {
@@ -1299,10 +1296,390 @@
     } else prompt('Скопируй ссылку:', txt);
   }
 
-  function shareDuel(ghostId) {
+  // ---------- Онлайн-дуэли 1×1 в реальном времени (WebSocket, 10 💎) ----------
+  const duelSetup = { distance: 402, env: 'city', weather: 'random', tod: 'random' };
+  const duelState = {
+    token: null, role: null, uid: null, room: null, ws: null,
+    pingTimer: null, myReady: false, racing: false, localRes: null, finished: false,
+    reconnecting: false, lastResultMode: false,
+  };
+
+  function duelRoomLink(token) {
     const bot = (state.user && state.user.bot_username) || 'ColodkaProductionRacebot';
-    const link = `https://t.me/${bot}?start=duel_${ghostId}`;
-    shareTelegramLink(link, '⚔️ Вызываю тебя на драг-дуэль! Обгони мой призрак в «Драг на районе»!');
+    return `https://t.me/${bot}?start=room_${token}`;
+  }
+
+  function closeDuelWs(clearToken = false) {
+    if (duelState.pingTimer) { clearInterval(duelState.pingTimer); duelState.pingTimer = null; }
+    if (duelState.ws) {
+      const old = duelState.ws;
+      duelState.ws = null;
+      old.onclose = null;
+      old.onerror = null;
+      old.onmessage = null;
+      try { old.close(); } catch (_) {}
+    }
+    if (clearToken) {
+      duelState.token = null;
+      duelState.room = null;
+      duelState.role = null;
+      duelState.myReady = false;
+      duelState.racing = false;
+      duelState.localRes = null;
+      duelState.finished = false;
+      duelState.reconnecting = false;
+    }
+  }
+
+  function openDuelSetupModal() {
+    document.querySelectorAll('#dl-setup-dist .setup-opt').forEach((b) =>
+      b.classList.toggle('active', Number(b.dataset.dist) === duelSetup.distance));
+    document.querySelectorAll('#dl-setup-env .setup-opt').forEach((b) =>
+      b.classList.toggle('active', b.dataset.env === duelSetup.env));
+    document.querySelectorAll('#dl-setup-weather .setup-opt').forEach((b) =>
+      b.classList.toggle('active', b.dataset.w === duelSetup.weather));
+    document.querySelectorAll('#dl-setup-tod .setup-opt').forEach((b) =>
+      b.classList.toggle('active', b.dataset.tod === duelSetup.tod));
+    $('duel-setup-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+
+  async function createDuelRoom() {
+    if (state.busy) return;
+    const car = curCar();
+    state.busy = true;
+    try {
+      if (car && car.owned && car.id !== state.user.selected_car_id) {
+        applyGarage(await API.selectCar(car.id));
+      }
+      const r = await API.duelCreate(duelSetup);
+      if (r.user) { state.user = r.user; renderUser(); }
+      $('duel-setup-modal').classList.add('hidden');
+      TG.haptic('notify', 'success');
+      enterDuelRoom(r.token, r.room, 'host');
+    } catch (e) {
+      toast(e.message, 3500);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function enterDuelRoom(token, initialRoom = null, initialRole = null) {
+    closeDuelWs(true);
+    EngineAudio.ensure();
+    duelState.token = token;
+    duelState.room = initialRoom;
+    duelState.role = initialRole;
+    duelState.uid = state.user ? state.user.telegram_id : null;
+    duelState.lastResultMode = false;
+    show('duel-lobby');
+    TG.backButton(leaveDuelRoom);
+    if (initialRoom) renderDuelLobby();
+    connectDuelWs(token);
+  }
+
+  function connectDuelWs(token) {
+    closeDuelWs(false);
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const url = `${proto}${location.host}/ws/duel/${encodeURIComponent(token)}`;
+    const ws = new WebSocket(url);
+    duelState.ws = ws;
+    if ($('dl-live-pill')) $('dl-live-pill').textContent = '🟡 Подключение…';
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: 'auth', init_data: TG.initData || '' }));
+      duelState.pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+        }
+      }, 12000);
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (_) { return; }
+      const t = msg.type;
+      if (t === 'pong') return;
+      if (t === 'joined') {
+        duelState.role = msg.role;
+        duelState.uid = msg.uid;
+        duelState.room = msg.room;
+        duelState.reconnecting = false;
+        if ($('dl-live-pill')) $('dl-live-pill').textContent = '🟢 LIVE 1×1';
+        renderDuelLobby();
+      } else if (t === 'lobby') {
+        duelState.room = msg.room;
+        const me = duelState.role === 'host' ? msg.room.host : msg.room.guest;
+        duelState.myReady = Boolean(me && me.ready);
+        renderDuelLobby();
+      } else if (t === 'start') {
+        startLiveDuelRace(msg);
+      } else if (t === 'opp_state') {
+        if (race) race.pushOppState(msg);
+      } else if (t === 'opp_sgu') {
+        if (race) race.pushOppSgu();
+      } else if (t === 'opp_finished') {
+        if (race) race.pushOppFinished(msg.finish_time);
+      } else if (t === 'opp_dc') {
+        toast(`⚠️ Соперник потерял связь (ждём ${msg.grace_sec || 8} с)…`, 3500);
+      } else if (t === 'opp_reconnected') {
+        toast('🟢 Соперник переподключился!', 2000);
+      } else if (t === 'result') {
+        showLiveDuelResult(msg);
+      } else if (t === 'cancelled') {
+        closeDuelWs(true);
+        if (race) race.stop();
+        toast(msg.message || 'Комната закрыта', 4200);
+        API.garage().then(applyGarage).catch(() => {});
+        backToGarage();
+      } else if (t === 'error') {
+        closeDuelWs(true);
+        if (race) race.stop();
+        toast(msg.message || 'Ошибка онлайн-дуэли', 4200);
+        backToGarage();
+      }
+    };
+
+    ws.onclose = () => {
+      if (duelState.pingTimer) { clearInterval(duelState.pingTimer); duelState.pingTimer = null; }
+      if (duelState.ws !== ws) return;
+      duelState.ws = null;
+      if (duelState.token && !duelState.finished && (duelState.racing || state.screen === 'duel-lobby')) {
+        if ($('dl-live-pill')) $('dl-live-pill').textContent = '🟠 Переподключение…';
+        if (!duelState.reconnecting) {
+          duelState.reconnecting = true;
+          const tok = duelState.token;
+          setTimeout(() => {
+            if (duelState.token === tok && !duelState.finished && !duelState.ws) {
+              connectDuelWs(tok);
+            }
+          }, 1200);
+        }
+      }
+    };
+  }
+
+  function renderDuelLobby() {
+    const r = duelState.room;
+    if (!r) return;
+    const fmtD = r.distance >= 4000 ? '4 км' : `${r.distance || 402} м`;
+    $('dl-meta').textContent = `🏁 ${fmtD} · ${ENV_LABELS[r.env] || r.env} · ${TOD_LABELS[r.tod] || ''} · ${WEATHER_LABELS[r.weather] || ''}`;
+
+    const h = r.host;
+    if (h) {
+      setAvatar($('dl-host-avatar'), h.photo_url, h.name);
+      $('dl-host-name').textContent = h.name + (h.username ? ` @${h.username}` : '') + (duelState.role === 'host' ? ' (Ты)' : '');
+      $('dl-host-rating').textContent = `🏆 ${h.rating} · ${h.car ? h.car.power : 0} л.с.`;
+      $('dl-host-carname').textContent = h.car ? h.car.name : '—';
+      const hp = $('dl-host-plate'); hp.innerHTML = '';
+      if (h.plate) hp.append(renderPlateEl(h.plate, true));
+      const hr = $('dl-host-ready');
+      hr.textContent = h.ready ? '✅ ГОТОВ!' : (h.connected ? '⏳ Не готов' : '🟠 Переподключение…');
+      hr.className = 'dl-ready-badge' + (h.ready ? ' ok' : '');
+    }
+
+    const g = r.guest;
+    $('dl-guest-wait').classList.toggle('hidden', Boolean(g));
+    $('dl-guest-info').classList.toggle('hidden', !g);
+    if (g) {
+      setAvatar($('dl-guest-avatar'), g.photo_url, g.name);
+      $('dl-guest-name').textContent = g.name + (g.username ? ` @${g.username}` : '') + (duelState.role === 'guest' ? ' (Ты)' : '');
+      $('dl-guest-rating').textContent = `🏆 ${g.rating} · ${g.car ? g.car.power : 0} л.с.`;
+      $('dl-guest-carname').textContent = g.car ? g.car.name : '—';
+      const gp = $('dl-guest-plate'); gp.innerHTML = '';
+      if (g.plate) gp.append(renderPlateEl(g.plate, true));
+      const gr = $('dl-guest-ready');
+      gr.textContent = g.ready ? '✅ ГОТОВ!' : (g.connected ? '⏳ Не готов' : '🟠 Переподключение…');
+      gr.className = 'dl-ready-badge' + (g.ready ? ' ok' : '');
+    }
+
+    const isHost = duelState.role === 'host';
+    $('dl-share-row').classList.toggle('hidden', !isHost || Boolean(g));
+    $('btn-dl-leave').textContent = isHost ? 'Выйти (+10 💎)' : 'Выйти';
+    const rBtn = $('btn-dl-ready');
+    rBtn.disabled = !g;
+    rBtn.textContent = !g ? 'Ждём соперника…' : (duelState.myReady ? '⏳ Отменить готовность' : '✅ ГОТОВ!');
+    rBtn.className = duelState.myReady ? 'btn secondary' : 'btn primary';
+
+    requestAnimationFrame(() => {
+      const lights = TOD_LIGHTS[r.tod] || 0;
+      if (h && h.car) {
+        const { ctx, w, h: ch } = fitCanvas($('dl-host-car'));
+        drawCarCentered(ctx, h.car.code, w, ch, 0.7, 0.78, 0.92, { tuning: h.car.tuning, lights });
+      }
+      if (g && g.car) {
+        const { ctx, w, h: ch } = fitCanvas($('dl-guest-car'));
+        drawCarCentered(ctx, g.car.code, w, ch, 0.7, 0.78, 0.92, { tuning: g.car.tuning, lights });
+      }
+    });
+  }
+
+  function toggleDuelReady() {
+    if (!duelState.ws || duelState.ws.readyState !== WebSocket.OPEN) return;
+    if (!duelState.room || !duelState.room.guest) return;
+    duelState.myReady = !duelState.myReady;
+    duelState.ws.send(JSON.stringify({ type: 'ready', ready: duelState.myReady }));
+    TG.haptic('select');
+    renderDuelLobby();
+  }
+
+  async function leaveDuelRoom() {
+    if (state.busy) return;
+    const tok = duelState.token;
+    const isHost = duelState.role === 'host';
+    if (!tok) { backToGarage(); return; }
+    if (duelState.racing) {
+      if (duelState.ws && duelState.ws.readyState === WebSocket.OPEN) {
+        duelState.ws.send(JSON.stringify({ type: 'leave' }));
+      }
+      closeDuelWs(true);
+      backToGarage();
+      return;
+    }
+    state.busy = true;
+    try {
+      const r = await API.duelCancel(tok);
+      if (r && r.user) { state.user = r.user; renderUser(); }
+      if (isHost && r && r.crystals_refunded > 0) {
+        toast(`💎 Возвращено ${r.crystals_refunded} 💎 — ссылка на дуэль отключена!`, 4200);
+      } else {
+        toast('Вы вышли из комнаты. Одноразовая ссылка отключена.', 3200);
+      }
+    } catch (_) {
+      toast('Комната закрыта', 2400);
+    } finally {
+      state.busy = false;
+      closeDuelWs(true);
+      backToGarage();
+    }
+  }
+
+  function startLiveDuelRace(msg) {
+    duelState.racing = true;
+    duelState.finished = false;
+    duelState.localRes = null;
+    TG.backButton(null);
+    show('race');
+    const me = duelState.role === 'host' ? msg.host : msg.guest;
+    const opp = duelState.role === 'host' ? msg.guest : msg.host;
+    if (!race) {
+      race = new RaceScene($('race-canvas'), {
+        gas: $('btn-gas'), up: $('btn-gear-up'), down: $('btn-gear-down'),
+        nitro: $('btn-nitro'), sgu: $('btn-sgu'),
+      });
+    }
+    const sendFinish = (res) => {
+      duelState.localRes = res;
+      if (duelState.ws && duelState.ws.readyState === WebSocket.OPEN) {
+        duelState.ws.send(JSON.stringify({
+          type: 'finish',
+          finished: Boolean(res.finished),
+          finish_time: res.finishTime,
+          telemetry: res.telemetry,
+          trap_kmh: res.trapKmh || 0,
+          perfect_shifts: res.perfectShifts || 0,
+          launch: res.launch || null,
+        }));
+      }
+    };
+    race.start({
+      live: true,
+      car: me.car,
+      oppCar: opp.car,
+      oppName: opp.name,
+      myPlate: me.plate,
+      oppPlate: opp.plate,
+      env: msg.env || 'city',
+      tod: msg.tod || 'day',
+      distance: msg.distance || 402,
+      weather: msg.weather || 'clear',
+      onLiveState: (st) => {
+        if (duelState.ws && duelState.ws.readyState === WebSocket.OPEN) {
+          duelState.ws.send(JSON.stringify({ type: 'state', ...st }));
+        }
+      },
+      onLiveSgu: () => {
+        if (duelState.ws && duelState.ws.readyState === WebSocket.OPEN) {
+          duelState.ws.send(JSON.stringify({ type: 'sgu' }));
+        }
+      },
+      onLocalFinish: (res) => {
+        sendFinish(res);
+      },
+    }, (res) => {
+      if (!duelState.localRes) sendFinish(res);
+      if (!duelState.finished) {
+        // Ждём финиша соперника — показываем предварительный экран
+        duelState.lastResultMode = true;
+        const title = $('res-title');
+        title.textContent = '🏁 ФИНИШ!';
+        title.className = 'win';
+        $('res-sub').textContent = 'Ждём финиша соперника в реальном времени…';
+        $('res-my-time').textContent = res.finishTime ? res.finishTime.toFixed(3) : '—';
+        $('res-opp-name').textContent = opp.name;
+        $('res-opp-time').textContent = 'едет…';
+        $('res-trap').textContent = res.finished ? `${Math.round(res.trapKmh)} км/ч` : '—';
+        $('res-perfect').textContent = res.perfectShifts || 0;
+        $('res-launch').textContent = LAUNCH_TXT[res.launch] || '—';
+        $('res-streak').textContent = '—';
+        if ($('res-xp')) $('res-xp').textContent = '0 XP';
+        $('res-money').textContent = 'На интерес';
+        if ($('res-crystals')) $('res-crystals').classList.add('hidden');
+        const rd = $('res-rating'); rd.textContent = '0 🏆'; rd.className = 'reward rating';
+        if ($('res-lvlup')) $('res-lvlup').classList.add('hidden');
+        $('res-pb').classList.add('hidden');
+        $('btn-res-duel').classList.add('hidden');
+        $('btn-again').textContent = '⚔️ Новая дуэль';
+        show('result');
+      }
+    });
+  }
+
+  function showLiveDuelResult(msg) {
+    duelState.finished = true;
+    duelState.racing = false;
+    duelState.lastResultMode = true;
+    if (race) race.stop();
+    const isHost = duelState.role === 'host';
+    const me = isHost ? msg.host : msg.guest;
+    const opp = isHost ? msg.guest : msg.host;
+    const iWon = msg.winner_id != null && msg.winner_id === me.id;
+    const isTie = msg.winner_id == null;
+
+    const title = $('res-title');
+    title.textContent = isTie ? '🤝 НИЧЬЯ!' : (iWon ? '⚔️ ПОБЕДА!' : 'ПОРАЖЕНИЕ');
+    title.className = (iWon || isTie) ? 'win' : 'lose';
+
+    let sub = 'Онлайн-дуэль на интерес · без износа и кубков';
+    if (me.finish_time && opp.finish_time) {
+      const diff = Math.abs(me.finish_time - opp.finish_time).toFixed(3);
+      sub = iWon ? `Ты обогнал ${opp.name} на ${diff} с! · без износа и кубков`
+        : (isTie ? 'Абсолютная ничья! · без износа и кубков' : `${opp.name} опередил на ${diff} с · без износа и кубков`);
+    } else if (iWon && opp.error) {
+      sub = `Техпобеда (${opp.name}: ${opp.error}) · без износа и кубков`;
+    } else if (!iWon && me.error) {
+      sub = `Сход (${me.error}) · без износа и кубков`;
+    }
+    $('res-sub').textContent = sub;
+    $('res-my-time').textContent = me.finish_time != null ? me.finish_time.toFixed(3) : (me.tech_win ? 'Техпобеда' : 'Сход');
+    $('res-opp-name').textContent = opp.name;
+    $('res-opp-time').textContent = opp.finish_time != null ? opp.finish_time.toFixed(3) : (opp.tech_win ? 'Техпобеда' : 'Сход');
+    const lr = duelState.localRes;
+    $('res-trap').textContent = me.trap_kmh ? `${Math.round(me.trap_kmh)} км/ч` : (lr && lr.trapKmh ? `${Math.round(lr.trapKmh)} км/ч` : '—');
+    $('res-perfect').textContent = me.perfect_shifts != null ? me.perfect_shifts : (lr ? lr.perfectShifts : 0);
+    $('res-launch').textContent = LAUNCH_TXT[me.launch || (lr && lr.launch)] || '—';
+    $('res-streak').textContent = '— (дуэль)';
+    if ($('res-xp')) $('res-xp').textContent = '0 XP';
+    $('res-money').textContent = 'На интерес';
+    if ($('res-crystals')) $('res-crystals').classList.add('hidden');
+    const rd = $('res-rating'); rd.textContent = '0 🏆'; rd.className = 'reward rating';
+    if ($('res-lvlup')) $('res-lvlup').classList.add('hidden');
+    $('res-pb').classList.add('hidden');
+    $('btn-res-duel').classList.add('hidden');
+    $('btn-again').textContent = '⚔️ Новая дуэль';
+    TG.haptic('notify', iWon ? 'success' : 'error');
+    closeDuelWs(true);
+    show('result');
   }
 
   // ---------- топ ----------
@@ -2569,7 +2946,7 @@
         $('list-plate-price').value = listingCur === 'crystals' ? '15' : '5000';
       };
     });
-    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'xp-booster-modal', 'repair-modal', 'wheel-modal', 'offroad-setup-modal', 'offroad-result-modal'].forEach((id) => {
+    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'xp-booster-modal', 'repair-modal', 'wheel-modal', 'offroad-setup-modal', 'offroad-result-modal', 'duel-setup-modal'].forEach((id) => {
       const m = $(id);
       if (m) m.onclick = (e) => { if (e.target === m && !wheelSpinning) m.classList.add('hidden'); };
     });
@@ -2596,7 +2973,8 @@
     $('btn-start-race').onclick = startRace;
     $('btn-to-garage').onclick = backToGarage;
     $('btn-again').onclick = () => {
-      if (state.match && state.match.is_boss) { show('garage'); openBossesModal(); }
+      if (duelState.lastResultMode) { duelState.lastResultMode = false; show('garage'); openDuelSetupModal(); }
+      else if (state.match && state.match.is_boss) { show('garage'); openBossesModal(); }
       else openRaceSetup();
     };
     if ($('btn-plate-box')) $('btn-plate-box').onclick = () => { TG.haptic('select'); show('plates'); };
@@ -2645,10 +3023,50 @@
       const target = (state.user.plate && owned.includes(state.user.plate)) ? state.user.plate : owned[0];
       openListPlateModal(target);
     };
-    if ($('btn-res-duel')) $('btn-res-duel').onclick = () => { if (state.lastGhostId) shareDuel(state.lastGhostId); };
-    if ($('btn-duel-profile')) $('btn-duel-profile').onclick = async () => {
-      try { const d = await API.myDuelGhost(); shareDuel(d.ghost_id); } catch (e) { toast(e.message); }
+    if ($('btn-res-duel')) $('btn-res-duel').onclick = openDuelSetupModal;
+    if ($('btn-duel-profile')) $('btn-duel-profile').onclick = openDuelSetupModal;
+    if ($('duel-setup-close')) $('duel-setup-close').onclick = () => $('duel-setup-modal').classList.add('hidden');
+    if ($('btn-dl-create')) $('btn-dl-create').onclick = createDuelRoom;
+    if ($('btn-dl-ready')) $('btn-dl-ready').onclick = toggleDuelReady;
+    if ($('btn-dl-leave')) $('btn-dl-leave').onclick = leaveDuelRoom;
+    if ($('btn-dl-share')) $('btn-dl-share').onclick = () => {
+      if (!duelState.token) return;
+      const r = duelState.room || duelSetup;
+      const fmtD = r.distance >= 4000 ? '4 км' : `${r.distance || 402} м`;
+      shareTelegramLink(duelRoomLink(duelState.token), `⚔️ Залетай на живую онлайн-дуэль 1×1 (${fmtD}) в «Драг на районе»! Одноразовая ссылка:`);
     };
+    if ($('btn-dl-copy')) $('btn-dl-copy').onclick = () => {
+      if (!duelState.token) return;
+      copyText(duelRoomLink(duelState.token), 'Одноразовая ссылка на дуэль скопирована!');
+    };
+    document.querySelectorAll('#dl-setup-dist .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        duelSetup.distance = Number(btn.dataset.dist);
+        document.querySelectorAll('#dl-setup-dist .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select');
+      };
+    });
+    document.querySelectorAll('#dl-setup-env .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        duelSetup.env = btn.dataset.env;
+        document.querySelectorAll('#dl-setup-env .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select');
+      };
+    });
+    document.querySelectorAll('#dl-setup-weather .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        duelSetup.weather = btn.dataset.w;
+        document.querySelectorAll('#dl-setup-weather .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select');
+      };
+    });
+    document.querySelectorAll('#dl-setup-tod .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        duelSetup.tod = btn.dataset.tod;
+        document.querySelectorAll('#dl-setup-tod .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select');
+      };
+    });
     const getRefLink = () => `https://t.me/${(state.user && state.user.bot_username) || 'ColodkaProductionRacebot'}?start=ref_${state.user ? state.user.telegram_id : 0}`;
     if ($('btn-ref-share')) $('btn-ref-share').onclick = () => shareTelegramLink(getRefLink(), '🚗 Гоняйся на Жигулях, Приоре и КАМАЗе в «Драг на районе»! Заходи по моей ссылке и получи +5 💎 и +1 000 ₽!');
     if ($('btn-ref-copy')) $('btn-ref-copy').onclick = () => copyText(getRefLink(), 'Реферальная ссылка скопирована!');
@@ -2738,19 +3156,19 @@
 
     const qs = new URLSearchParams(window.location.search);
     const tgStart = (TG.wa && TG.wa.initDataUnsafe && TG.wa.initDataUnsafe.start_param) || '';
-    const startParam = tgStart || (qs.get('duel') ? `duel_${qs.get('duel')}` : (qs.get('ref') ? `ref_${qs.get('ref')}` : ''));
+    const startParam = tgStart || (qs.get('room') ? `room_${qs.get('room')}` : (qs.get('ref') ? `ref_${qs.get('ref')}` : ''));
 
-    let duelId = null;
+    let duelRoomToken = qs.get('room') || null;
     try {
       const authRes = await API.auth(startParam);
       if (authRes.ref_awarded) toast('🎁 Бонус по приглашению: +5 💎 и +1 000 ₽!', 4000);
-      if (authRes.duel_ghost_id) duelId = authRes.duel_ghost_id;
+      if (authRes.duel_room_token) duelRoomToken = authRes.duel_room_token;
       applyGarage(await API.garage());
     } catch (e) {
       toast('Нет связи с сервером: ' + e.message, 6000);
     }
     show('garage');
-    if (duelId) goMatch(duelId);
+    if (duelRoomToken) enterDuelRoom(duelRoomToken);
     // Фоновая авто-синхронизация с сервером/админкой каждые 15 сек + при возврате в окно
     setInterval(syncGarage, 15000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) syncGarage(); });

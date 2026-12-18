@@ -9,7 +9,7 @@ from sqlalchemy import func, inspect, select, text
 
 from .database import Base, SessionLocal, engine
 from .game_logic import ADMIN_ONLY_CAR_CODES, bot_run
-from .models import Car, RaceGhost, User, UserCar
+from .models import Car, DuelRoom, RaceGhost, User, UserCar
 
 CARS = [
     # --- Класс D (Уровни 1–7) ---

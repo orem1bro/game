@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=36">
+  <link rel="stylesheet" href="css/style.css?v=37">
 </head>
 <body>
 <div id="app">
@@ -283,7 +283,7 @@
           <button class="btn secondary sm" id="btn-ref-share">📨 Пригласить (+20 💎)</button>
           <button class="btn secondary sm" id="btn-ref-copy">📋 Ссылка</button>
         </div>
-        <button class="btn primary sm full" id="btn-duel-profile">⚔️ Вызвать друга на дуэль</button>
+        <button class="btn primary sm full" id="btn-duel-profile">⚔️ Онлайн-дуэль с другом · 10 💎</button>
       </div>
 
       <h3 class="section-title">Мои машины</h3>
@@ -362,6 +362,56 @@
     </div>
   </section>
 
+  <!-- ===== ОНЛАЙН-ДУЭЛЬ: ЛОББИ В РЕАЛЬНОМ ВРЕМЕНИ ===== -->
+  <section id="screen-duel-lobby" class="screen">
+    <div class="duel-lobby">
+      <div class="duel-lobby-head">
+        <span class="duel-live-pill" id="dl-live-pill">🟢 LIVE 1×1</span>
+        <span class="duel-meta" id="dl-meta">🏁 402 м</span>
+      </div>
+      <div class="duel-lobby-body">
+        <div class="vs-card me" id="dl-host-card">
+          <div class="avatar" id="dl-host-avatar"></div>
+          <div class="vs-name" id="dl-host-name">...</div>
+          <div class="vs-rating" id="dl-host-rating">🏆 0</div>
+          <div class="vs-plate" id="dl-host-plate"></div>
+          <canvas class="vs-car" id="dl-host-car"></canvas>
+          <div class="vs-carname" id="dl-host-carname">...</div>
+          <div class="dl-ready-badge" id="dl-host-ready">⏳ Не готов</div>
+        </div>
+
+        <div class="vs-label">⚔️ LIVE ⚔️</div>
+
+        <div class="vs-card opp" id="dl-guest-card">
+          <div id="dl-guest-wait" class="dl-guest-wait">
+            <div class="spinner sm"></div>
+            <b>Ждём друга по ссылке…</b>
+            <span>Ссылка одноразовая · 10 💎 вернутся при выходе</span>
+          </div>
+          <div id="dl-guest-info" class="dl-guest-info hidden">
+            <div class="avatar" id="dl-guest-avatar"></div>
+            <div class="vs-name" id="dl-guest-name">...</div>
+            <div class="vs-rating" id="dl-guest-rating">🏆 0</div>
+            <div class="vs-plate" id="dl-guest-plate"></div>
+            <canvas class="vs-car" id="dl-guest-car"></canvas>
+            <div class="vs-carname" id="dl-guest-carname">...</div>
+            <div class="dl-ready-badge" id="dl-guest-ready">⏳ Не готов</div>
+          </div>
+        </div>
+
+        <div class="btn-row" id="dl-share-row">
+          <button class="btn primary sm" id="btn-dl-share">📨 Отправить другу</button>
+          <button class="btn secondary sm" id="btn-dl-copy">📋 Ссылка</button>
+        </div>
+        <div class="dl-note" id="dl-note">На интерес · без ставок, износа и кубков</div>
+      </div>
+      <div class="actions">
+        <button class="btn secondary" id="btn-dl-leave">Выйти (+10 💎)</button>
+        <button class="btn primary" id="btn-dl-ready" disabled>✅ ГОТОВ</button>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== ЗАЕЗД ===== -->
   <section id="screen-race" class="screen">
     <canvas id="race-canvas"></canvas>
@@ -424,7 +474,7 @@
       </div>
       <div class="res-pb hidden" id="res-lvlup">⭐ НОВЫЙ УРОВЕНЬ!</div>
       <div class="res-pb hidden" id="res-pb">🔥 Личный рекорд!</div>
-      <button class="btn secondary sm full hidden" id="btn-res-duel">⚔️ Вызвать друга на этот заезд</button>
+      <button class="btn secondary sm full hidden" id="btn-res-duel">⚔️ Онлайн-дуэль с другом · 10 💎</button>
       <div class="actions">
         <button class="btn secondary" id="btn-to-garage">В гараж</button>
         <button class="btn primary" id="btn-again">Ещё заезд</button>
@@ -730,6 +780,56 @@
   </div>
 </div>
 
+<!-- Модалка настройки онлайн-дуэли 1×1 -->
+<div id="duel-setup-modal" class="modal hidden">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>⚔️ Онлайн-дуэль 1×1</h3>
+      <button class="modal-close" id="duel-setup-close">✕</button>
+    </div>
+    <p class="muted-sm">Заезд в реальном времени по одноразовой ссылке · на интерес (без ставок, износа и кубков). При выходе до старта 10 💎 вернутся.</p>
+    <div class="setup-group">
+      <div class="setup-label">Дистанция</div>
+      <div class="setup-opts three" id="dl-setup-dist">
+        <button class="setup-opt active" data-dist="402"><b>402 м</b><span>1/4 мили</span></button>
+        <button class="setup-opt" data-dist="800"><b>800 м</b><span>1/2 мили</span></button>
+        <button class="setup-opt" data-dist="4000"><b>4 км</b><span>Марафон</span></button>
+      </div>
+    </div>
+    <div class="setup-group">
+      <div class="setup-label">Локация</div>
+      <div class="setup-opts maps" id="dl-setup-env">
+        <button class="setup-opt active" data-env="city"><b>🏢</b><span>Район</span></button>
+        <button class="setup-opt" data-env="industrial"><b>🏭</b><span>Промзона</span></button>
+        <button class="setup-opt" data-env="highway"><b>🌲</b><span>Трасса</span></button>
+        <button class="setup-opt" data-env="bridge"><b>🌉</b><span>Мост</span></button>
+        <button class="setup-opt" data-env="airport"><b>✈️</b><span>Аэродром</span></button>
+        <button class="setup-opt" data-env="village"><b>🏡</b><span>Деревня</span></button>
+        <button class="setup-opt" data-env="moscow"><b>🏙️</b><span>Сити</span></button>
+      </div>
+    </div>
+    <div class="setup-group">
+      <div class="setup-label">Погода</div>
+      <div class="setup-opts four" id="dl-setup-weather">
+        <button class="setup-opt active" data-w="random"><b>🎲</b><span>Авто</span></button>
+        <button class="setup-opt" data-w="clear"><b>☀️</b><span>Ясно</span></button>
+        <button class="setup-opt" data-w="rain"><b>🌧️</b><span>Дождь</span></button>
+        <button class="setup-opt" data-w="snow"><b>❄️</b><span>Снег</span></button>
+      </div>
+    </div>
+    <div class="setup-group">
+      <div class="setup-label">Время суток</div>
+      <div class="setup-opts four" id="dl-setup-tod">
+        <button class="setup-opt active" data-tod="random"><b>🎲</b><span>Авто</span></button>
+        <button class="setup-opt" data-tod="day"><b>☀️</b><span>День</span></button>
+        <button class="setup-opt" data-tod="sunset"><b>🌇</b><span>Закат</span></button>
+        <button class="setup-opt" data-tod="night"><b>🌙</b><span>Ночь</span></button>
+      </div>
+    </div>
+    <button class="btn primary full" id="btn-dl-create">⚔️ Создать комнату · 10 💎</button>
+  </div>
+</div>
+
 <div id="rotate-overlay" class="rotate-overlay">
   <div class="rotate-card">
     <div class="rotate-ico">📱</div>
@@ -741,13 +841,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=22"></script>
-<script src="js/api.js?v=37"></script>
+<script src="js/api.js?v=38"></script>
 <script src="js/physics.js?v=41"></script>
 <script src="js/cars.js?v=37"></script>
 <script src="js/audio.js?v=33"></script>
-<script src="js/race.js?v=36"></script>
+<script src="js/race.js?v=37"></script>
 <script src="js/chase.js?v=23"></script>
 <script src="js/offroad.js?v=41"></script>
-<script src="js/app.js?v=42"></script>
+<script src="js/app.js?v=43"></script>
 </body>
 </html>

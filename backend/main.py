@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from .api import router as api_router
 from .bot import run_bot
 from .config import BOT_TOKEN, FRONTEND_DIR, HOST, PORT, RUN_BOT
+from .duels import hub as duel_hub
+from .duels import router as duel_router
 from .seed import init_db
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -19,8 +21,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await duel_hub.recover_stale_rooms()
+    duel_hub.start_background()
     bot_task = asyncio.create_task(run_bot()) if (BOT_TOKEN and RUN_BOT) else None
     yield
+    await duel_hub.stop_background()
     if bot_task:
         bot_task.cancel()
         with suppress(asyncio.CancelledError):
@@ -29,6 +34,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Drag na Rayone TMA", lifespan=lifespan)
 app.include_router(api_router)
+app.include_router(duel_router)
 
 
 @app.get("/health")
