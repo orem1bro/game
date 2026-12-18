@@ -33,4 +33,4 @@ MAX_OWNED_PLATES = 3
 MAX_LEVEL = 30
 REF_BONUS_CRYSTALS = 20
 DEV_USER_ID = 1  # пользователь для теста в обычном браузере (DEV_MODE)
-MATCH_TTL_SEC = 600
+MATCH_TTL_SEC = 900

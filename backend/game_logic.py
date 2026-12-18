@@ -13,7 +13,7 @@ DRIVER = 80
 EFF = 0.85
 ROLL = 0.012
 TRACK = 402.336          # 1/4 мили
-TRACKS = {402: 402.336, 800: 804.672}
+TRACKS = {402: 402.336, 800: 804.672, 4000: 4000.0}
 WEATHER_GRIP = {"clear": 1.0, "rain": 0.92, "snow": 0.85}
 NITRO_SPECS = {
     0: (0.0, 1.0),
@@ -187,10 +187,12 @@ class CarSim:
 
 
 def simulate(car: dict, launch_x: float, shift_x: float, noise: float = 0.0,
-             rng: random.Random | None = None, max_time: float = 110.0,
+             rng: random.Random | None = None, max_time: float | None = None,
              distance: int = 402, weather: str = "clear", use_nitro: bool = False):
     """Заезд бота/симуляция. Возвращает (finish_time, telemetry)."""
     rng = rng or random.Random()
+    if max_time is None:
+        max_time = 650.0 if distance >= 4000 else 110.0
     s = CarSim(car, distance=distance, weather=weather)
     s.rpm = max(s.idle, min(1.0, launch_x) * s.max_rpm)
     s.launch_now()
@@ -618,6 +620,8 @@ def car_repair_cost(car_price: int, min_rating: int = 0, code: str = "", price_c
 
 def tuning_price_mult(car_price: int, min_rating: int = 0, code: str = "", price_crystals: int = 0) -> float:
     """Множитель цены тюнинга пропорционально стоимости авто (или рейтингу/кристаллам эксклюзива)."""
+    if code == "stels_pilot":
+        return 1.0
     virt = ADMIN_CAR_VIRTUAL_PRICE.get(code, 0) if code else 0
     cryst_val = min(4_500_000, price_crystals * 2200) if price_crystals > 0 else 0
     excl_val = min(4_500_000, max(450_000, (min_rating - 2000) * 320)) if min_rating > 0 else 0
@@ -640,7 +644,9 @@ def car_coin_bonus(car_price: int, min_rating: int = 0, code: str = "", price_cr
             return 0.55
         if price_crystals >= 1000:
             return 0.40
-        return 0.25
+        if price_crystals >= 500:
+            return 0.25
+        return 0.08
     if min_rating > 0:
         if min_rating >= 14000:
             return 0.55  # Bugatti Chiron: +55%
@@ -895,7 +901,8 @@ def validate_telemetry(car: dict, finish_time: float, telemetry: list,
                        distance: int = 402, weather: str = "clear") -> str | None:
     """Возвращает текст ошибки или None, если заезд правдоподобен."""
     track = TRACKS.get(distance, TRACK)
-    if not isinstance(telemetry, list) or not (10 <= len(telemetry) <= 6000):
+    max_pts = 15000 if distance >= 4000 else 6000
+    if not isinstance(telemetry, list) or not (10 <= len(telemetry) <= max_pts):
         return "некорректная длина телеметрии"
     prev_t, prev_d = -1, -1.0
     for p in telemetry:
@@ -985,14 +992,16 @@ def level_multiplier(level: int) -> float:
 def race_xp(win: bool, car_class: str, perfect_shifts: int = 0, distance: int = 402) -> int:
     mult = CLASS_MULT.get(car_class, 1.0)
     if not win:
-        return int(20 * mult)
-    base = 65 + (25 if distance >= 800 else 0) + min(5, perfect_shifts) * 8
+        return int((35 if distance >= 4000 else 20) * mult)
+    dist_xp = 75 if distance >= 4000 else (25 if distance >= 800 else 0)
+    base = 65 + dist_xp + min(5, perfect_shifts) * 8
     return int(base * mult)
 
 
 def race_reward(win: bool, car_class: str, my_time: float, opp_time: float,
                 win_streak: int = 0, distance: int = 402, level: int = 1, coin_bonus: float = 0.0) -> int:
-    mult = CLASS_MULT.get(car_class, 1.0) * (1.35 if distance >= 800 else 1.0) * level_multiplier(level) * (1.0 + max(0.0, coin_bonus))
+    dist_mult = 2.25 if distance >= 4000 else (1.35 if distance >= 800 else 1.0)
+    mult = CLASS_MULT.get(car_class, 1.0) * dist_mult * level_multiplier(level) * (1.0 + max(0.0, coin_bonus))
     if not win:
         return int(100 * mult)
     margin_bonus = min(300, int(max(0.0, opp_time - my_time) * 100))
@@ -1155,6 +1164,7 @@ ACHIEVEMENTS = [
     {"id": "snow_win", "icon": "❄️", "title": "Зимний дрифтер", "desc": "Выиграй заезд в снегопад", "reward": 1, "tier": "common"},
     {"id": "swap_master", "icon": "🔁", "title": "Франкенштейн", "desc": "Сделай первый свап двигателя между машинами", "reward": 1, "tier": "common"},
     {"id": "dist_800_win", "icon": "🛣️", "title": "Король полмили", "desc": "Победи в заезде на 800 метров", "reward": 1, "tier": "common"},
+    {"id": "dist_4000_win", "icon": "🛤️", "title": "Марафонец 4 км", "desc": "Победи в заезде на 4 000 метров", "reward": 2, "tier": "rare"},
     {"id": "streak_5", "icon": "🔥", "title": "Горячая серия", "desc": "Выиграй 5 заездов подряд", "reward": 2, "tier": "rare"},
     {"id": "photo_finish", "icon": "📸", "title": "Фотофиниш!", "desc": "Выиграй с отрывом меньше 0.05 секунды", "reward": 2, "tier": "rare"},
     {"id": "speed_300", "icon": "💨", "title": "Клуб 300+", "desc": "Пересеки финиш на скорости 300+ км/ч", "reward": 2, "tier": "rare"},

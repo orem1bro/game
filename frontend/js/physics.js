@@ -3,7 +3,7 @@
 'use strict';
 const PHYS = {
   G: 9.81, RHO: 1.225, DRIVER: 80, EFF: 0.85, ROLL: 0.012,
-  TRACK: 402.336, TRACKS: { 402: 402.336, 800: 804.672 },
+  TRACK: 402.336, TRACKS: { 402: 402.336, 800: 804.672, 4000: 4000.0 },
   WEATHER_GRIP: { clear: 1.0, rain: 0.92, snow: 0.85 },
   NITRO: { 0: [0, 1], 1: [1.8, 1.32], 2: [2.6, 1.44], 3: [3.6, 1.56] },
   DT: 1 / 120, SAMPLE: 0.05,

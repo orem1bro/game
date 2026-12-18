@@ -57,6 +57,10 @@ class FindOpponentIn(BaseModel):
     duel_ghost_id: int | None = None
 
 
+class MatchCancelIn(BaseModel):
+    match_id: int
+
+
 class BuyCoinsIn(BaseModel):
     crystals: int = Field(default=10, ge=10, le=1000)
 
@@ -768,7 +772,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     if not my_car:
         raise HTTPException(400, "Не выбрана машина")
 
-    req_dist = 800 if (body and body.distance == 800) else 402
+    req_dist = body.distance if (body and body.distance in (402, 800, 4000)) else 402
     weather = _random_weather()
     tod = _random_tod()
     is_duel = False
@@ -923,6 +927,20 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     }
 
 
+@router.post("/cancel_match")
+async def cancel_match(body: MatchCancelIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    match = await s.get(Match, body.match_id)
+    if not match or match.user_id != user.telegram_id:
+        raise HTTPException(404, "Заезд не найден")
+    if match.finished:
+        return {"ok": True, "penalty": False, "user": await user_payload(s, user)}
+    match.finished = True
+    user.win_streak = 0
+    user.rating = max(0, (user.rating or 0) - 5)
+    await s.commit()
+    return {"ok": True, "penalty": True, "rating_delta": -5, "user": await user_payload(s, user)}
+
+
 @router.post("/save_race")
 async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
     match = await s.get(Match, body.match_id)
@@ -1034,6 +1052,8 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
                 ach_hits.append("snow_win")
             if dist >= 800:
                 ach_hits.append("dist_800_win")
+            if dist >= 4000:
+                ach_hits.append("dist_4000_win")
             if (user.win_streak or 0) >= 5:
                 ach_hits.append("streak_5")
             if (user.win_streak or 0) >= 15:

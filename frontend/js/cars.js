@@ -1219,6 +1219,115 @@ const CarArt = (() => {
         H.text('УРАЛ 6×6', 2.00, 1.66, 0.24, '#e8ebd5');
       },
     },
+
+    freightliner: {
+      length: 7.80, wheelR: 0.56, wheels: [1.05, 2.42, 6.45], rim: 'truck', color: '#f3f6fb', exhaustY: 3.55,
+      headlight: [7.68, 1.18], taillight: [0.06, 0.96], roof: [3.60, 3.38], spoilerPt: [2.25, 3.34],
+      body: [
+        [0.08, 0.92], [0.08, 1.24], [2.15, 1.24], [2.18, 3.28], [2.42, 3.36],
+        [4.05, 3.36], [4.95, 2.75], [5.15, 2.15], [7.52, 2.02], [7.72, 1.85],
+        [7.74, 1.00], [7.56, 0.92],
+      ],
+      windows: [
+        [[4.12, 2.06], [4.16, 2.66], [4.88, 2.66], [5.08, 2.10]],
+        [[2.56, 2.26], [2.56, 2.64], [3.34, 2.64], [3.34, 2.26]],
+      ],
+      pre(H) {
+        H.rect(0.04, 0.72, 7.60, 1.02, '#1d212b');                                           // длинная рама 6x4
+        H.poly([[1.08, 1.00], [1.30, 1.18], [1.98, 1.18], [2.18, 1.00]], '#3b414e');          // седло
+        H.rect(0.40, 0.98, 2.98, 1.16, '#232732');                                            // крылья задних осей
+        H.rect(2.42, 0.58, 4.02, 1.08, '#c8d0dc');                                            // алюм. топливный бак
+        [2.75, 3.65].forEach((bx) => H.line([[bx, 0.58], [bx, 1.08]], '#6e7685', H.lw * 0.9));
+        H.rect(-0.02, 0.78, 0.14, 0.98, '#d62828');
+      },
+      extras(H, c) {
+        const dark = shade(c, -0.38);
+        // фирменная красно-синяя полоса американского трака
+        H.rect(2.18, 1.56, 7.66, 1.66, '#d62828', false);
+        H.rect(2.18, 1.48, 7.66, 1.56, '#1b4d9e', false);
+        // два вертикальных хромированных глушителя за кабиной!
+        H.rect(3.72, 1.18, 3.88, 3.58, CHROME);
+        H.rect(3.70, 1.75, 3.90, 2.65, '#8e98a8');
+        H.poly([[3.72, 3.58], [3.88, 3.58], [3.78, 3.74], [3.62, 3.70]], CHROME);
+        // двери, ручки, подножка и козырёк
+        H.line([[4.02, 1.10], [4.02, 2.70]], dark, H.lw * 0.75);
+        H.line([[5.02, 1.10], [5.02, 2.08]], dark, H.lw * 0.75);
+        H.rect(4.18, 1.68, 4.38, 1.75, CHROME, false);
+        H.rect(3.98, 0.78, 5.04, 0.96, CHROME);                                              // хромированная ступенька
+        H.poly([[4.82, 2.76], [5.22, 2.72], [5.24, 2.86], [4.76, 2.90]], CHROME);            // солнцезащитный козырёк
+        // воздушные гудки и габаритные огни на крыше
+        H.rect(3.95, 3.36, 4.40, 3.48, CHROME);
+        [2.52, 3.30, 4.02, 4.74].forEach((lx) => H.circle(lx, 3.36, 0.045, '#ff9800'));
+        // West-Coast зеркало
+        H.line([[4.92, 2.52], [5.26, 2.52], [5.26, 2.02], [4.98, 2.02]], '#222', H.lw * 0.85);
+        H.rect(5.18, 2.05, 5.30, 2.50, CHROME);
+        // хромированная решётка радиатора, фары и огромный Texas-бампер
+        H.rect(7.52, 1.04, 7.78, 1.96, CHROME);
+        for (let gy = 1.16; gy <= 1.84; gy += 0.16) {
+          H.line([[7.56, gy], [7.76, gy]], '#555e6d', H.lw * 0.7);
+        }
+        H.rect(7.38, 0.64, 7.88, 1.04, CHROME);                                              // огромный бампер
+        H.circle(7.68, 1.18, 0.10, '#fff4c2');                                               // двойная фара
+        H.rect(7.54, 1.28, 7.72, 1.38, '#ffa726', false);
+        H.rect(0.02, 0.86, 0.12, 1.04, '#e0242b');
+        H.text('FREIGHTLINER', 6.32, 1.80, 0.17, '#1b4d9e');
+      },
+    },
+
+    stels_pilot: {
+      length: 1.72, wheelR: 0.30, wheels: [0.34, 1.38], rim: 'bike', color: '#e11d48', exhaustY: 0.34,
+      headlight: [1.34, 0.90], taillight: [0.10, 0.66], roof: [0.88, 1.16], spoilerPt: [0.22, 0.72],
+      noBody: true,
+      body: [
+        [0.10, 0.30], [0.10, 1.16], [1.62, 1.16], [1.62, 0.30],
+      ],
+      windows: [],
+      extras(H, c, o, now) {
+        const dark = shade(c, -0.45);
+        const pedalRot = (o.rot || 0) * 1.45;
+        // крылья над колёсами (серебристые городские)
+        H.ctx.save();
+        H.ctx.strokeStyle = '#cbd5e1'; H.ctx.lineWidth = H.lw * 1.6;
+        H.ctx.beginPath(); H.ctx.arc(0.34 * H.s, -0.30 * H.s, 0.35 * H.s, Math.PI * 0.92, Math.PI * 1.78); H.ctx.stroke();
+        H.ctx.beginPath(); H.ctx.arc(1.38 * H.s, -0.30 * H.s, 0.35 * H.s, Math.PI * 1.08, Math.PI * 1.85); H.ctx.stroke();
+        H.ctx.restore();
+        // задний багажник с пружинкой
+        H.line([[0.12, 0.68], [0.62, 0.68]], '#334155', H.lw * 1.6);
+        H.line([[0.18, 0.68], [0.34, 0.30]], '#334155', H.lw * 1.2);
+        H.line([[0.48, 0.68], [0.62, 0.60]], '#334155', H.lw * 1.1);
+        H.rect(0.06, 0.60, 0.14, 0.70, '#ef4444');                                           // задний катафот/фонарь
+        // классическая низкая складная рама Stels Pilot!
+        H.line([[0.34, 0.30], [0.76, 0.32]], c, H.lw * 2.1);                                 // нижнее перо
+        H.line([[0.34, 0.30], [0.68, 0.66]], c, H.lw * 1.7);                                 // верхнее перо
+        H.line([[0.76, 0.32], [0.64, 0.86]], c, H.lw * 2.3);                                 // подседельная труба
+        // изогнутая главная складная труба + замок-шарнир посередине
+        H.line([[0.76, 0.32], [0.98, 0.44], [1.20, 0.78]], c, H.lw * 3.0);
+        H.rect(0.93, 0.39, 1.03, 0.50, '#94a3b8');                                           // механизм складывания
+        H.line([[1.16, 0.90], [1.24, 0.66], [1.38, 0.30]], CHROME, H.lw * 2.1);              // рулевая колонка + вилка
+        // высокий городской руль, грипсы, звонок и передняя корзинка!
+        H.line([[1.16, 0.88], [1.14, 1.10], [1.04, 1.14]], CHROME, H.lw * 1.9);
+        H.line([[1.02, 1.14], [1.12, 1.14]], '#18181b', H.lw * 2.5);                         // чёрная ручка руля
+        const bellGleam = 0.65 + 0.35 * Math.sin(now * 5);
+        H.circle(1.13, 1.16, 0.035, `rgba(255,215,80,${bellGleam})`);                        // звонок
+        // передняя металлическая корзинка и фара-динамо
+        H.poly([[1.24, 0.76], [1.54, 0.76], [1.58, 0.98], [1.22, 0.98]], '#475569');
+        H.rect(1.26, 0.80, 1.52, 0.95, 'rgba(203,213,225,0.28)', false);
+        H.circle(1.34, 0.66, 0.055, '#fff4c2');
+        // подседельный штырь и комфортное седло с пружинами
+        H.line([[0.64, 0.82], [0.60, 0.96]], CHROME, H.lw * 1.5);
+        H.poly([[0.46, 0.96], [0.74, 0.95], [0.76, 1.02], [0.48, 1.03]], '#18181b');
+        // цепь, звёздочка и вращающиеся педали!
+        H.line([[0.34, 0.35], [0.76, 0.40]], '#334155', H.lw * 0.9);
+        H.line([[0.34, 0.25], [0.76, 0.24]], '#334155', H.lw * 0.9);
+        H.circle(0.76, 0.32, 0.085, '#94a3b8');
+        const px = 0.76 + Math.cos(pedalRot) * 0.14;
+        const py = 0.32 + Math.sin(pedalRot) * 0.14;
+        H.line([[0.76, 0.32], [px, py]], CHROME, H.lw * 1.4);
+        H.rect(px - 0.045, py - 0.02, px + 0.045, py + 0.02, '#18181b');
+        // надпись STELS на раме
+        H.text('STELS', 1.02, 0.60, 0.11, '#ffffff');
+      },
+    },
   };
 
   function spec(code) { return SPECS[code] || SPECS.vaz2101; }
@@ -1226,6 +1335,23 @@ const CarArt = (() => {
   function wheel(ctx, cx, cy, r, rot, style, lw, blur) {
     ctx.save();
     ctx.translate(cx, cy);
+    if (style === 'bike') {
+      ctx.strokeStyle = '#181a20'; ctx.lineWidth = Math.max(2.2, r * 0.15);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.92, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = '#d8dfe8'; ctx.lineWidth = Math.max(1.4, r * 0.08);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.82, 0, TAU); ctx.stroke();
+      ctx.rotate(rot);
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = Math.max(0.8, r * 0.032);
+      for (let i = 0; i < 12; i++) {
+        const a = i * TAU / 12;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r * 0.82, Math.sin(a) * r * 0.82); ctx.stroke();
+      }
+      ctx.fillStyle = '#ff9800';
+      ctx.fillRect(r * 0.42, -r * 0.06, r * 0.22, r * 0.12);
+      ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(0, 0, r * 0.14, 0, TAU); ctx.fill();
+      ctx.restore();
+      return;
+    }
     ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
     ctx.fillStyle = '#1c1c22'; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = OUT; ctx.stroke();
     ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0, TAU); ctx.strokeStyle = '#33333c'; ctx.lineWidth = r * 0.07; ctx.stroke();
@@ -1456,56 +1582,58 @@ const CarArt = (() => {
       ctx.drawImage(img, 0, -h, sp.length * s, h);
     } else {
       if (sp.pre) sp.pre(H, color, o, now);
-      const top = Math.max(...sp.body.map((p) => p[1]));
-      const bot = Math.min(...sp.body.map((p) => p[1]));
-      const g = ctx.createLinearGradient(0, -top * s, 0, -bot * s);
-      const ap = t.admin_paint || 'none';
-      if (ap === 'chrome') {
-        const sh = 0.5 + 0.35 * Math.sin(now * 2.4);
-        g.addColorStop(0, '#ffffff'); g.addColorStop(Math.max(0.08, sh - 0.16), '#b8c4d4');
-        g.addColorStop(sh, '#ffffff'); g.addColorStop(Math.min(0.92, sh + 0.18), '#535e70'); g.addColorStop(1, '#dce4f0');
-      } else if (ap === 'gold') {
-        const sh = 0.45 + 0.3 * Math.sin(now * 2.2);
-        g.addColorStop(0, '#fff7c2'); g.addColorStop(Math.max(0.08, sh - 0.15), '#e6a800');
-        g.addColorStop(sh, '#fffbe0'); g.addColorStop(Math.min(0.92, sh + 0.2), '#8c5600'); g.addColorStop(1, '#f5c430');
-      } else if (ap === 'rainbow') {
-        const h0 = (now * 95) % 360;
-        const rg = ctx.createLinearGradient(0, -top * s, sp.length * s, -bot * s);
-        rg.addColorStop(0, `hsl(${h0}, 95%, 56%)`);
-        rg.addColorStop(0.33, `hsl(${(h0 + 110) % 360}, 95%, 56%)`);
-        rg.addColorStop(0.66, `hsl(${(h0 + 220) % 360}, 95%, 56%)`);
-        rg.addColorStop(1, `hsl(${(h0 + 320) % 360}, 95%, 56%)`);
-        H.poly(sp.body, rg);
-      } else if (ap === 'carbon') {
-        g.addColorStop(0, '#2a2e38'); g.addColorStop(0.5, '#14171f'); g.addColorStop(1, '#0b0d12');
-      } else if (ap === 'galaxy') {
-        g.addColorStop(0, '#130833'); g.addColorStop(0.45, '#3b1578'); g.addColorStop(0.8, '#17255e'); g.addColorStop(1, '#080b1f');
-      } else {
-        g.addColorStop(0, shade(color, 0.35)); g.addColorStop(0.45, color); g.addColorStop(1, shade(color, -0.35));
-      }
-      if (ap !== 'rainbow') H.poly(sp.body, g);
-      if (ap === 'carbon' || ap === 'galaxy') {
-        ctx.save(); H.path(sp.body); ctx.clip();
-        if (ap === 'carbon') {
-          ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = Math.max(1, s * 0.04);
-          for (let cx = -sp.length * s; cx < sp.length * s * 2; cx += Math.max(4, s * 0.14)) {
-            ctx.beginPath(); ctx.moveTo(cx, -top * s); ctx.lineTo(cx + top * s, -bot * s); ctx.stroke();
-          }
+      if (!sp.noBody) {
+        const top = Math.max(...sp.body.map((p) => p[1]));
+        const bot = Math.min(...sp.body.map((p) => p[1]));
+        const g = ctx.createLinearGradient(0, -top * s, 0, -bot * s);
+        const ap = t.admin_paint || 'none';
+        if (ap === 'chrome') {
+          const sh = 0.5 + 0.35 * Math.sin(now * 2.4);
+          g.addColorStop(0, '#ffffff'); g.addColorStop(Math.max(0.08, sh - 0.16), '#b8c4d4');
+          g.addColorStop(sh, '#ffffff'); g.addColorStop(Math.min(0.92, sh + 0.18), '#535e70'); g.addColorStop(1, '#dce4f0');
+        } else if (ap === 'gold') {
+          const sh = 0.45 + 0.3 * Math.sin(now * 2.2);
+          g.addColorStop(0, '#fff7c2'); g.addColorStop(Math.max(0.08, sh - 0.15), '#e6a800');
+          g.addColorStop(sh, '#fffbe0'); g.addColorStop(Math.min(0.92, sh + 0.2), '#8c5600'); g.addColorStop(1, '#f5c430');
+        } else if (ap === 'rainbow') {
+          const h0 = (now * 95) % 360;
+          const rg = ctx.createLinearGradient(0, -top * s, sp.length * s, -bot * s);
+          rg.addColorStop(0, `hsl(${h0}, 95%, 56%)`);
+          rg.addColorStop(0.33, `hsl(${(h0 + 110) % 360}, 95%, 56%)`);
+          rg.addColorStop(0.66, `hsl(${(h0 + 220) % 360}, 95%, 56%)`);
+          rg.addColorStop(1, `hsl(${(h0 + 320) % 360}, 95%, 56%)`);
+          H.poly(sp.body, rg);
+        } else if (ap === 'carbon') {
+          g.addColorStop(0, '#2a2e38'); g.addColorStop(0.5, '#14171f'); g.addColorStop(1, '#0b0d12');
+        } else if (ap === 'galaxy') {
+          g.addColorStop(0, '#130833'); g.addColorStop(0.45, '#3b1578'); g.addColorStop(0.8, '#17255e'); g.addColorStop(1, '#080b1f');
         } else {
-          for (let i = 0; i < 24; i++) {
-            const sx = (((i * 73 + 11) % 97) / 97) * sp.length * s;
-            const sy = -bot * s - (((i * 41 + 7) % 89) / 89) * (top - bot) * s;
-            const tw = 0.4 + 0.6 * Math.abs(Math.sin(now * 3.5 + i));
-            ctx.fillStyle = i % 3 === 0 ? `rgba(140,220,255,${tw})` : `rgba(255,245,215,${tw})`;
-            ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, s * 0.03), 0, TAU); ctx.fill();
-          }
+          g.addColorStop(0, shade(color, 0.35)); g.addColorStop(0.45, color); g.addColorStop(1, shade(color, -0.35));
         }
+        if (ap !== 'rainbow') H.poly(sp.body, g);
+        if (ap === 'carbon' || ap === 'galaxy') {
+          ctx.save(); H.path(sp.body); ctx.clip();
+          if (ap === 'carbon') {
+            ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = Math.max(1, s * 0.04);
+            for (let cx = -sp.length * s; cx < sp.length * s * 2; cx += Math.max(4, s * 0.14)) {
+              ctx.beginPath(); ctx.moveTo(cx, -top * s); ctx.lineTo(cx + top * s, -bot * s); ctx.stroke();
+            }
+          } else {
+            for (let i = 0; i < 24; i++) {
+              const sx = (((i * 73 + 11) % 97) / 97) * sp.length * s;
+              const sy = -bot * s - (((i * 41 + 7) % 89) / 89) * (top - bot) * s;
+              const tw = 0.4 + 0.6 * Math.abs(Math.sin(now * 3.5 + i));
+              ctx.fillStyle = i % 3 === 0 ? `rgba(140,220,255,${tw})` : `rgba(255,245,215,${tw})`;
+              ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, s * 0.03), 0, TAU); ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+        // колёсные арки (с учётом занижения, чтобы колесо красиво заходило в арку)
+        ctx.save(); H.path(sp.body); ctx.clip();
+        sp.wheels.forEach((wx) => H.circle(wx, sp.wheelR - suspY, sp.wheelR * 1.14, '#0b0b10', false));
         ctx.restore();
       }
-      // колёсные арки (с учётом занижения, чтобы колесо красиво заходило в арку)
-      ctx.save(); H.path(sp.body); ctx.clip();
-      sp.wheels.forEach((wx) => H.circle(wx, sp.wheelR - suspY, sp.wheelR * 1.14, '#0b0b10', false));
-      ctx.restore();
       // стёкла (с учётом тонировки)
       const tint = t.tint || 'none';
       sp.windows.forEach((w) => {
@@ -1524,7 +1652,7 @@ const CarArt = (() => {
         ctx.restore();
       });
       if (sp.extras) sp.extras(H, color, o, now);
-      H.poly(sp.body, null);
+      if (!sp.noBody) H.poly(sp.body, null);
 
       // внешние обвесы (street / widebody / drag_pro)
       const bk = t.bodykit || 'none';
@@ -1834,6 +1962,8 @@ const CarArt = (() => {
     if (code === 'shishiga') return 2.82;
     if (code === 'karakat') return 2.22;
     if (code === 'ural') return 3.04;
+    if (code === 'freightliner') return 3.74;
+    if (code === 'stels_pilot') return 1.28;
     return bMax;
   }
 

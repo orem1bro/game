@@ -27,9 +27,9 @@
   const RARITY_RU = { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: '🔥 ЛЕГЕНДАРНЫЙ' };
   const state = {
     user: null, cars: [], idx: 0, match: null, busy: false, lastGhostId: null,
-    catalog: null, tuneSub: 'stages', screen: 'garage',
+    catalog: null, tuneSub: 'stages', screen: 'garage', raceStarted: false,
     env: localStorage.getItem('drag_env') || 'city',
-    distance: Number(localStorage.getItem('drag_dist')) === 800 ? 800 : 402,
+    distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
   };
   let race = null;
   let chase = null;
@@ -410,7 +410,7 @@
       if (state.screen !== 'garage' && state.screen !== 'tuning') { previewRaf = null; return; }
       const car = curCar();
       const ct = car && car.tuning;
-      const ANIM_CARS = new Set(['potato', 'chariot_bull', 'ufo', 'delorean', 'pyramid', 'unicorn', 'pazik']);
+      const ANIM_CARS = new Set(['potato', 'chariot_bull', 'ufo', 'delorean', 'pyramid', 'unicorn', 'pazik', 'stels_pilot']);
       const hasAnim = (car && ANIM_CARS.has(car.code)) || (ct && (
         (ct.siren && ct.siren !== 'none') ||
         (ct.admin_paint && ct.admin_paint !== 'none') ||
@@ -813,6 +813,8 @@
     $('match-setup').classList.remove('hidden');
     $('match-searching').classList.add('hidden');
     $('match-found').classList.add('hidden');
+    state.match = null;
+    state.raceStarted = false;
     TG.backButton(backToGarage);
   }
 
@@ -829,6 +831,8 @@
     $('match-setup').classList.add('hidden');
     $('match-searching').classList.remove('hidden');
     $('match-found').classList.add('hidden');
+    state.match = null;
+    state.raceStarted = false;
     TG.backButton(backToGarage);
     try {
       const req = { distance: state.distance };
@@ -860,19 +864,21 @@
     $('vs-opp-name').textContent = o.name + (o.username ? ` @${o.username}` : '');
     $('vs-opp-rating').textContent = `🏆 ${o.rating}`;
     $('vs-opp-carname').textContent = m.opponent_car.name;
+    const fmtDist = (d) => d >= 4000 ? '4 км' : `${d || 402} м`;
     $('vs-opp-time').textContent = m.is_boss && m.boss
       ? `«${m.boss.quote}» · ⏱ ${m.ghost.finish_time.toFixed(3)} с`
-      : `Время призрака (${m.distance || 402} м): ${m.ghost.finish_time.toFixed(3)} с`;
+      : `Время призрака (${fmtDist(m.distance)}): ${m.ghost.finish_time.toFixed(3)} с`;
     const op = $('vs-opp-plate'); op.innerHTML = '';
     if (o.plate) op.append(renderPlateEl(o.plate, true));
 
     const matchEnv = (m.is_boss && m.env) ? m.env : state.env;
     $('vs-label').textContent = m.is_boss && m.boss ? `👑 БОСС #${m.boss.id}` : (m.is_duel ? '⚔️ ДУЭЛЬ ⚔️' : 'VS');
-    $('vs-meta').textContent = `🏁 ${m.distance || 402} м · ${ENV_LABELS[matchEnv] || ''} · ${TOD_LABELS[tod] || ''} · ${WEATHER_LABELS[m.weather] || '☀️ Ясно'}`;
+    $('vs-meta').textContent = `🏁 ${fmtDist(m.distance)} · ${ENV_LABELS[matchEnv] || ''} · ${TOD_LABELS[tod] || ''} · ${WEATHER_LABELS[m.weather] || '☀️ Ясно'}`;
 
     $('match-setup').classList.add('hidden');
     $('match-searching').classList.add('hidden');
     $('match-found').classList.remove('hidden');
+    TG.backButton(cancelMatchAndBack);
     requestAnimationFrame(() => {
       const lights = TOD_LIGHTS[tod] || 0;
       for (const [id, car] of [['vs-me-car', m.player_car], ['vs-opp-car', m.opponent_car]]) {
@@ -882,7 +888,27 @@
     });
   }
 
+  async function cancelMatchAndBack() {
+    const m = state.match;
+    if (!m || !m.match_id || state.raceStarted) { backToGarage(); return; }
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await API.cancelMatch(m.match_id);
+      if (r && r.user) {
+        state.user = r.user;
+        renderUser();
+        renderCar();
+      }
+      if (r && r.penalty) toast('⚠️ Побег с заезда: винстрик сброшен, −5 🏆', 3200);
+    } catch (_) {}
+    state.busy = false;
+    state.match = null;
+    backToGarage();
+  }
+
   function backToGarage() {
+    state.raceStarted = false;
     if (race) race.stop();
     if (chase) chase.stop();
     if (offroad) { offroad.stop(); offroad = null; }
@@ -1170,6 +1196,7 @@
   // ---------- заезд ----------
   function startRace() {
     const m = state.match; if (!m) return;
+    state.raceStarted = true;
     TG.backButton(null);
     show('race');
     if (!race) {
@@ -2236,6 +2263,8 @@
     $('match-setup').classList.add('hidden');
     $('match-searching').classList.remove('hidden');
     $('match-found').classList.add('hidden');
+    state.match = null;
+    state.raceStarted = false;
     TG.backButton(backToGarage);
     try {
       const [m] = await Promise.all([API.challengeBoss(bossId), sleep(450)]);
@@ -2502,7 +2531,7 @@
     $('next-car').onclick = () => switchCar(1);
     $('btn-car-action').onclick = onCarAction;
     $('btn-race').onclick = openRaceSetup;
-    $('btn-match-back').onclick = backToGarage;
+    $('btn-match-back').onclick = cancelMatchAndBack;
     $('btn-start-race').onclick = startRace;
     $('btn-to-garage').onclick = backToGarage;
     $('btn-again').onclick = () => {

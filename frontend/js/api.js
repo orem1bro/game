@@ -43,6 +43,7 @@ const API = {
   tuneCar: (car_id, part, value) => API.req('/tune', { car_id, part, value }),
   swapEngine: (car_id, donor_car_id) => API.req('/swap_engine', { car_id, donor_car_id }),
   findOpponent: (opts = {}) => API.req('/find_opponent', opts, 1),
+  cancelMatch: (match_id) => API.req('/cancel_match', { match_id }),
   saveRace: (payload) => API.req('/save_race', payload, 3),
   openPlateBox: () => API.req('/open_plate_box', {}),
   resolvePlate: (action) => API.req('/resolve_plate', { action }),

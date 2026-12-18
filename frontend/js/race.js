@@ -756,7 +756,7 @@ const RaceScene = (() => {
       this.car = opts.car; this.oppCar = opts.oppCar; this.oppName = opts.oppName || 'Соперник';
       this.myPlate = opts.myPlate || null; this.oppPlate = opts.oppPlate || null;
       this.env = opts.env || 'city'; this.tod = opts.tod || 'day';
-      this.distance = opts.distance === 800 ? 800 : 402;
+      this.distance = [402, 800, 4000].includes(opts.distance) ? opts.distance : 402;
       this.weather = opts.weather || 'clear';
       this.pal = TIME_PAL[this.tod] || TIME_PAL.day;
       this.mySpec = CarArt.spec(this.car.code); this.oppSpec = CarArt.spec(this.oppCar.code);
@@ -924,7 +924,8 @@ const RaceScene = (() => {
           const os = this.oppSpec;
           this.smoke(this.ghostD - os.length * 0.88 + os.wheels[0] * 0.88, this.farY - 2, this.ghost.speedAt(p.t), 1, 0.3);
         }
-        if (!p.finished && p.t > (this.distance >= 800 ? 95 : 60)) { this.end(false); return; }
+        const maxSec = this.distance >= 4000 ? 600 : (this.distance >= 800 ? 95 : 60);
+        if (!p.finished && p.t > maxSec) { this.end(false); return; }
         if (p.finished) {
           this.afterFinish += dt;
           if (this.afterFinish > 2.6 || (this.ghostD >= this.track && this.afterFinish > 1.3)) { this.end(true); return; }
@@ -1248,7 +1249,7 @@ const RaceScene = (() => {
       c.fillStyle = '#444'; c.fillRect(x - 3, this.roadTop - 96, 6, 96);
       c.fillStyle = '#c62828'; rr(c, x - 52, this.roadTop - 110, 104, 26, 5); c.fill();
       c.fillStyle = '#fff'; c.font = '900 14px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText(`ФИНИШ ${this.distance} м`, x, this.roadTop - 97);
+      c.fillText(this.distance >= 4000 ? 'ФИНИШ 4 КМ' : `ФИНИШ ${this.distance} м`, x, this.roadTop - 97);
     }
 
     drawProgress(c) {
@@ -1470,7 +1471,7 @@ const RaceScene = (() => {
     // ---------- Редкие случайные события (шанс каждого < 1%) ----------
     rollRareEvents() {
       const evs = [];
-      const maxM = this.distance >= 800 ? 680 : 325;
+      const maxM = this.distance >= 4000 ? 3700 : (this.distance >= 800 ? 680 : 325);
       // 1) Золотой самолёт в небе (0.5%)
       if (Math.random() < 0.005) {
         const dir = Math.random() < 0.5 ? 1 : -1;
@@ -1490,7 +1491,7 @@ const RaceScene = (() => {
           type: 'traffic_car',
           code: civCars[Math.floor(Math.random() * civCars.length)],
           color: civCols[Math.floor(Math.random() * civCols.length)],
-          d: 65 + Math.random() * (this.distance >= 800 ? 150 : 75),
+          d: 65 + Math.random() * (this.distance >= 4000 ? 650 : (this.distance >= 800 ? 150 : 75)),
           v: 11 + Math.random() * 6,
           announced: false,
         });

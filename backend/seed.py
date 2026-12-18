@@ -127,6 +127,10 @@ CARS = [
          max_rpm=2600, idle_rpm=600, gear_ratios=[6.0, 3.8, 2.5, 1.7, 1.25, 1.0], final_drive=3.5,
          wheel_radius=0.56, grip=0.86, drive_factor=0.90, drag_area=4.4, price=2100000, min_level=24, min_rating=0,
          description="Современный флагманский тягач поколения K5 с LED-оптикой."),
+    dict(code="freightliner", name="Freightliner Classic XL", car_class="S", power=720, weight=7600,
+         max_rpm=2500, idle_rpm=600, gear_ratios=[5.6, 3.6, 2.38, 1.60, 1.18, 0.94], final_drive=3.35,
+         wheel_radius=0.56, grip=0.90, drive_factor=0.92, drag_area=4.1, price=2550000, min_level=25, min_rating=0,
+         description="Белоснежный американский капотный тягач со спальником, хромом и вертикальными трубами!"),
     dict(code="kamaz", name="КАМАЗ-43509 «Мастер»", car_class="S", power=980, weight=9500,
          max_rpm=2600, idle_rpm=600, gear_ratios=[6.0, 3.8, 2.5, 1.7, 1.25, 1.0], final_drive=3.6,
          wheel_radius=0.62, grip=0.88, drive_factor=1.0, drag_area=5.2, price=3200000, min_level=26, min_rating=0,
@@ -192,7 +196,12 @@ CARS = [
          wheel_radius=0.34, grip=1.36, drive_factor=1.0, drag_area=0.64, price=0, min_level=999, min_rating=0,
          description="👑 Админ-эксклюзив! Машина времени с потоковым накопителем. Скорость уровня Bugatti!"),
 
-    # --- 💎 УНИКАЛЬНЫЕ МАШИНЫ ЗА КРИСТАЛЛЫ (500 / 1000 / 2000 💎 · Ур. 7 / 10 / 15) ---
+    # --- 💎 УНИКАЛЬНЫЕ МАШИНЫ ЗА КРИСТАЛЛЫ (30 / 500 / 1000 / 2000 💎) ---
+    dict(code="stels_pilot", name="🚲 Stels Pilot 410 «Городской»", car_class="M", power=1, weight=35,
+         max_rpm=2800, idle_rpm=600, gear_ratios=[4.2, 2.9, 2.1, 1.55, 1.2, 0.95], final_drive=5.2,
+         wheel_radius=0.30, grip=0.72, drive_factor=0.65, drag_area=0.38,
+         price=0, price_crystals=30, min_level=1, min_rating=0,
+         description="💎🚲 Рофл-велосипед за 30 💎! Легендарный складной Stels Pilot на 1 педальной силе с корзинкой и багажником."),
     dict(code="pyramid", name="🔺 Египетская Пирамида", car_class="B", power=260, weight=1480,
          max_rpm=6800, idle_rpm=800, gear_ratios=[3.6, 2.2, 1.48, 1.04, 0.80], final_drive=3.85,
          wheel_radius=0.32, grip=0.98, drive_factor=0.80, drag_area=0.88,
@@ -292,7 +301,7 @@ async def init_db(reset: bool = False) -> None:
                     setattr(car, k, v)
         await s.commit()
 
-        # 2) Призраки-боты для каждой машины и обеих дистанций (402м и 800м)
+        # 2) Призраки-боты для каждой машины и всех дистанций (402м, 800м, 4000м)
         rng = random.Random(42)
         cars = (await s.scalars(select(Car).order_by(Car.id))).all()
         min_bot = await s.scalar(select(func.min(User.telegram_id)).where(User.is_bot.is_(True)))
@@ -300,7 +309,7 @@ async def init_db(reset: bool = False) -> None:
         for car in cars:
             if car.code in ADMIN_ONLY_CAR_CODES or (car.price_crystals or 0) > 0:
                 continue  # админские и кристальные эксклюзивы не выдаём обычным ботам
-            for dist in (402, 800):
+            for dist in (402, 800, 4000):
                 exists = await s.scalar(
                     select(func.count()).select_from(RaceGhost)
                     .where(RaceGhost.car_id == car.id, RaceGhost.distance == dist)
