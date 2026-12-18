@@ -354,25 +354,17 @@
       let lockTxt, lockCol;
       if ((car.price_crystals || 0) > 0) {
         const myC = (state.user && state.user.crystals) || 0;
-        lockTxt = myC >= car.price_crystals
-          ? `💎 ДОСТУПНО · ${money(car.price_crystals)} 💎`
-          : `💎 ЭКСКЛЮЗИВ · ${money(car.price_crystals)} 💎`;
-        lockCol = myC >= car.price_crystals ? '#2ee07a' : '#5ce1ff';
-      } else if ((car.price_crystals || 0) > 0) {
         const needLvl = car.min_level || 1;
-        if ((state.user.level || 1) < needLvl) {
-          TG.haptic('notify', 'error');
-          toast(`Нужен уровень ${needLvl} (сейчас ${state.user.level || 1}). Качайся в заездах или возьми ×2 XP!`);
-          return;
+        const myLvl = (state.user && state.user.level) || 1;
+        if (myLvl < needLvl) {
+          lockTxt = `🔒 Ур. ${needLvl} · ${money(car.price_crystals)} 💎`;
+          lockCol = '#c4a6ff';
+        } else {
+          lockTxt = myC >= car.price_crystals
+            ? `💎 ДОСТУПНО · ${money(car.price_crystals)} 💎`
+            : `💎 ЭКСКЛЮЗИВ · ${money(car.price_crystals)} 💎`;
+          lockCol = myC >= car.price_crystals ? '#2ee07a' : '#5ce1ff';
         }
-        if ((state.user.crystals || 0) < car.price_crystals) {
-          TG.haptic('notify', 'error');
-          toast(`Не хватает ${money(car.price_crystals - (state.user.crystals || 0))} 💎!`);
-          return;
-        }
-        applyGarage(await API.buyCar(car.id));
-        TG.haptic('notify', 'success');
-        toast(`💎 ${car.name} теперь в твоём гараже!`);
       } else if ((car.min_rating || 0) > 0) {
         const myR = (state.user && state.user.rating) || 0;
         lockTxt = myR >= car.min_rating ? `🏆 ДОСТУПНО · ${car.min_rating} 🏆` : `🏆 ЭКСКЛЮЗИВ · ${car.min_rating} 🏆`;
