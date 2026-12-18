@@ -15,15 +15,16 @@ from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MA
 from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
                          BOSSES_BY_ID, CHASE_BET_PCT, CHASE_ENERGY_COST, CHASE_MAX_BET,
-                         ENERGY_REFILL_CRYSTALS, ENERGY_REGEN_SEC, MAX_ENERGY, OFFROAD_BIOMES,
-                         OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, STAGE_CONFLICTS, STAR_PACKS,
-                         TUNING_CATALOG, XP_BOOSTER_STARS, adaptive_bot_run, apply_tuning,
-                         best_time, boss_run, chase_payout, chase_stars_for_distance, elo_delta,
+                         ENERGY_REFILL_CRYSTALS, ENERGY_REGEN_SEC, MAX_CAR_WEAR, MAX_ENERGY,
+                         OFFROAD_BIOMES, OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, REPAIR_CRYSTALS,
+                         STAGE_CONFLICTS, STAR_PACKS, TUNING_CATALOG, XP_BOOSTER_STARS,
+                         adaptive_bot_run, apply_tuning, best_time, boss_run, build_wheel_segments,
+                         car_repair_cost, chase_payout, chase_stars_for_distance, elo_delta,
                          generate_daily_quests, level_multiplier, level_progress, max_level_xp,
                          normalize_ach, normalize_tuning, offroad_payout, plate_rarity_from_str,
-                         race_reward, race_xp, roll_plate, scaled_tune_price, streak_multiplier,
-                         streak_trophy_bonus, unlock_achievements, update_quests_progress,
-                         validate_telemetry)
+                         race_reward, race_xp, roll_plate, scaled_tune_price, spin_wheel,
+                         streak_multiplier, streak_trophy_bonus, unlock_achievements,
+                         update_quests_progress, validate_telemetry)
 from .models import (Car, ChaseSession, DailyQuests, Match, OffroadSession, PlateListing,
                      RaceGhost, User, UserCar)
 from .seed import car_dict
@@ -38,6 +39,11 @@ class AuthIn(BaseModel):
 
 class CarIn(BaseModel):
     car_id: int
+
+
+class RepairCarIn(BaseModel):
+    car_id: int
+    currency: str = "rub"  # "rub" | "crystals"
 
 
 class TuneIn(BaseModel):
@@ -166,6 +172,42 @@ async def apply_tuning_db(s: AsyncSession, car: Car, tuning: dict | None, cars_m
     return apply_tuning(car_dict(car), t, engine_car=eng_car)
 
 
+async def _best_owned_ruble_car_price(s: AsyncSession, user_id: int) -> int:
+    """Цена самой дорогой купленной игроком машины за рубли (минимум 8 000 ₽ для старта)."""
+    val = await s.scalar(
+        select(func.max(Car.price))
+        .join(UserCar, UserCar.car_id == Car.id)
+        .where(UserCar.user_id == user_id, Car.price > 0)
+    )
+    return max(8000, int(val or 0))
+
+
+async def _plate_sell_price_for_user(s: AsyncSession, user_id: int) -> int:
+    """Продажа номера = 5% от стоимости самой дорогой имеющейся машины за рубли (мин. 400 ₽)."""
+    best_p = await _best_owned_ruble_car_price(s, user_id)
+    return max(PLATE_SELL_PRICE, int(round(best_p * 0.05 / 50.0) * 50))
+
+
+def _ensure_car_not_broken(tuning: dict) -> None:
+    if int(tuning.get("wear", 0)) >= MAX_CAR_WEAR:
+        raise HTTPException(
+            400,
+            f"🔧 Машина сломана (износ {MAX_CAR_WEAR}/{MAX_CAR_WEAR})! Почини её в гараже за 10% цены или {REPAIR_CRYSTALS} 💎.",
+        )
+
+
+async def _add_car_wear(s: AsyncSession, user_id: int, car_id: int) -> tuple[int, bool]:
+    """Добавляет +1 износ машине после заезда. Возвращает (новый износ, сломалась_ли)."""
+    uc = await s.scalar(select(UserCar).where(UserCar.user_id == user_id, UserCar.car_id == car_id))
+    if not uc:
+        return 0, False
+    t = normalize_tuning(uc.tuning)
+    new_w = min(MAX_CAR_WEAR, int(t.get("wear", 0)) + 1)
+    t["wear"] = new_w
+    uc.tuning = dict(t)
+    return new_w, new_w >= MAX_CAR_WEAR
+
+
 async def cleanup_expired_listings(s: AsyncSession) -> int:
     """Удаляет лоты на торговой площадке, которые висят дольше 3 дней."""
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=MARKET_TTL_DAYS)
@@ -227,6 +269,8 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
     ready_q = sum(1 for q in (dq.quests or []) if not q.get("claimed") and q.get("progress", 0) >= q.get("target", 1))
     ach = normalize_ach(u.achievements)
     ready_a = sum(1 for aid in ach["unlocked"] if aid not in ach["claimed"])
+    sell_price = await _plate_sell_price_for_user(s, u.telegram_id)
+    wheel_ready = getattr(u, "last_wheel_day", None) != _today_str()
     return {
         "telegram_id": u.telegram_id, "username": u.username, "first_name": u.first_name,
         "photo_url": u.photo_url, "balance": u.balance, "crystals": u.crystals or 0,
@@ -238,12 +282,13 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
         "max_level": MAX_LEVEL, "level_mult": level_multiplier(lvl),
         "xp_boost_x2": bool(getattr(u, "xp_boost_x2", False)),
         "xp_booster_stars": XP_BOOSTER_STARS,
+        "wheel_ready": wheel_ready,
         "rating": u.rating, "selected_car_id": u.selected_car_id,
         "races": u.races, "wins": u.wins,
         "win_streak": u.win_streak or 0, "best_streak": u.best_streak or 0,
         "plate": u.plate, "pending_plate": u.pending_plate,
         "owned_plates": list(u.owned_plates or []),
-        "max_plates": MAX_OWNED_PLATES, "plate_sell_price": PLATE_SELL_PRICE,
+        "max_plates": MAX_OWNED_PLATES, "plate_sell_price": sell_price,
         "referrals_count": u.referrals_count or 0,
         "bosses_defeated": list(u.bosses_defeated or []),
         "bosses_count": len(u.bosses_defeated or []),
@@ -533,6 +578,35 @@ async def select_car(body: CarIn, user: User = Depends(get_current_user), s: Asy
     return await garage_payload(s, user)
 
 
+@router.post("/repair_car")
+async def repair_car(body: RepairCarIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    uc = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == body.car_id))
+    if not uc:
+        raise HTTPException(400, "Сначала купите эту машину")
+    car = await s.get(Car, body.car_id)
+    t = normalize_tuning(uc.tuning)
+    if int(t.get("wear", 0)) <= 0:
+        raise HTTPException(400, "Машина полностью исправна!")
+    if body.currency == "crystals":
+        if (user.crystals or 0) < REPAIR_CRYSTALS:
+            raise HTTPException(400, f"Не хватает {REPAIR_CRYSTALS} 💎 для ремонта")
+        user.crystals = (user.crystals or 0) - REPAIR_CRYSTALS
+    else:
+        cost = car_repair_cost(
+            car.price if car else 0,
+            car.min_rating if car else 0,
+            car.code if car else "",
+            (car.price_crystals or 0) if car else 0,
+        )
+        if user.balance < cost:
+            raise HTTPException(400, f"Не хватает {cost - user.balance} ₽ для ремонта (можно починить за {REPAIR_CRYSTALS} 💎)")
+        user.balance -= cost
+    t["wear"] = 0
+    uc.tuning = dict(t)
+    await s.commit()
+    return await garage_payload(s, user)
+
+
 @router.post("/tune")
 async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
     uc = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == body.car_id))
@@ -599,12 +673,18 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         if not item:
             raise HTTPException(400, "Неизвестная опция тюнинга")
         owned_list = list(t["owned"].get(part, []))
-        price = scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "", car_cryst)
+        is_cryst = meta.get("currency") == "crystals"
+        price = int(item["price"]) if is_cryst else scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "", car_cryst)
         already = price == 0 or item["id"] in owned_list
         if not already:
-            if user.balance < price:
-                raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
-            user.balance -= price
+            if is_cryst:
+                if (user.crystals or 0) < price:
+                    raise HTTPException(400, f"Не хватает {price - (user.crystals or 0)} 💎")
+                user.crystals = (user.crystals or 0) - price
+            else:
+                if user.balance < price:
+                    raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
+                user.balance -= price
             owned_list.append(item["id"])
             t["owned"] = {**t["owned"], part: owned_list}
         t[part] = item["id"]
@@ -694,6 +774,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     is_duel = False
     uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
     if body and body.duel_ghost_id:
@@ -930,6 +1011,7 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     user.races += 1
     user.wins += int(win)
     match.finished = True
+    car_wear, car_broken = await _add_car_wear(s, user.telegram_id, car.id)
     new_ghost = None
     new_achievements = []
     if valid:
@@ -993,6 +1075,7 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
         "distance": dist, "weather": weather,
         "ghost_id": new_ghost.id if new_ghost else None,
         "personal_best": bool(valid and (prev_best is None or my_time < prev_best)),
+        "car_wear": car_wear, "car_broken": car_broken,
         "user": await user_payload(s, user),
     }
 
@@ -1044,6 +1127,7 @@ async def challenge_boss(body: BossChallengeIn, user: User = Depends(get_current
 
     uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
     boss_car_tuned, boss_ft, boss_tel = boss_run(boss, car_dict(boss_car_obj))
@@ -1136,10 +1220,11 @@ async def resolve_plate(body: ResolvePlateIn, user: User = Depends(get_current_u
         await s.commit()
         return {"action": "keep", "plate": p, "user": await user_payload(s, user)}
     elif body.action == "sell":
+        sell_rub = await _plate_sell_price_for_user(s, user.telegram_id)
         user.pending_plate = None
-        user.balance += PLATE_SELL_PRICE
+        user.balance += sell_rub
         await s.commit()
-        return {"action": "sell", "plate": p, "rub_added": PLATE_SELL_PRICE, "user": await user_payload(s, user)}
+        return {"action": "sell", "plate": p, "rub_added": sell_rub, "user": await user_payload(s, user)}
     raise HTTPException(400, "Неизвестное действие")
 
 
@@ -1148,13 +1233,14 @@ async def sell_plate(body: PlateIn, user: User = Depends(get_current_user), s: A
     owned = list(user.owned_plates or [])
     if not body.plate or body.plate not in owned:
         raise HTTPException(400, "Этого номера нет в коллекции")
+    sell_rub = await _plate_sell_price_for_user(s, user.telegram_id)
     owned.remove(body.plate)
     user.owned_plates = owned
     if user.plate == body.plate:
         user.plate = owned[0] if owned else None
-    user.balance += PLATE_SELL_PRICE
+    user.balance += sell_rub
     await s.commit()
-    return {"sold": body.plate, "rub_added": PLATE_SELL_PRICE, "user": await user_payload(s, user)}
+    return {"sold": body.plate, "rub_added": sell_rub, "user": await user_payload(s, user)}
 
 
 @router.post("/buy_coins")
@@ -1487,6 +1573,7 @@ async def chase_start(body: ChaseStartIn, user: User = Depends(get_current_user)
 
     uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -1550,6 +1637,7 @@ async def chase_finish(body: ChaseFinishIn, user: User = Depends(get_current_use
     sess.stars = stars
     sess.distance = dist
     sess.payout = payout
+    car_wear, car_broken = await _add_car_wear(s, user.telegram_id, sess.car_id)
     await s.commit()
     return {
         "escaped": bool(body.escaped),
@@ -1558,6 +1646,8 @@ async def chase_finish(body: ChaseFinishIn, user: User = Depends(get_current_use
         "distance": dist,
         "payout": payout,
         "profit": payout - sess.bet,
+        "car_wear": car_wear,
+        "car_broken": car_broken,
         "new_achievements": new_achievements,
         "user": await user_payload(s, user),
     }
@@ -1599,6 +1689,7 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
     seed = random.randint(100_000, 999_999_999)
     uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
     sess = OffroadSession(
@@ -1672,6 +1763,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
     sess.distance = dist
     sess.payout = rew["total"]
     sess.reason = (body.reason or "fuel")[:32]
+    car_wear, car_broken = await _add_car_wear(s, user.telegram_id, sess.car_id)
     await s.commit()
     return {
         "distance": dist,
@@ -1682,6 +1774,47 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         "leveled_up": new_lvl > old_lvl,
         "level": new_lvl,
         "reason": sess.reason,
+        "car_wear": car_wear,
+        "car_broken": car_broken,
         "new_achievements": new_achievements,
+        "user": await user_payload(s, user),
+    }
+
+
+# ---------- Ежедневное Колесо Удачи ----------
+@router.get("/wheel")
+async def get_wheel(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    max_p = await _best_owned_ruble_car_price(s, user.telegram_id)
+    segs = build_wheel_segments(max_p)
+    ready = getattr(user, "last_wheel_day", None) != _today_str()
+    return {
+        "ready": ready,
+        "segments": segs,
+        "max_car_price": max_p,
+        "user": await user_payload(s, user),
+    }
+
+
+@router.post("/wheel/spin")
+async def post_wheel_spin(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    today = _today_str()
+    if getattr(user, "last_wheel_day", None) == today:
+        raise HTTPException(400, "Ты уже крутил Колесо Удачи сегодня! Возвращайся завтра.")
+    max_p = await _best_owned_ruble_car_price(s, user.telegram_id)
+    idx, seg = spin_wheel(max_p)
+    if seg["kind"] == "crystals":
+        user.crystals = (user.crystals or 0) + int(seg["amount"])
+    elif seg["kind"] == "rub":
+        user.balance += int(seg["amount"])
+    elif seg["kind"] == "energy":
+        cur_e, _ = _sync_user_energy(user)
+        user.energy = MAX_ENERGY if seg["amount"] >= MAX_ENERGY else min(MAX_ENERGY, cur_e + int(seg["amount"]))
+        user.energy_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    user.last_wheel_day = today
+    await s.commit()
+    return {
+        "index": idx,
+        "segment": seg,
+        "segments": build_wheel_segments(max_p),
         "user": await user_payload(s, user),
     }

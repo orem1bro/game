@@ -1122,11 +1122,23 @@ const RaceScene = (() => {
         c.fillText(`${this.oppName} +${diff.toFixed(0)} м ▶`, W - 8, this.farY - 30);
       }
 
-      // частицы
+      // частицы (цветной дым шин из косметики за 💎!)
+      const SMOKE_RGB = {
+        stock: '225,225,228', red: '255,62,62', blue: '56,189,248',
+        green: '46,224,122', purple: '172,96,255', pink: '255,95,180', gold: '255,210,55',
+      };
+      const smokeKey = (this.car && this.car.tuning && this.car.tuning.tire_smoke) || 'stock';
       for (const q of this.parts) {
         const x = this.sx(q.x), k = q.life / q.max;
         if (q.k === 's') {
-          c.fillStyle = `rgba(225,225,228,${q.a * (1 - k)})`;
+          const al = q.a * (1 - k);
+          if (smokeKey === 'rainbow') {
+            const hue = ((nowSec * 180) + q.x * 26) % 360;
+            c.fillStyle = `hsla(${hue},95%,62%,${al})`;
+          } else {
+            const rgb = SMOKE_RGB[smokeKey] || SMOKE_RGB.stock;
+            c.fillStyle = `rgba(${rgb},${al})`;
+          }
           c.beginPath(); c.arc(x, q.y, q.r, 0, TAU); c.fill();
         }
       }

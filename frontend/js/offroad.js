@@ -37,7 +37,8 @@ class OffroadGame {
     // а стоковые, слабые, низкие и шоссейные/спорткары ощутимо вязнут в грязи и тормозятся о камни/брёвна!
     const t = this.car.tuning || {};
     const OFFROAD_NATIVE = new Set([
-      'niva', 'kamaz', 'kamaz_old', 'kamaz_new', 'g63_amg', 'azimut', 'gazelle', 'pazik', 'unicorn', 'pyramid',
+      'niva', 'buhanka', 'shishiga', 'karakat', 'ural',
+      'kamaz', 'kamaz_old', 'kamaz_new', 'g63_amg', 'azimut', 'gazelle', 'pazik', 'unicorn', 'pyramid',
     ]);
     const STREET_LOW = new Set([
       'bugatti', 'chiron', 'aventador', 'gt3rs', 'm5_cs', 'rs6', 'r35_gtr', 'supra_mk4',
@@ -82,7 +83,7 @@ class OffroadGame {
     this.fuels = [];       // { x, y, taken }
     this.coins = [];       // { x, y, val, taken }
     this.trees = [];       // фоновые деревья/декор
-    this.nextFuelX = 160;
+    this.nextFuelX = 148;
     this.nextCoinX = 74;
     this.genX = 0;
 
@@ -238,18 +239,26 @@ class OffroadGame {
         }
         this.zones.push({ x1: zStart, x2: this.genX - 0.4, type: 'mud', ySurf: y0 - depth * 0.14 });
       } else if (roll < 0.66) {
-        // Гать из крупных брёвен + кочки (на полном газу подкидывает нос!)
-        const count = 4 + Math.floor(r() * (3 + Math.round(diff * 4)));
-        const segLen = count * 1.45 + 6;
-        const n = Math.max(6, Math.round(segLen / this.STEP));
-        const startLogX = this.genX + 2.4;
-        const gentle = (r() - 0.35) * (1.8 + diff * 1.4);
+        // Бревенчатая переправа (гать): плотный ряд брёвен поверх грязной канавы!
+        const count = 9 + Math.floor(r() * (4 + Math.round(diff * 4)));
+        const logR = 0.21 + r() * 0.04;
+        const spacing = logR * 1.92;
+        const deckLen = count * spacing;
+        const segLen = deckLen + 5.2;
+        const n = Math.max(8, Math.round(segLen / this.STEP));
+        const startLogX = this.genX + 2.6;
+        const dipDepth = 0.28 + r() * 0.14;
         for (let i = 1; i <= n; i++) {
-          this._pushPoint(y0 + gentle * (i / n));
+          const u = i / n;
+          const dip = Math.sin(Math.PI * u) * dipDepth;
+          this._pushPoint(y0 - dip);
         }
+        const endLogX = startLogX + deckLen;
+        this.zones.push({ x1: startLogX - 0.5, x2: endLogX + 0.5, type: 'log_crossing', ySurf: y0 - dipDepth * 0.35 });
         for (let k = 0; k < count; k++) {
-          const lx = startLogX + k * (1.0 + r() * 0.55);
-          this.logs.push({ x: lx, r: 0.20 + r() * (0.09 + 0.06 * diff) });
+          const lr = logR * (0.92 + r() * 0.16);
+          const lx = startLogX + k * spacing;
+          this.logs.push({ x: lx, r: lr, seed: Math.floor(r() * 1000) });
         }
       } else if (roll < 0.78) {
         // Крутой трамплин (нужно выравнивать машину в воздухе педалями, иначе приземлишься на крышу!)
@@ -307,13 +316,13 @@ class OffroadGame {
         this.zones.push({ x1: zStart, x2: this.genX - 0.8, type: 'bridge', ySurf: y0 });
       }
 
-      // Канистры с бензином: стоят заметно реже и растягиваются с дистанцией — нужно ехать технично и качать бак/шноркель!
+      // Канистры с бензином: рассчитаны так, чтобы доезжать при идеальном или почти идеальном прохождении
       while (this.genX >= this.nextFuelX + 4) {
         const fx = this.nextFuelX;
         const fy = this.surfaceY(fx) + 0.52;
         this.fuels.push({ x: fx, y: fy, taken: false });
-        const stretch = Math.min(105, Math.max(0, fx - 120) * 0.068);
-        this.nextFuelX += 168 + stretch + r() * 26;
+        const stretch = Math.min(34, Math.max(0, fx - 140) * 0.024);
+        this.nextFuelX += 146 + stretch + r() * 14;
       }
 
       // Обычные монетки на волнах рельефа (группы заметно реже, чтобы интереснее было ловить серии)
@@ -398,11 +407,13 @@ class OffroadGame {
     this.time += dt;
     this._generateUpTo(this.cx + 180);
 
-    // Расход топлива: газ жжёт бак ощутимо быстрее (а в грязи и в крутую горку ещё больше!)
-    if (this.fuel > 0) {
+    // Расход топлива: тратится ТОЛЬКО при нажатии газа или езде назад (накатом с горки экономим бензин!)
+    if (this.fuel > 0 && (this.gas || this.brake)) {
       const slopeNow = this.surfaceY(this.cx + 0.5) - this.surfaceY(this.cx - 0.5);
-      const loadExtra = (this.gas && (slopeNow > 0.22 || this.zoneAt(this.cx))) ? 2.1 : 0.0;
-      const rate = (((this.gas || this.brake ? 6.4 : 2.3) + loadExtra) * this.fuelBurn) / this.fuelCap;
+      const zNow = this.zoneAt(this.cx);
+      const loadExtra = (this.gas && (slopeNow > 0.22 || (zNow && (zNow.type === 'mud' || zNow.type === 'puddle')))) ? 1.45 : 0.0;
+      const baseRate = this.gas ? 5.35 : 4.10;
+      const rate = ((baseRate + loadExtra) * this.fuelBurn) / this.fuelCap;
       this.fuel = Math.max(0, this.fuel - rate * dt);
     }
     const hasFuel = this.fuel > 0;
@@ -788,7 +799,7 @@ class OffroadGame {
     const isBareDirtAt = (wx) => {
       for (let k = 0; k < this.zones.length; k++) {
         const z = this.zones[k];
-        if ((z.type === 'mud' || z.type === 'puddle' || z.type === 'bridge') && wx >= z.x1 - 0.7 && wx <= z.x2 + 0.7) {
+        if ((z.type === 'mud' || z.type === 'puddle' || z.type === 'bridge' || z.type === 'log_crossing') && wx >= z.x1 - 0.7 && wx <= z.x2 + 0.7) {
           return true;
         }
       }
@@ -917,15 +928,51 @@ class OffroadGame {
         ctx.strokeRect(bx - S * 0.26, by - S * 0.12, S * 0.52, S * 0.16);
       }
     }
+    // Подложка бревенчатой переправы (грязная колея + продольные лаги под брёвнами)
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
+      if (z.type !== 'log_crossing' || z.x2 < xMin || z.x1 > xMax) continue;
+      ctx.strokeStyle = '#361f0e';
+      ctx.lineWidth = Math.max(6, S * 0.30);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let wx = z.x1; wx <= z.x2; wx += 0.5) {
+        const px = sx(wx), py = sy(this.baseGroundY(wx) - 0.04);
+        if (wx === z.x1) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      // продольные лаги-опоры под настилом брёвен
+      ctx.strokeStyle = '#4c2c14';
+      ctx.lineWidth = Math.max(4, S * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(sx(z.x1 + 0.1), sy(this.baseGroundY(z.x1 + 0.1) + 0.05));
+      ctx.lineTo(sx(z.x2 - 0.1), sy(this.baseGroundY(z.x2 - 0.1) + 0.05));
+      ctx.stroke();
+    }
     for (let i = 0; i < this.logs.length; i++) {
       const lg = this.logs[i];
       if (lg.x < xMin - 1 || lg.x > xMax + 1) continue;
-      const lx = sx(lg.x), ly = sy(this.baseGroundY(lg.x) + lg.r * 0.55), lr = lg.r * S;
-      ctx.fillStyle = '#734421';
+      const lx = sx(lg.x), ly = sy(this.baseGroundY(lg.x) + lg.r * 0.58), lr = lg.r * S;
+      // тень под бревном
+      ctx.fillStyle = 'rgba(0,0,0,0.38)';
+      ctx.beginPath(); ctx.ellipse(lx, ly + lr * 0.78, lr * 1.05, lr * 0.36, 0, 0, Math.PI * 2); ctx.fill();
+      // кора бревна
+      const bg = ctx.createRadialGradient(lx - lr * 0.25, ly - lr * 0.25, lr * 0.1, lx, ly, lr);
+      bg.addColorStop(0, '#8c552b'); bg.addColorStop(0.75, '#593317'); bg.addColorStop(1, '#311a0a');
+      ctx.fillStyle = bg;
       ctx.beginPath(); ctx.arc(lx, ly, lr, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#2d190a'; ctx.lineWidth = 1.8; ctx.stroke();
-      ctx.fillStyle = '#c49260';
-      ctx.beginPath(); ctx.arc(lx, ly, lr * 0.55, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#241207'; ctx.lineWidth = 1.6; ctx.stroke();
+      // светлый торец древесины + годовые кольца + трещинка
+      ctx.fillStyle = '#cf9e68';
+      ctx.beginPath(); ctx.arc(lx, ly, lr * 0.72, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(105,60,26,0.65)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(lx, ly, lr * 0.48, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(lx, ly, lr * 0.24, 0, Math.PI * 2); ctx.stroke();
+      const ang = ((lg.seed || i * 37) % 360) * Math.PI / 180;
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + Math.cos(ang) * lr * 0.65, ly + Math.sin(ang) * lr * 0.65); ctx.stroke();
+      // блик сверху на коре
+      ctx.strokeStyle = 'rgba(255,225,180,0.28)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(lx, ly, lr * 0.9, -Math.PI * 0.85, -Math.PI * 0.2); ctx.stroke();
     }
     for (let i = 0; i < this.rocks.length; i++) {
       const rk = this.rocks[i];
@@ -999,17 +1046,57 @@ class OffroadGame {
       ctx.restore();
     }
 
-    // 8) Машина игрока (с вращением кузова theta и ходом подвески колёс!)
+    // 8) Свет фар (обрезан строго по рельефу земли — НЕ светит сквозь холмы и почву!)
+    const offLights = this.tod === 'night' ? 1.0 : (this.tod === 'sunset' ? 0.65 : 0);
+    const localGroundY = (0.34 + this.wheelR) * S;
+    const localBackX = -this.carLen * 0.5 * S;
+    if (offLights > 0.05 && this.sp.headlight) {
+      const t = this.car.tuning || {};
+      const suspMap = { low2: -0.11, low1: -0.055, stock: 0, high1: 0.09, high2: 0.16 };
+      const suspY = (suspMap[t.suspension] || 0) + (Number(t.off_susp) || 0) * 0.055;
+      const hlRgb = CarArt.headlightRgb ? CarArt.headlightRgb(t.headlights) : '255,244,200';
+      ctx.save();
+      // Клиппинг: только область неба/воздуха НАД поверхностью земли!
+      ctx.beginPath();
+      ctx.moveTo(sx(startI * this.STEP) - 40, -60);
+      ctx.lineTo(sx(endI * this.STEP) + 40, -60);
+      for (let i = endI; i >= startI; i--) {
+        ctx.lineTo(sx(i * this.STEP), sy(this.heights[i]) + 2);
+      }
+      ctx.closePath();
+      ctx.clip();
+
+      ctx.translate(sx(this.cx), sy(this.cy));
+      ctx.rotate(-this.theta);
+      ctx.translate(localBackX, localGroundY);
+      const hx = this.sp.headlight[0] * S, hy = -(this.sp.headlight[1] + suspY) * S;
+      const beamLen = (6.8 + offLights * 3.2) * S;
+      const spread = (1.1 + offLights * 0.4) * S;
+      ctx.globalCompositeOperation = 'lighter';
+      const bg = ctx.createLinearGradient(hx, hy, hx + beamLen, hy);
+      bg.addColorStop(0, `rgba(${hlRgb}, ${0.58 * offLights})`);
+      bg.addColorStop(0.45, `rgba(${hlRgb}, ${0.24 * offLights})`);
+      bg.addColorStop(1, `rgba(${hlRgb}, 0)`);
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy - S * 0.06);
+      ctx.lineTo(hx + beamLen, hy - spread * 0.42);
+      ctx.lineTo(hx + beamLen, hy + spread * 0.65);
+      ctx.lineTo(hx, hy + S * 0.08);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 8.5) Машина игрока (с вращением кузова theta и ходом подвески колёс!)
     ctx.save();
     ctx.translate(sx(this.cx), sy(this.cy));
     ctx.rotate(-this.theta);
-    // В локальной системе центр масс на (carLen/2, 0.34 + wheelR) над землёй
-    const localGroundY = (0.34 + this.wheelR) * S;
-    const localBackX = -this.carLen * 0.5 * S;
     CarArt.draw(ctx, this.car.code, localBackX, localGroundY, S, {
       rot: this.wheelRot,
       tuning: this.car.tuning || {},
-      lights: this.tod === 'night' ? 1.0 : (this.tod === 'sunset' ? 0.65 : 0),
+      lights: offLights,
+      noBeam: true,
       shadow: false,
       time: this.time,
       wheelOff: this.wDeflect,

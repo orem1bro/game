@@ -519,6 +519,19 @@ TUNING_CATALOG = {
                 {"id": "#ff5fa2", "label": "Розовый", "price": 600, "hex": "#ff5fa2"},
             ],
         },
+        "tire_smoke": {
+            "name": "Цвет дыма шин (💎)", "icon": "💨", "currency": "crystals",
+            "items": [
+                {"id": "stock", "label": "Белый (сток)", "price": 0, "hex": "#e2e5ea"},
+                {"id": "red", "label": "Красный", "price": 5, "hex": "#ff3b3b"},
+                {"id": "blue", "label": "Синий", "price": 5, "hex": "#38bdf8"},
+                {"id": "green", "label": "Кислотный", "price": 6, "hex": "#2ee07a"},
+                {"id": "purple", "label": "Фиолетовый", "price": 6, "hex": "#a855f7"},
+                {"id": "pink", "label": "Розовый", "price": 7, "hex": "#ff4da6"},
+                {"id": "gold", "label": "Золотой", "price": 8, "hex": "#fbbf24"},
+                {"id": "rainbow", "label": "🌈 Радужный", "price": 12, "hex": "#ff6a3d"},
+            ],
+        },
     },
 }
 
@@ -573,6 +586,9 @@ STAGE_CONFLICTS = {
     "off_bumper": "weight", "weight": "off_bumper",
 }
 
+MAX_CAR_WEAR = 15
+REPAIR_CRYSTALS = 1
+
 POWER_LOCKED_PARTS = {"engine", "turbo", "intake", "exhaust", "ecu", "nitro"}
 
 DEFAULT_TUNING = {
@@ -583,12 +599,27 @@ DEFAULT_TUNING = {
     "engine_car_id": None,
     "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
     "spoiler": "none", "siren": "none", "neon": "none", "tint": "none", "color": "stock",
+    "tire_smoke": "stock",
     "admin_paint": "none", "admin_aura": "none", "admin_roof": "none", "admin_wheels": "none",
     "admin_power": None,
     "admin_power_lock": False,
+    "wear": 0,
     "owned": {},
     "max_stages": {},
 }
+
+
+def car_repair_cost(car_price: int, min_rating: int = 0, code: str = "", price_crystals: int = 0) -> int:
+    """Стоимость ремонта машины в рублях: 10% от стоимости авто (для бесплатной Копейки — 500 ₽)."""
+    if car_price and car_price > 0:
+        return max(500, int(round(car_price * 0.10 / 50.0) * 50))
+    if code == "vaz2101":
+        return 500
+    virt = ADMIN_CAR_VIRTUAL_PRICE.get(code, 0) if code else 0
+    cryst_val = min(2_800_000, price_crystals * 1400) if price_crystals > 0 else 0
+    excl_val = min(2_800_000, max(150_000, (min_rating - 1800) * 350)) if min_rating > 0 else 0
+    eff = max(5000, virt, cryst_val, excl_val)
+    return max(500, int(round(eff * 0.10 / 50.0) * 50))
 
 
 def tuning_price_mult(car_price: int, min_rating: int = 0, code: str = "", price_crystals: int = 0) -> float:
@@ -668,6 +699,8 @@ def normalize_tuning(t: dict | None) -> dict:
     apwr = t.get("admin_power")
     res["admin_power"] = max(1, min(50000, int(apwr))) if isinstance(apwr, (int, float)) and int(apwr) > 0 else None
     res["admin_power_lock"] = bool(t.get("admin_power_lock"))
+    wr = t.get("wear", 0)
+    res["wear"] = max(0, min(MAX_CAR_WEAR, int(wr))) if isinstance(wr, (int, float)) else 0
     owned = t.get("owned")
     if isinstance(owned, dict):
         res["owned"] = {k: list(v) for k, v in owned.items() if isinstance(v, list)}
@@ -729,6 +762,11 @@ def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None)
     out["engine_swapped"] = bool(engine_car and engine_car.get("id") != car.get("id"))
     out["engine_tuning_mult"] = tuning_price_mult(eng_src.get("price", 0), eng_src.get("min_rating", 0), eng_src.get("code", ""), eng_src.get("price_crystals", 0))
     out["admin_only"] = car.get("code") in ADMIN_ONLY_CAR_CODES
+    out["wear"] = t["wear"]
+    out["max_wear"] = MAX_CAR_WEAR
+    out["broken"] = t["wear"] >= MAX_CAR_WEAR
+    out["repair_cost_rub"] = car_repair_cost(car.get("price", 0), car.get("min_rating", 0), car.get("code", ""), car.get("price_crystals", 0))
+    out["repair_cost_crystals"] = REPAIR_CRYSTALS
     out["tuning"] = t
     return out
 
@@ -1201,3 +1239,40 @@ def unlock_achievements(raw: dict | None, checks: list[str]) -> tuple[dict, list
             st["unlocked"].append(aid)
             newly.append(ACHIEVEMENTS_BY_ID[aid])
     return st, newly
+
+
+# ---------- Ежедневное Колесо Удачи ----------
+WHEEL_SEGMENTS = [
+    {"id": "c1", "kind": "crystals", "amount": 1, "weight": 22, "color": "#0284c7", "short": "1 💎"},
+    {"id": "r2", "kind": "rub", "pct": 0.02, "weight": 20, "color": "#d97706", "short": "2% ₽"},
+    {"id": "e40", "kind": "energy", "amount": 40, "weight": 16, "color": "#16a34a", "short": "+40 ⚡"},
+    {"id": "c2", "kind": "crystals", "amount": 2, "weight": 14, "color": "#2563eb", "short": "2 💎"},
+    {"id": "r35", "kind": "rub", "pct": 0.035, "weight": 12, "color": "#ea580c", "short": "3.5% ₽"},
+    {"id": "e100", "kind": "energy", "amount": 100, "weight": 7, "color": "#059669", "short": "100 ⚡"},
+    {"id": "r5", "kind": "rub", "pct": 0.05, "weight": 6, "color": "#ca8a04", "short": "5% ₽"},
+    {"id": "c5", "kind": "crystals", "amount": 5, "weight": 3, "color": "#9333ea", "short": "5 💎"},
+]
+
+
+def build_wheel_segments(max_car_price: int) -> list[dict]:
+    base = max(8000, int(max_car_price or 0))
+    out = []
+    for seg in WHEEL_SEGMENTS:
+        item = dict(seg)
+        if seg["kind"] == "rub":
+            amt = max(300, int(round(base * seg["pct"] / 50.0) * 50))
+            item["amount"] = amt
+            item["label"] = f"{amt:,} ₽".replace(",", " ")
+        elif seg["kind"] == "crystals":
+            item["label"] = f"+{seg['amount']} 💎"
+        else:
+            item["label"] = "100 ⚡ ФУЛЛ" if seg["amount"] >= 100 else f"+{seg['amount']} ⚡"
+        out.append(item)
+    return out
+
+
+def spin_wheel(max_car_price: int) -> tuple[int, dict]:
+    segs = build_wheel_segments(max_car_price)
+    weights = [s["weight"] for s in segs]
+    idx = random.choices(range(len(segs)), weights=weights, k=1)[0]
+    return idx, segs[idx]

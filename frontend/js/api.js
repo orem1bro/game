@@ -39,6 +39,7 @@ const API = {
   top: () => API.req('/top'),
   buyCar: (car_id) => API.req('/buy_car', { car_id }),
   selectCar: (car_id) => API.req('/select_car', { car_id }),
+  repairCar: (car_id, currency = 'rub') => API.req('/repair_car', { car_id, currency }),
   tuneCar: (car_id, part, value) => API.req('/tune', { car_id, part, value }),
   swapEngine: (car_id, donor_car_id) => API.req('/swap_engine', { car_id, donor_car_id }),
   findOpponent: (opts = {}) => API.req('/find_opponent', opts, 1),
@@ -65,6 +66,8 @@ const API = {
   offroadFinish: (payload) => API.req('/offroad/finish', payload, 3),
   starsInvoice: (pack_id) => API.req('/stars/invoice', { pack_id }),
   starsXpBooster: () => API.req('/stars/xp_booster', {}),
+  wheel: () => API.req('/wheel'),
+  wheelSpin: () => API.req('/wheel/spin', {}),
   myDuelGhost: () => API.req('/my_duel_ghost'),
   claimDev: (code, amount = 100) => API.req('/c_dev', { code, amount }),
 };

@@ -485,6 +485,12 @@ def api_user_car(uid: int, body: CarActionIn):
                 raise HTTPException(400, "Машины нет у игрока")
             conn.execute("UPDATE user_cars SET tuning = ? WHERE id = ?",
                          (json.dumps(DEFAULT_TUNING, ensure_ascii=False), uc["id"]))
+        elif body.action == "repair":
+            if not uc:
+                raise HTTPException(400, "Машины нет у игрока")
+            cur_t = normalize_tuning(_jload(uc["tuning"], {}))
+            cur_t["wear"] = 0
+            conn.execute("UPDATE user_cars SET tuning = ? WHERE id = ?", (json.dumps(cur_t, ensure_ascii=False), uc["id"]))
         elif body.action == "select":
             if not uc:
                 raise HTTPException(400, "Сначала выдайте эту машину")
@@ -1211,7 +1217,8 @@ function renderCarsGrid() {
     const isSel = c.id === u.selected_car_id;
     const t = c.tuning || {};
     const apNote = t.admin_power ? ` · ${t.admin_power_lock ? '🔒' : '⚡'}${t.admin_power} л.с.` : '';
-    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}${apNote}` : (c.admin_only ? '👑 Только через админку' : (c.price_crystals > 0 ? `💎 ${fmt(c.price_crystals)} кристаллов` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`)));
+    const wearNote = c.owned ? ` · 🔧${Math.max(0, 15 - (t.wear || 0))}/15` : '';
+    const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}${apNote}${wearNote}` : (c.admin_only ? '👑 Только через админку' : (c.price_crystals > 0 ? `💎 ${fmt(c.price_crystals)} кристаллов` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`)));
     const row = document.createElement('div');
     row.className = 'car-row' + (c.admin_only ? ' admin-car' : '') + (c.owned ? ' owned' : '') + (isSel ? ' sel' : '');
     row.innerHTML = `
@@ -1229,6 +1236,7 @@ function renderCarsGrid() {
         ${c.owned ? `
           ${!isSel ? `<button class="sm" onclick="carAct(${c.id},'select')">⭐ Выбрать</button>` : ''}
           <button class="sm primary" onclick="openTuneModal(${c.id})">🔧 Тюнинг</button>
+          ${(t.wear || 0) > 0 ? `<button class="sm green" onclick="carAct(${c.id},'repair')">🩹 Починить</button>` : ''}
           <button class="sm blue" onclick="carAct(${c.id},'max_tune')">⚡ MAX</button>
           <button class="sm" onclick="carAct(${c.id},'stock_tune')">🔄 Сток</button>
           <button class="sm danger" onclick="carAct(${c.id},'take')">🗑️ Отобрать</button>

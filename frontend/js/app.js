@@ -163,6 +163,7 @@
     const sig = JSON.stringify([
       g.user && g.user.balance, g.user && g.user.crystals, g.user && g.user.rating,
       g.user && g.user.energy, g.user && g.user.best_offroad_m, g.user && g.user.xp_boost_x2,
+      g.user && g.user.wheel_ready, g.user && g.user.plate_sell_price,
       g.user && g.user.level, g.user && g.user.selected_car_id, g.user && g.user.plate,
       g.user && g.user.owned_plates, g.user && g.user.bosses_count,
       g.user && g.user.quests_ready, g.user && g.user.achievements_ready,
@@ -221,6 +222,7 @@
     const qb = $('q-badge');
     const qReady = (u.quests_ready || 0), aReady = (u.achievements_ready || 0);
     if (qb) qb.classList.toggle('hidden', (qReady + aReady) <= 0);
+    if ($('w-badge')) $('w-badge').classList.toggle('hidden', !u.wheel_ready);
     if ($('q-tab-daily-dot')) $('q-tab-daily-dot').classList.toggle('hidden', qReady <= 0);
     if ($('q-tab-ach-dot')) $('q-tab-ach-dot').classList.toggle('hidden', aReady <= 0);
     const bp = $('boss-prog');
@@ -266,6 +268,17 @@
       cb.textContent = `💰 +${Math.round(car.coin_bonus * 100)}% ₽`;
       bestEl.append(cb);
     }
+    if (car.owned) {
+      const maxW = car.max_wear || 15;
+      const wear = car.wear || 0;
+      const rem = Math.max(0, maxW - wear);
+      const wt = document.createElement('span');
+      wt.className = 'wear-tag' + (car.broken ? ' broken' : (rem <= 4 ? ' warn' : ''));
+      wt.textContent = car.broken ? '⚠️ СЛОМАНА' : `🔧 ${rem}/${maxW}`;
+      wt.title = wear > 0 ? 'Нажми для ремонта авто' : 'Машина полностью исправна';
+      if (wear > 0) wt.onclick = () => openRepairModal(car);
+      bestEl.append(wt);
+    }
     if (car.best_time) bestEl.append(` · ⏱ ${car.best_time.toFixed(3)} с`);
     else if (car.owned) bestEl.append(' · нет заездов');
     const btn = $('btn-car-action');
@@ -295,7 +308,10 @@
       btn.disabled = false;
     }
     const sc = selectedCar();
-    $('btn-race').textContent = car.owned || !sc ? 'В ЗАЕЗД 🏁' : `В ЗАЕЗД на ${sc.name.split(' ')[0]}`;
+    const activeForRace = car.owned ? car : sc;
+    $('btn-race').textContent = (activeForRace && activeForRace.broken)
+      ? '🔧 ПОЧИНИТЬ АВТО'
+      : (car.owned || !sc ? 'В ЗАЕЗД 🏁' : `В ЗАЕЗД на ${sc.name.split(' ')[0]}`);
     drawGarage();
   }
 
@@ -626,16 +642,17 @@
       Object.entries(state.catalog.options).forEach(([key, meta]) => {
         const curVal = t[key];
         const ownedArr = owned[key] || [];
+        const isCryst = meta.currency === 'crystals';
         const card = document.createElement('div'); card.className = 'tune-card';
         const title = document.createElement('div'); title.className = 'tune-title';
         title.textContent = `${meta.icon} ${meta.name}`;
         const row = document.createElement('div'); row.className = 'opt-row';
         meta.items.forEach((it) => {
           const isCur = curVal === it.id;
-          const scaled = scalePrice(it.price);
-          const isBought = scaled === 0 || ownedArr.includes(it.id);
+          const itemPrice = isCryst ? it.price : scalePrice(it.price);
+          const isBought = itemPrice === 0 || ownedArr.includes(it.id);
           const chip = document.createElement('button');
-          chip.className = 'opt-chip' + (isCur ? ' active' : '');
+          chip.className = 'opt-chip' + (isCur ? ' active' : '') + (isCryst ? ' cryst' : '');
           if (it.hex) {
             const dot = document.createElement('span'); dot.className = 'dot';
             dot.style.background = it.hex;
@@ -645,10 +662,10 @@
           chip.append(lbl);
           if (!isCur) {
             const pr = document.createElement('span'); pr.className = 'price';
-            pr.textContent = isBought ? '✓' : `${money(scaled)} ₽`;
+            pr.textContent = isBought ? '✓' : (isCryst ? `${money(itemPrice)} 💎` : `${money(itemPrice)} ₽`);
             chip.append(pr);
           }
-          chip.onclick = () => { if (!isCur) doTune(car.id, key, it.id, isBought ? 0 : scaled); };
+          chip.onclick = () => { if (!isCur) doTune(car.id, key, it.id, isBought ? 0 : itemPrice, isCryst ? 'crystals' : 'rub'); };
           row.append(chip);
         });
         card.append(title, row);
@@ -657,12 +674,19 @@
     }
   }
 
-  async function doTune(carId, part, value, price) {
+  async function doTune(carId, part, value, price, currency = 'rub') {
     if (state.busy) return;
-    if (price > 0 && state.user.balance < price) {
-      TG.haptic('notify', 'error');
-      toast(`Не хватает ${money(price - state.user.balance)} ₽`);
-      return;
+    if (price > 0) {
+      if (currency === 'crystals' && (state.user.crystals || 0) < price) {
+        TG.haptic('notify', 'error');
+        toast(`Не хватает ${money(price - (state.user.crystals || 0))} 💎`);
+        return;
+      }
+      if (currency !== 'crystals' && state.user.balance < price) {
+        TG.haptic('notify', 'error');
+        toast(`Не хватает ${money(price - state.user.balance)} ₽`);
+        return;
+      }
     }
     state.busy = true;
     try {
@@ -731,10 +755,53 @@
     renderCar();
   }
 
+  // ---------- Ремонт авто (износ за 15 заездов) ----------
+  let repairCarObj = null;
+  function openRepairModal(car) {
+    if (!car || !car.owned) return;
+    repairCarObj = car;
+    const maxW = car.max_wear || 15;
+    const wear = car.wear || 0;
+    const rem = Math.max(0, maxW - wear);
+    if ($('rep-car-name')) $('rep-car-name').textContent = car.name;
+    if ($('rep-wear-txt')) {
+      $('rep-wear-txt').textContent = car.broken ? `⚠️ Сломана (0/${maxW})` : `Состояние: ${rem}/${maxW}`;
+      $('rep-wear-txt').style.color = car.broken ? '#f87171' : (rem <= 4 ? '#fde047' : '#6ee7b7');
+    }
+    if ($('rep-wear-bar')) $('rep-wear-bar').style.width = `${Math.round((rem / maxW) * 100)}%`;
+    const costR = car.repair_cost_rub || 500;
+    const costC = car.repair_cost_crystals || 1;
+    if ($('btn-repair-rub')) $('btn-repair-rub').textContent = `🔧 ${money(costR)} ₽`;
+    if ($('btn-repair-cryst')) $('btn-repair-cryst').textContent = `💎 ${costC} 💎`;
+    $('repair-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+
+  async function doRepairCar(currency) {
+    if (!repairCarObj || state.busy) return;
+    state.busy = true;
+    try {
+      const g = await API.repairCar(repairCarObj.id, currency);
+      applyGarage(g);
+      $('repair-modal').classList.add('hidden');
+      TG.haptic('notify', 'success');
+      toast(`🔧 ${repairCarObj.name} полностью отремонтирована (15/15)!`, 3000);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message, 3200);
+    } finally { state.busy = false; }
+  }
+
   // ---------- подбор соперника ----------
   async function openRaceSetup() {
     if (state.busy) return;
     const car = curCar();
+    const raceCar = (car && car.owned) ? car : selectedCar();
+    if (raceCar && raceCar.broken) {
+      openRepairModal(raceCar);
+      toast('🔧 Машина сломана! Почини её перед выездом.');
+      return;
+    }
     state.busy = true;
     try {
       if (car && car.owned && car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
@@ -1330,6 +1397,11 @@
       const m = document.createElement('span'); m.className = 'muted-sm'; m.textContent = 'Номер не установлен';
       slot.append(m);
     }
+    const sellP = u.plate_sell_price || 400;
+    const boxP = u.plate_box_price || 5;
+    if ($('btn-plate-box')) $('btn-plate-box').textContent = `🎁 ${boxP} 💎`;
+    if ($('btn-plate-sell')) $('btn-plate-sell').textContent = `💰 Продать (+${money(sellP)} ₽)`;
+    if ($('btn-slot-sell')) $('btn-slot-sell').textContent = `💰 Продать (+${money(sellP)} ₽)`;
     const grid = $('prof-plates');
     grid.innerHTML = '';
     owned.forEach((pl) => {
@@ -1353,15 +1425,15 @@
 
       const sell = document.createElement('button');
       sell.className = 'plate-sell-btn';
-      sell.textContent = '200₽ ✕';
-      sell.title = 'Продать номер за 200 ₽';
+      sell.textContent = `${money(sellP)}₽ ✕`;
+      sell.title = `Продать номер за ${money(sellP)} ₽ (5% от лучшей машины)`;
       sell.onclick = async () => {
         try {
           const r = await API.sellPlate(pl);
           state.user = r.user; renderUser();
           $('prof-balance').textContent = `${money(r.user.balance)} ₽`;
           renderProfilePlates(r.user);
-          toast(`💰 Номер продан за +${r.rub_added} ₽`);
+          toast(`💰 Номер продан за +${money(r.rub_added)} ₽`);
         } catch (e) { toast(e.message); }
       };
       wrap.append(btn, mkt, sell);
@@ -1437,11 +1509,11 @@
     if ($('pl-crystals')) $('pl-crystals').textContent = money(u.crystals || 0);
     const owned = u.owned_plates || [];
     const maxP = u.max_plates || 3;
-    const price = u.plate_box_price || 10;
-    const sellP = u.plate_sell_price || 200;
+    const price = u.plate_box_price || 5;
+    const sellP = u.plate_sell_price || 400;
     if ($('pl-owned-cnt')) $('pl-owned-cnt').textContent = owned.length;
     if ($('btn-pl-spin')) $('btn-pl-spin').textContent = `🎰 КРУТИТЬ БОКС · ${price} 💎`;
-    if ($('btn-pl-sell')) $('btn-pl-sell').textContent = `💰 Продать (+${sellP} ₽)`;
+    if ($('btn-pl-sell')) $('btn-pl-sell').textContent = `💰 Продать (+${money(sellP)} ₽)`;
     const tb = $('btn-pl-turbo');
     if (tb) { tb.classList.toggle('on', plateTurbo); tb.textContent = plateTurbo ? '⚡ Турбо ВКЛ' : '⚡ Турбо'; }
 
@@ -1766,6 +1838,164 @@
     } catch (e) {
       toast(e.message, 3500);
     } finally { state.busy = false; }
+  }
+
+  // ---------- Ежедневное Колесо Удачи ----------
+  let wheelSegs = [];
+  let wheelAngle = 0;
+  let wheelSpinning = false;
+  let wheelReady = false;
+
+  function drawWheel(rot = 0) {
+    const cv = $('wheel-canvas');
+    if (!cv || !wheelSegs.length) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const sz = 260;
+    if (cv.width !== sz * dpr) { cv.width = sz * dpr; cv.height = sz * dpr; }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, sz, sz);
+    const cx = sz / 2, cy = sz / 2, r = sz / 2 - 8;
+    const n = wheelSegs.length;
+    const step = (Math.PI * 2) / n;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    for (let i = 0; i < n; i++) {
+      const seg = wheelSegs[i];
+      const a0 = -Math.PI / 2 + i * step;
+      const a1 = a0 + step;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, r, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = seg.color || (i % 2 ? '#2563eb' : '#ea580c');
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Подпись сектора
+      ctx.save();
+      ctx.rotate(a0 + step / 2);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.shadowColor = 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = 4;
+      ctx.font = '900 12.5px Arial';
+      const txt = seg.kind === 'rub'
+        ? (seg.amount >= 1000 ? `${Math.round(seg.amount / 100) / 10}к ₽` : `${seg.amount} ₽`)
+        : (seg.short || seg.label);
+      ctx.fillText(txt, r - 12, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Внешнее кольцо и лампочки
+    ctx.strokeStyle = '#ffd54a';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(cx, cy, r + 2, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + rot * 0.5;
+      ctx.fillStyle = i % 2 === 0 ? '#fffbeb' : '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * (r + 2), cy + Math.sin(a) * (r + 2), 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Центральная кнопка-ступица
+    ctx.fillStyle = '#181826';
+    ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#ffd54a'; ctx.font = '900 16px Arial';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🎡', cx, cy + 1);
+  }
+
+  async function openWheelModal() {
+    if (wheelSpinning) return;
+    $('wheel-modal').classList.remove('hidden');
+    if ($('wheel-result')) $('wheel-result').classList.add('hidden');
+    TG.haptic('select');
+    try {
+      const d = await API.wheel();
+      wheelSegs = d.segments || [];
+      wheelReady = Boolean(d.ready);
+      state.user = d.user; renderUser();
+      drawWheel(wheelAngle);
+      const btn = $('btn-wheel-spin');
+      if (btn) {
+        btn.disabled = !wheelReady;
+        btn.textContent = wheelReady ? '🎡 КРУТИТЬ БЕСПЛАТНО!' : '⏳ Уже крутил сегодня — приходи завтра!';
+      }
+      if ($('wheel-sub')) {
+        $('wheel-sub').textContent = `До 5 💎, энергия ⚡ или до ${money(Math.round((d.max_car_price || 8000) * 0.05))} ₽ (5% от лучшего авто)!`;
+      }
+    } catch (e) { toast(e.message); }
+  }
+
+  async function spinDailyWheel() {
+    if (wheelSpinning || !wheelReady || state.busy) return;
+    EngineAudio.ensure();
+    wheelSpinning = true;
+    const btn = $('btn-wheel-spin');
+    if (btn) { btn.disabled = true; btn.textContent = '🎡 Крутим колесо…'; }
+    if ($('wheel-result')) $('wheel-result').classList.add('hidden');
+    try {
+      const res = await API.wheelSpin();
+      wheelSegs = res.segments || wheelSegs;
+      const n = wheelSegs.length || 8;
+      const step = (Math.PI * 2) / n;
+      // Сектор i находится под верхним указателем (-PI/2), когда rot = -(i + 0.5) * step (mod 2*PI)
+      const jitter = (Math.random() - 0.5) * step * 0.55;
+      const desiredMod = ((-(res.index + 0.5) * step + jitter) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const curMod = ((wheelAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      let deltaMod = desiredMod - curMod;
+      if (deltaMod < 0) deltaMod += Math.PI * 2;
+      const startAngle = wheelAngle;
+      const targetAngle = startAngle + Math.PI * 2 * 6 + deltaMod;
+      const t0 = performance.now();
+      const dur = 4100;
+      let lastTickIdx = -1;
+
+      await new Promise((resolve) => {
+        const anim = (now) => {
+          const p = Math.min(1, (now - t0) / dur);
+          const ease = 1 - Math.pow(1 - p, 3.6);
+          wheelAngle = startAngle + (targetAngle - startAngle) * ease;
+          drawWheel(wheelAngle);
+          const tickIdx = Math.floor(wheelAngle / step);
+          if (tickIdx !== lastTickIdx) {
+            lastTickIdx = tickIdx;
+            EngineAudio.slotTick(540 + (tickIdx % 4) * 55);
+          }
+          if (p < 1) requestAnimationFrame(anim);
+          else resolve();
+        };
+        requestAnimationFrame(anim);
+      });
+
+      wheelReady = false;
+      state.user = res.user;
+      energyAnchorMs = Date.now();
+      renderUser();
+      refreshEnergyUI();
+      EngineAudio.flipFanfare();
+      TG.haptic('notify', 'success');
+      if ($('wheel-result')) {
+        $('wheel-result').textContent = `🎉 Твой приз: ${res.segment.label}!`;
+        $('wheel-result').classList.remove('hidden');
+      }
+      if (btn) btn.textContent = '✅ Приз получен! Приходи завтра';
+      toast(`🎡 Выигрыш: ${res.segment.label}!`, 3500);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message);
+      if (btn) { btn.disabled = !wheelReady; btn.textContent = wheelReady ? '🎡 КРУТИТЬ БЕСПЛАТНО!' : '⏳ Приходи завтра'; }
+    } finally {
+      wheelSpinning = false;
+    }
   }
 
   // ---------- Telegram Stars, Ежедневные задания, Рынок номеров ----------
@@ -2235,14 +2465,20 @@
         $('list-plate-price').value = listingCur === 'crystals' ? '15' : '5000';
       };
     });
-    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'xp-booster-modal', 'offroad-setup-modal', 'offroad-result-modal'].forEach((id) => {
+    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'xp-booster-modal', 'repair-modal', 'wheel-modal', 'offroad-setup-modal', 'offroad-result-modal'].forEach((id) => {
       const m = $(id);
-      if (m) m.onclick = (e) => { if (e.target === m) m.classList.add('hidden'); };
+      if (m) m.onclick = (e) => { if (e.target === m && !wheelSpinning) m.classList.add('hidden'); };
     });
     if ($('player-level')) $('player-level').onclick = (e) => { e.stopPropagation(); openXpBoosterModal(); };
     if ($('prof-level-card')) $('prof-level-card').onclick = openXpBoosterModal;
     if ($('xp-booster-close')) $('xp-booster-close').onclick = () => $('xp-booster-modal').classList.add('hidden');
     if ($('btn-xp-booster-buy')) $('btn-xp-booster-buy').onclick = buyXpBooster;
+    if ($('repair-close')) $('repair-close').onclick = () => $('repair-modal').classList.add('hidden');
+    if ($('btn-repair-rub')) $('btn-repair-rub').onclick = () => doRepairCar('rub');
+    if ($('btn-repair-cryst')) $('btn-repair-cryst').onclick = () => doRepairCar('crystals');
+    if ($('btn-wheel-open')) $('btn-wheel-open').onclick = openWheelModal;
+    if ($('wheel-close')) $('wheel-close').onclick = () => { if (!wheelSpinning) $('wheel-modal').classList.add('hidden'); };
+    if ($('btn-wheel-spin')) $('btn-wheel-spin').onclick = spinDailyWheel;
     document.querySelectorAll('.coin-pack').forEach((btn) => {
       btn.onclick = () => buyCoinsPack(Number(btn.dataset.c));
     });

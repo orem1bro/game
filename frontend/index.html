@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=34">
+  <link rel="stylesheet" href="css/style.css?v=35">
 </head>
 <body>
 <div id="app">
@@ -33,6 +33,7 @@
 
     <div class="garage-quickbar">
       <button class="qbar-btn" id="btn-quests-open">📋 Задания <i class="q-dot hidden" id="q-badge"></i></button>
+      <button class="qbar-btn wheel" id="btn-wheel-open">🎡 Колесо <i class="q-dot hidden" id="w-badge"></i></button>
       <button class="qbar-btn" id="btn-market-open">🏪 Рынок</button>
       <button class="qbar-btn boss" id="btn-bosses-open">👑 Боссы <span class="boss-prog" id="boss-prog">0/10</span></button>
     </div>
@@ -254,7 +255,7 @@
           </div>
           <div class="btn-row-tight">
             <button class="tune-buy market-btn" id="btn-prof-market">🏪</button>
-            <button class="tune-buy cryst-btn" id="btn-plate-box">🎁 10 💎</button>
+            <button class="tune-buy cryst-btn" id="btn-plate-box">🎁 5 💎</button>
           </div>
         </div>
         <div id="prof-pending-box" class="pending-plate-box hidden">
@@ -647,6 +648,41 @@
   </div>
 </div>
 
+<div id="repair-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>🔧 Ремонт автомобиля</h3>
+      <button class="modal-close" id="repair-close">✕</button>
+    </div>
+    <div class="repair-hero">
+      <b id="rep-car-name">Автомобиль</b>
+      <span id="rep-wear-txt">Состояние: 0 / 15</span>
+    </div>
+    <div class="bar"><i id="rep-wear-bar" style="width:0%"></i></div>
+    <p class="muted-sm">Каждые <b>15 заездов</b> машина ломается и требует ТО. Починить можно за <b>10% стоимости авто</b> или мгновенно за <b>1 💎</b>.</p>
+    <div class="btn-row">
+      <button class="btn primary sm" id="btn-repair-rub">🔧 Починить · 500 ₽</button>
+      <button class="btn secondary sm cryst-repair" id="btn-repair-cryst">💎 Починить · 1 💎</button>
+    </div>
+  </div>
+</div>
+
+<div id="wheel-modal" class="modal hidden">
+  <div class="modal-card" style="text-align:center">
+    <div class="modal-head">
+      <h3>🎡 Ежедневное Колесо Удачи</h3>
+      <button class="modal-close" id="wheel-close">✕</button>
+    </div>
+    <p class="muted-sm" id="wheel-sub">1 бесплатная прокрутка в день · до 5 💎, энергия ⚡ и ₽ (до 5% от твоей лучшей машины)!</p>
+    <div class="wheel-wrap">
+      <div class="wheel-pointer">▼</div>
+      <canvas id="wheel-canvas" width="260" height="260"></canvas>
+    </div>
+    <div class="wheel-result hidden" id="wheel-result"></div>
+    <button class="btn primary sm full" id="btn-wheel-spin">🎡 КРУТИТЬ БЕСПЛАТНО!</button>
+  </div>
+</div>
+
 <div id="offroad-setup-modal" class="modal hidden">
   <div class="modal-card">
     <div class="modal-head">
@@ -703,13 +739,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=22"></script>
-<script src="js/api.js?v=33"></script>
+<script src="js/api.js?v=35"></script>
 <script src="js/physics.js?v=25"></script>
-<script src="js/cars.js?v=29"></script>
+<script src="js/cars.js?v=35"></script>
 <script src="js/audio.js?v=33"></script>
-<script src="js/race.js?v=17"></script>
+<script src="js/race.js?v=35"></script>
 <script src="js/chase.js?v=23"></script>
-<script src="js/offroad.js?v=33"></script>
-<script src="js/app.js?v=34"></script>
+<script src="js/offroad.js?v=35"></script>
+<script src="js/app.js?v=35"></script>
 </body>
 </html>

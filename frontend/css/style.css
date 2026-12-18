@@ -814,6 +814,37 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .booster-mult { font-size: 12px; font-weight: 800; color: var(--teal); }
 .booster-mult.on { color: var(--green); }
 
+.qbar-btn.wheel { border-color: rgba(168, 85, 247, 0.45);
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(236, 72, 153, 0.14)); }
+.garage-quickbar { gap: 5px; }
+.garage-quickbar .qbar-btn { font-size: 11px; padding: 6px 5px; }
+
+.wear-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 800;
+  padding: 1px 6px; border-radius: 6px; margin-left: 5px; cursor: pointer;
+  background: rgba(46, 224, 122, 0.16); color: #6ee7b7; border: 1px solid rgba(46, 224, 122, 0.35); }
+.wear-tag.warn { background: rgba(251, 191, 36, 0.18); color: #fde047; border-color: rgba(251, 191, 36, 0.45); }
+.wear-tag.broken { background: rgba(239, 68, 68, 0.25); color: #fca5a5; border-color: #ef4444;
+  animation: pulseBroken 1.2s ease-in-out infinite; }
+@keyframes pulseBroken { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.45); } 50% { box-shadow: 0 0 10px 2px rgba(239,68,68,0.55); } }
+
+.repair-hero { display: flex; justify-content: space-between; align-items: center;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px; padding: 10px 12px; font-size: 13px; }
+.btn.cryst-repair { border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.25), rgba(37, 99, 235, 0.2)); }
+
+.opt-chip.cryst .price { color: #5ce1ff; }
+
+.wheel-wrap { position: relative; width: 260px; height: 260px; margin: 6px auto 10px;
+  display: flex; align-items: center; justify-content: center; }
+.wheel-pointer { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); z-index: 5;
+  font-size: 24px; color: #ffd54a; text-shadow: 0 2px 8px rgba(0,0,0,0.85); pointer-events: none; }
+#wheel-canvas { width: 260px; height: 260px; display: block; border-radius: 50%;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 22px rgba(168, 85, 247, 0.35); }
+.wheel-result { padding: 9px 12px; border-radius: 12px; font-weight: 800; font-size: 14px;
+  background: linear-gradient(135deg, rgba(46, 224, 122, 0.22), rgba(251, 191, 36, 0.18));
+  border: 1px solid rgba(251, 191, 36, 0.45); color: #fef08a; margin-bottom: 8px; }
+
 /* ---------- Принудительный вертикальный режим ---------- */
 @media (min-width: 520px) and (min-height: 521px) {
   #app, .bottom-nav { max-width: 460px; margin: 0 auto; left: 0; right: 0; }
