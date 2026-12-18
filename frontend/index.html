@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=29">
+  <link rel="stylesheet" href="css/style.css?v=32">
 </head>
 <body>
 <div id="app">
@@ -14,24 +14,27 @@
   <section id="screen-garage" class="screen has-nav active">
     <header class="topbar">
       <div class="profile" id="garage-profile-btn">
-        <div class="avatar" id="player-avatar"></div>
-        <div>
+        <div class="avatar sm" id="player-avatar"></div>
+        <div class="prof-meta">
           <div class="pname" id="player-name">...</div>
           <div class="prating"><span class="lvl-pill" id="player-level">Ур. 1</span> 🏆 <span id="player-rating">0</span> <span id="player-streak" class="streak-pill hidden">🔥 0</span></div>
         </div>
       </div>
-      <div class="currencies">
+      <div class="top-right-mini">
         <button class="energy-pill clickable" id="btn-energy-open" title="Энергия Бездорожья">⚡ <span id="player-energy">100</span></button>
-        <button class="balance clickable" id="btn-buy-coins"><span id="player-balance">0</span> ₽ <i class="plus">+</i></button>
-        <button class="crystals clickable" id="btn-buy-stars">💎 <span id="player-crystals">0</span> <i class="plus blue">+</i></button>
+        <button class="qbar-btn icon" id="sound-toggle">🔊</button>
       </div>
     </header>
+
+    <div class="currencies-row">
+      <button class="balance clickable" id="btn-buy-coins"><span id="player-balance">0</span> ₽ <i class="plus">+</i></button>
+      <button class="crystals clickable" id="btn-buy-stars">💎 <span id="player-crystals">0</span> <i class="plus blue">+</i></button>
+    </div>
 
     <div class="garage-quickbar">
       <button class="qbar-btn" id="btn-quests-open">📋 Задания <i class="q-dot hidden" id="q-badge"></i></button>
       <button class="qbar-btn" id="btn-market-open">🏪 Рынок</button>
       <button class="qbar-btn boss" id="btn-bosses-open">👑 Боссы <span class="boss-prog" id="boss-prog">0/10</span></button>
-      <button class="qbar-btn icon" id="sound-toggle">🔊</button>
     </div>
 
     <div class="garage-stage">
@@ -193,11 +196,15 @@
 
   <!-- ===== ТОП ===== -->
   <section id="screen-top" class="screen has-nav">
-    <header class="sub-header">
-      <h2>🏆 Топ гонщиков</h2>
-      <span class="sub-meta" id="top-my-place"></span>
+    <header class="sub-header top-header">
+      <button class="top-nav-arrow" id="btn-top-prev" aria-label="Предыдущий топ">‹</button>
+      <div class="top-title-wrap">
+        <h2 id="top-title">🏆 Топ-20 гонщиков</h2>
+        <span class="sub-meta" id="top-my-place"></span>
+      </div>
+      <button class="top-nav-arrow" id="btn-top-next" aria-label="Следующий топ">›</button>
     </header>
-    <div class="scroll-list" id="top-list">
+    <div class="scroll-list top-scroll" id="top-list">
       <div class="empty-msg">Загрузка…</div>
     </div>
     <div class="top-me-bar hidden" id="top-me-bar"></div>
@@ -231,7 +238,8 @@
         <div class="prof-tile"><span>Серия побед</span><b id="prof-streak">🔥 0</b></div>
         <div class="prof-tile"><span>Побед / Заездов</span><b id="prof-races">0 / 0</b></div>
         <div class="prof-tile"><span>Винрейт</span><b id="prof-winrate">—</b></div>
-        <div class="prof-tile wide"><span>Лучшее время</span><b class="teal" id="prof-best">—</b></div>
+        <div class="prof-tile"><span>Лучшее время</span><b class="teal" id="prof-best">—</b></div>
+        <div class="prof-tile"><span>🏔️ Бездорожье</span><b class="green" id="prof-offroad">—</b></div>
       </div>
 
       <!-- Бокс номеров РФ -->
@@ -677,7 +685,7 @@
 <script src="js/audio.js?v=17"></script>
 <script src="js/race.js?v=17"></script>
 <script src="js/chase.js?v=23"></script>
-<script src="js/offroad.js?v=31"></script>
-<script src="js/app.js?v=30"></script>
+<script src="js/offroad.js?v=32"></script>
+<script src="js/app.js?v=32"></script>
 </body>
 </html>

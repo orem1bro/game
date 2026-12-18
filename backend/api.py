@@ -378,6 +378,35 @@ async def top(user: User = Depends(get_current_user), s: AsyncSession = Depends(
         }
         for i, (u, car_name) in enumerate(rows, 1)
     ]
+    off_col = func.coalesce(User.best_offroad_m, 0)
+    off_rows = (await s.execute(
+        select(User, Car.name).outerjoin(Car, Car.id == User.selected_car_id)
+        .where(User.is_bot.is_(False))
+        .order_by(off_col.desc(), User.rating.desc(), User.telegram_id.asc())
+        .limit(20)
+    )).all()
+    my_off = user.best_offroad_m or 0
+    off_my_place = (await s.scalar(
+        select(func.count()).select_from(User)
+        .where(User.is_bot.is_(False), off_col > my_off)
+    ) or 0) + 1
+    off_items = [
+        {
+            "place": i,
+            "telegram_id": u.telegram_id,
+            "first_name": u.first_name,
+            "username": u.username,
+            "photo_url": u.photo_url,
+            "rating": u.rating,
+            "best_offroad_m": u.best_offroad_m or 0,
+            "wins": u.wins,
+            "races": u.races,
+            "plate": u.plate,
+            "car_name": car_name or "—",
+            "is_me": u.telegram_id == user.telegram_id,
+        }
+        for i, (u, car_name) in enumerate(off_rows, 1)
+    ]
     return {
         "items": items,
         "my_place": my_place,
@@ -390,6 +419,23 @@ async def top(user: User = Depends(get_current_user), s: AsyncSession = Depends(
             "rating": user.rating,
             "wins": user.wins,
             "races": user.races,
+            "plate": user.plate,
+            "car_name": my_car.name if my_car else "—",
+            "is_me": True,
+        },
+        "offroad_items": off_items,
+        "offroad_my_place": off_my_place,
+        "offroad_me": {
+            "place": off_my_place,
+            "telegram_id": user.telegram_id,
+            "first_name": user.first_name,
+            "username": user.username,
+            "photo_url": user.photo_url,
+            "rating": user.rating,
+            "best_offroad_m": my_off,
+            "wins": user.wins,
+            "races": user.races,
+            "plate": user.plate,
             "car_name": my_car.name if my_car else "—",
             "is_me": True,
         },

@@ -33,6 +33,41 @@ class OffroadGame {
     this.waterResist = off.water_resist != null ? off.water_resist : 0.25;
     this.armor = off.armor != null ? off.armor : 1.0;
 
+    // Пригодность машины к бездорожью: внедорожники и оффроуд-тюнинг прут уверенно,
+    // а стоковые, слабые, низкие и шоссейные/спорткары ощутимо вязнут в грязи и тормозятся о камни/брёвна!
+    const t = this.car.tuning || {};
+    const OFFROAD_NATIVE = new Set([
+      'niva', 'kamaz', 'kamaz_old', 'kamaz_new', 'g63_amg', 'azimut', 'gazelle', 'pazik', 'unicorn', 'pyramid',
+    ]);
+    const STREET_LOW = new Set([
+      'bugatti', 'chiron', 'aventador', 'gt3rs', 'm5_cs', 'rs6', 'r35_gtr', 'supra_mk4',
+      'huracan', 'amg_gt', 'm4_csl', 'corvette_c8', 'ferrari_f8', 'delorean', 'chayka', 'potato', 'chariot_bull',
+    ]);
+    let suit = 0.38;
+    const isNativeOff = OFFROAD_NATIVE.has(this.car.code);
+    const isStreetLow = STREET_LOW.has(this.car.code);
+    if (isNativeOff) suit += 0.42;
+    if (isStreetLow) suit -= 0.24;
+    if ((this.car.drive_factor || 0) >= 0.85) suit += isStreetLow ? 0.06 : 0.22;
+    if (this.wheelR >= 0.34) suit += 0.14;
+    else if (this.wheelR <= 0.28) suit -= 0.08;
+    suit += (t.off_tires || 0) * 0.16;
+    suit += (t.off_susp || 0) * 0.14;
+    suit += (t.off_gearbox || 0) * 0.10;
+    suit += (t.off_bumper || 0) * 0.08;
+    suit += (t.off_snorkel || 0) * 0.06;
+    if (t.suspension === 'low2') suit -= 0.30;
+    else if (t.suspension === 'low1') suit -= 0.18;
+    else if (t.suspension === 'high1') suit += 0.08;
+    if ((t.tires || 0) >= 2 && !(t.off_tires || 0)) suit -= 0.14; // драг-слики на оффроуде
+    const totalStages = (t.engine || 0) + (t.turbo || 0) + (t.ecu || 0) + (t.gearbox || 0)
+      + (t.off_tires || 0) + (t.off_gearbox || 0) + (t.off_susp || 0) + (t.off_bumper || 0) + (t.off_snorkel || 0);
+    if (totalStages === 0) suit -= 0.12;
+    if ((this.car.power || 70) < 110) suit -= 0.10;
+    this.offSuit = Math.max(0.08, Math.min(1.35, suit));
+    // 0.08 (прокачанный танк) .. 1.12 (слабый/сток/БПАН/спорткар)
+    this.offPenalty = Math.max(0.08, Math.min(1.15, 1.15 - this.offSuit));
+
     // Нормализованная тяга: сток требует разгона и баланса, а оффроуд-тюнинг ощутимо тащит в горы
     const pwRatio = Math.max(0.015, (this.car.power || 80) / Math.max(300, this.car.weight || 1100));
     this.driveAcc = (9.6 + 15.2 * Math.pow(Math.min(1.2, pwRatio), 0.38)) * this.climbMult;
@@ -48,7 +83,7 @@ class OffroadGame {
     this.coins = [];       // { x, y, val, taken }
     this.trees = [];       // фоновые деревья/декор
     this.nextFuelX = 160;
-    this.nextCoinX = 48;
+    this.nextCoinX = 74;
     this.genX = 0;
 
     // Состояние машины (центр масс)
@@ -183,7 +218,7 @@ class OffroadGame {
         const peakX = this.genX;
         if (peakX >= this.nextCoinX) {
           this._spawnCoinArc(peakX - 4, 5, 50 + Math.round(diff * 50), 1.35);
-          this.nextCoinX = peakX + 38 + r() * 28;
+          this.nextCoinX = peakX + 96 + r() * 54;
         }
         const nDn = Math.max(6, Math.round(dnLen / this.STEP));
         for (let i = 1; i <= nDn; i++) {
@@ -226,8 +261,10 @@ class OffroadGame {
           this._pushPoint(y0 + rH * (u * u));
         }
         const launchX = this.genX, launchY = this.heights[this.heights.length - 1];
-        this._spawnCoinArc(launchX + 3.5, 6, 100, 2.5);
-        this.nextCoinX = launchX + 44;
+        if (launchX >= this.nextCoinX - 18) {
+          this._spawnCoinArc(launchX + 3.5, 6, 100, 2.5);
+          this.nextCoinX = launchX + 104 + r() * 48;
+        }
         const gLen = 13 + r() * 7;
         const nG = Math.max(8, Math.round(gLen / this.STEP));
         for (let i = 1; i <= nG; i++) {
@@ -279,10 +316,10 @@ class OffroadGame {
         this.nextFuelX += 168 + stretch + r() * 26;
       }
 
-      // Обычные монетки на волнах рельефа
+      // Обычные монетки на волнах рельефа (группы заметно реже, чтобы интереснее было ловить серии)
       if (this.genX >= this.nextCoinX + 10) {
         this._spawnCoinArc(this.nextCoinX, 4, 50, 0.55);
-        this.nextCoinX += 34 + r() * 24;
+        this.nextCoinX += 92 + r() * 52;
       }
     }
   }
@@ -333,6 +370,27 @@ class OffroadGame {
       if (x >= z.x1 && x <= z.x2) return z;
     }
     return null;
+  }
+
+  _obstacleAt(x) {
+    let best = null;
+    for (let i = 0; i < this.logs.length; i++) {
+      const lg = this.logs[i];
+      const dx = x - lg.x;
+      if (Math.abs(dx) < lg.r * 1.25) {
+        const sev = Math.min(1.4, (lg.r / 0.24) * (1 - Math.abs(dx) / (lg.r * 1.4)));
+        if (!best || sev > best.sev) best = { kind: 'log', sev, frontHit: dx < 0 };
+      }
+    }
+    for (let i = 0; i < this.rocks.length; i++) {
+      const rk = this.rocks[i];
+      const dx = x - rk.x;
+      if (Math.abs(dx) < rk.r * 1.1) {
+        const sev = Math.min(1.6, ((rk.h + rk.r * 0.5) / 0.36) * (1 - Math.abs(dx) / (rk.r * 1.25)));
+        if (!best || sev > best.sev) best = { kind: 'rock', sev, frontHit: dx < 0 };
+      }
+    }
+    return best;
   }
 
   // ---------- Физика шага DT = 1/120 ----------
@@ -393,6 +451,23 @@ class OffroadGame {
         const rx = wx - this.cx, ry = wy - this.cy;
         sumTau += rx * (fn * ny) - ry * (fn * nx);
 
+        // Жёсткое торможение о камни и брёвна на слабых, стоковых и не-оффроуд машинах
+        const obs = this._obstacleAt(wx);
+        if (obs && Math.abs(this.vx) > 0.55) {
+          const hitMult = obs.kind === 'rock' ? 1.28 : 1.0;
+          const frontMult = (obs.frontHit && this.vx > 0) ? 1.45 : 0.72;
+          const slowK = obs.sev * hitMult * frontMult * (0.28 + 3.65 * this.offPenalty);
+          sumFx -= this.vx * slowK;
+          // Дополнительный ударный импульс торможения на переднем крае камня/бревна для неподходящих авто
+          if (obs.frontHit && this.vx > 1.8 && this.offPenalty > 0.35) {
+            this.vx *= Math.max(0.84, 1 - obs.sev * this.offPenalty * 1.45 * dt * 10);
+          }
+          if (Math.random() < 0.35) {
+            const oCol = obs.kind === 'rock' ? '#9ba4b5' : '#8c5a32';
+            this._emit(wx, gy + 0.08, -this.vx * 0.45 + (Math.random() - 0.5) * 3.5, 1.8 + Math.random() * 2.8, oCol, 0.38);
+          }
+        }
+
         // Брызги грязи/воды/снега
         if (Math.abs(this.vx) > 2.2 && Math.random() < 0.42) {
           const pCol = z && z.type === 'mud' ? '#5c3a1e'
@@ -405,13 +480,14 @@ class OffroadGame {
       }
     }
 
-    // Проверка зацепа днищем (клиренс! БПАН цепляет острые кочки и брёвна с искрами)
+    // Проверка зацепа днищем (клиренс! БПАН и спорткары цепляют острые кочки, камни и брёвна с искрами)
     const bellyWorldY = this.cy - (0.34 + this.wheelR - Math.min(0.26, this.clearance * 0.42)) * Math.max(0.2, cosT);
     const midGroundY = this.surfaceY(this.cx);
     if (cosT > 0.2 && midGroundY > bellyWorldY) {
       const scrape = midGroundY - bellyWorldY;
       sumFy += scrape * 65;
-      this.vx *= Math.max(0.86, 1 - scrape * 2.4 * dt * 12);
+      const scrapeBrake = 2.4 * (0.70 + 0.85 * this.offPenalty);
+      this.vx *= Math.max(0.80, 1 - scrape * scrapeBrake * dt * 12);
       if (Math.abs(this.vx) > 1.8 && Math.random() < 0.6) {
         this._emit(this.cx, midGroundY + 0.06, -this.vx * 0.4 + (Math.random() - 0.5) * 4, 2 + Math.random() * 3, '#ffb703', 0.32);
       }
@@ -440,11 +516,13 @@ class OffroadGame {
       let surfGrip = biomeGrip * (grounded === 2 ? 1.0 : 0.68);
       let dragVisc = 0.22;
       if (inZone && inZone.type === 'mud') {
-        surfGrip *= Math.min(1.18, 0.28 + 0.48 * this.mudGrip);
-        dragVisc = Math.max(0.45, 2.95 - 1.35 * Math.min(1.5, this.mudGrip));
+        const mudHard = this.offPenalty;
+        surfGrip *= Math.max(0.18, Math.min(1.18, (0.28 + 0.48 * this.mudGrip) * (1.12 - 0.52 * mudHard)));
+        dragVisc = Math.max(0.45, (2.95 - 1.35 * Math.min(1.5, this.mudGrip)) + 2.65 * mudHard);
       } else if (inZone && inZone.type === 'puddle') {
-        surfGrip *= (0.36 + 0.64 * this.waterResist);
-        dragVisc = Math.max(0.38, 2.15 - 1.45 * this.waterResist);
+        const watHard = this.offPenalty;
+        surfGrip *= Math.max(0.24, (0.36 + 0.64 * this.waterResist) * (1.08 - 0.36 * watHard));
+        dragVisc = Math.max(0.38, (2.15 - 1.45 * this.waterResist) + 1.45 * watHard);
       }
 
       if (gasOn) {

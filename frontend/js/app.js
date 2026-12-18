@@ -1153,8 +1153,11 @@
 
   // ---------- топ ----------
   const MEDALS = { 1: '🥇', 2: '🥈', 3: '🥉' };
+  const TOP_MODES = ['rating', 'offroad'];
+  let topMode = 'rating';
+  let topData = null;
 
-  function makeTopRow(item) {
+  function makeTopRow(item, mode = 'rating') {
     const row = document.createElement('div');
     row.className = 'top-row' + (item.is_me ? ' me' : '');
     const pl = document.createElement('div');
@@ -1170,38 +1173,67 @@
     nm.textContent = item.first_name + (item.is_me ? ' (ты)' : '');
     const sub = document.createElement('div');
     sub.className = 'top-sub';
-    sub.textContent = `${item.car_name} · ${item.wins} побед` + (item.plate ? ` · ${item.plate}` : '');
+    if (mode === 'offroad') {
+      sub.textContent = `${item.car_name}` + (item.plate ? ` · ${item.plate}` : '');
+    } else {
+      sub.textContent = `${item.car_name} · ${item.wins} побед` + (item.plate ? ` · ${item.plate}` : '');
+    }
     info.append(nm, sub);
     const sc = document.createElement('div');
     sc.className = 'top-score';
     const b = document.createElement('b');
-    b.textContent = `${item.rating} 🏆`;
     const sp = document.createElement('span');
-    sp.textContent = `${item.races} заезд.`;
+    if (mode === 'offroad') {
+      b.textContent = `${money(item.best_offroad_m || 0)} м`;
+      sp.textContent = `🏆 ${item.rating}`;
+    } else {
+      b.textContent = `${item.rating} 🏆`;
+      sp.textContent = `${item.races} заезд.`;
+    }
     sc.append(b, sp);
     row.append(pl, av, info, sc);
     return row;
   }
 
-  async function loadTop() {
+  function renderTopView() {
     const list = $('top-list');
     const meBar = $('top-me-bar');
-    try {
-      const data = await API.top();
-      $('top-my-place').textContent = `Ты #${data.my_place}`;
-      list.innerHTML = '';
-      if (!data.items.length) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-msg';
-        empty.textContent = 'Пока нет гонщиков';
-        list.append(empty);
-      } else {
-        data.items.forEach((it) => list.append(makeTopRow(it)));
-      }
-      const inTop = data.items.some((it) => it.is_me);
+    if (!list || !topData) return;
+    const isOff = topMode === 'offroad';
+    if ($('top-title')) $('top-title').textContent = isOff ? '🏔️ Топ-20 бездорожья' : '🏆 Топ-20 гонщиков';
+    const items = (isOff ? (topData.offroad_items || []) : (topData.items || [])).slice(0, 20);
+    const myPlace = isOff ? topData.offroad_my_place : topData.my_place;
+    const meObj = isOff ? topData.offroad_me : topData.me;
+    if ($('top-my-place')) $('top-my-place').textContent = myPlace ? `Ты #${myPlace}` : '';
+    list.innerHTML = '';
+    list.scrollTop = 0;
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-msg';
+      empty.textContent = isOff ? 'Пока никто не покорял бездорожье' : 'Пока нет гонщиков';
+      list.append(empty);
+    } else {
+      items.forEach((it) => list.append(makeTopRow(it, topMode)));
+    }
+    const inTop = items.some((it) => it.is_me);
+    if (meBar) {
       meBar.innerHTML = '';
-      meBar.classList.toggle('hidden', inTop);
-      if (!inTop && data.me) meBar.append(makeTopRow(data.me));
+      meBar.classList.toggle('hidden', inTop || !meObj);
+      if (!inTop && meObj) meBar.append(makeTopRow(meObj, topMode));
+    }
+  }
+
+  function switchTopMode(delta) {
+    const idx = TOP_MODES.indexOf(topMode);
+    topMode = TOP_MODES[(idx + delta + TOP_MODES.length) % TOP_MODES.length];
+    TG.haptic('select');
+    renderTopView();
+  }
+
+  async function loadTop() {
+    try {
+      topData = await API.top();
+      renderTopView();
     } catch (e) {
       toast('Не удалось загрузить топ: ' + e.message);
     }
@@ -1589,6 +1621,7 @@
       $('prof-races').textContent = `${u.wins} / ${u.races}`;
       $('prof-winrate').textContent = u.races ? `${Math.round(u.wins / u.races * 100)}%` : '—';
       $('prof-best').textContent = data.best_time ? `${data.best_time.toFixed(3)} с` : '—';
+      if ($('prof-offroad')) $('prof-offroad').textContent = (u.best_offroad_m || 0) > 0 ? `${money(u.best_offroad_m)} м` : '—';
       $('prof-refs').textContent = u.referrals_count || 0;
       renderProfilePlates(u);
 
@@ -2190,11 +2223,63 @@
     const st = $('sound-toggle');
     st.textContent = EngineAudio.enabled ? '🔊' : '🔇';
     st.onclick = () => { st.textContent = EngineAudio.toggle() ? '🔊' : '🔇'; };
-    // свайп по гаражу
+    // Переключатель топов (Топ-20 гонщиков ↔ Топ-20 бездорожья)
+    if ($('btn-top-prev')) $('btn-top-prev').onclick = () => switchTopMode(-1);
+    if ($('btn-top-next')) $('btn-top-next').onclick = () => switchTopMode(1);
+
+    // свайп по гаражу (перелистывание машин на сцене)
     let sx = null;
     const stage = $('garage-canvas');
     stage.addEventListener('pointerdown', (e) => { sx = e.clientX; });
     stage.addEventListener('pointerup', (e) => { if (sx != null && Math.abs(e.clientX - sx) > 40) switchCar(e.clientX < sx ? 1 : -1); sx = null; });
+
+    // Горизонтальный свайп между основными вкладками (Гараж ↔ Тюнинг ↔ Номера ↔ Топ ↔ Профиль)
+    const TAB_ORDER = ['garage', 'tuning', 'plates', 'top', 'profile'];
+    const appEl = $('app');
+    if (appEl) {
+      let tStartX = 0, tStartY = 0, tStartT = 0, tValid = false;
+      const shouldIgnoreSwipe = (target) => {
+        if (!target || !target.closest) return true;
+        if (!NAV_SCREENS.has(state.screen) || state.busy || slotTimer) return true;
+        if (document.querySelector('.modal:not(.hidden)')) return true;
+        return Boolean(target.closest('#garage-canvas, .garage-stage, input, select, textarea, canvas, .mkt-filters, .tune-slider-wrap'));
+      };
+      const finishTabSwipe = (endX, endY) => {
+        if (!tValid) return;
+        tValid = false;
+        const dx = endX - tStartX;
+        const dy = endY - tStartY;
+        const dt = Date.now() - tStartT;
+        if (dt > 650 || Math.abs(dx) < 62 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        const curIdx = TAB_ORDER.indexOf(state.screen);
+        if (curIdx < 0) return;
+        const nextIdx = curIdx + (dx < 0 ? 1 : -1);
+        if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) {
+          TG.haptic('select');
+          show(TAB_ORDER[nextIdx]);
+        }
+      };
+      appEl.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1 || shouldIgnoreSwipe(e.target)) { tValid = false; return; }
+        tStartX = e.touches[0].clientX;
+        tStartY = e.touches[0].clientY;
+        tStartT = Date.now();
+        tValid = true;
+      }, { passive: true });
+      appEl.addEventListener('touchend', (e) => {
+        if (!tValid || !e.changedTouches.length) return;
+        finishTabSwipe(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      }, { passive: true });
+      appEl.addEventListener('touchcancel', () => { tValid = false; }, { passive: true });
+      appEl.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'mouse' || e.button !== 0 || shouldIgnoreSwipe(e.target)) return;
+        tStartX = e.clientX; tStartY = e.clientY; tStartT = Date.now(); tValid = true;
+      });
+      appEl.addEventListener('pointerup', (e) => {
+        if (e.pointerType !== 'mouse') return;
+        finishTabSwipe(e.clientX, e.clientY);
+      });
+    }
     window.addEventListener('resize', () => requestAnimationFrame(drawGarage));
 
     const qs = new URLSearchParams(window.location.search);
