@@ -799,6 +799,20 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
   border-radius: 8px; padding: 5px 9px; font-size: 11px; font-weight: 800; cursor: pointer; }
 .tune-lvl-chip.active { background: rgba(46, 224, 122, 0.24); border-color: var(--green); color: #fff; }
 .tune-card.offroad-card { border-color: rgba(234, 179, 8, 0.28); }
+.lvl-pill.clickable-lvl { cursor: pointer; transition: transform .12s, box-shadow .15s; }
+.lvl-pill.clickable-lvl:active { transform: scale(.94); }
+.lvl-pill.x2-on { background: linear-gradient(135deg, #f59e0b, #fbbf24); color: #1b1300;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.55); border-color: #fde68a; }
+.prof-level-card.clickable { cursor: pointer; }
+.prof-lvl-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.xp-boost-badge { font-size: 11px; font-weight: 800; color: #fbbf24; }
+.xp-boost-badge.on { color: var(--green); }
+.booster-hero { display: flex; justify-content: space-between; align-items: center;
+  background: rgba(251, 191, 36, 0.10); border: 1px solid rgba(251, 191, 36, 0.30);
+  border-radius: 12px; padding: 10px 12px; }
+.booster-lvl { font-size: 16px; font-weight: 800; color: #fde047; }
+.booster-mult { font-size: 12px; font-weight: 800; color: var(--teal); }
+.booster-mult.on { color: var(--green); }
 
 /* ---------- Принудительный вертикальный режим ---------- */
 @media (min-width: 520px) and (min-height: 521px) {

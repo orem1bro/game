@@ -123,6 +123,7 @@ class UserUpdateIn(BaseModel):
     crystals: int | None = None
     energy: int | None = None
     best_offroad_m: int | None = None
+    xp_boost_x2: bool | None = None
     rating: int | None = None
     level: int | None = None
     win_streak: int | None = None
@@ -413,6 +414,8 @@ def api_user_update(uid: int, body: UserUpdateIn):
             updates["energy"] = max(0, min(100, int(body.energy)))
         if body.best_offroad_m is not None:
             updates["best_offroad_m"] = max(0, int(body.best_offroad_m))
+        if body.xp_boost_x2 is not None:
+            updates["xp_boost_x2"] = bool(body.xp_boost_x2)
         if body.rating is not None:
             updates["rating"] = max(0, int(body.rating))
         if body.level is not None:
@@ -616,6 +619,7 @@ def api_user_ach(uid: int, body: AchActionIn):
 def api_clear_ghosts(uid: int):
     conn = db()
     try:
+        conn.execute("DELETE FROM matches WHERE ghost_id IN (SELECT id FROM races_ghosts WHERE user_id = ?)", (uid,))
         cur = conn.execute("DELETE FROM races_ghosts WHERE user_id = ?", (uid,))
         conn.commit()
         return {"ok": True, "deleted": cur.rowcount}
@@ -1116,6 +1120,10 @@ function renderEditor() {
           <input type="number" id="f-offroad" min="0" value="${u.best_offroad_m || 0}">
         </div>
         <div class="field">
+          <label>⚡ Бустер уровня ×2 XP</label>
+          <label class="chk" style="padding:7px 2px"><input type="checkbox" id="f-xp2" ${u.xp_boost_x2 ? 'checked' : ''}> Активен ×2 XP навсегда</label>
+        </div>
+        <div class="field">
           <label>🏁 Заездов / Побед</label>
           <div class="row">
             <input type="number" id="f-races" value="${u.races || 0}" style="width:48%">
@@ -1202,7 +1210,7 @@ function renderCarsGrid() {
   list.forEach(c => {
     const isSel = c.id === u.selected_car_id;
     const t = c.tuning || {};
-    const apNote = t.admin_power ? ` · ⚡${t.admin_power} л.с.` : '';
+    const apNote = t.admin_power ? ` · ${t.admin_power_lock ? '🔒' : '⚡'}${t.admin_power} л.с.` : '';
     const tSum = c.owned ? `Дв.${t.engine||0} · Трб.${t.turbo||0} · КПП.${t.gearbox||0} · NOS.${t.nitro||0}${apNote}` : (c.admin_only ? '👑 Только через админку' : (c.price_crystals > 0 ? `💎 ${fmt(c.price_crystals)} кристаллов` : (c.min_rating > 0 ? `Эксклюзив ${c.min_rating} 🏆` : `${fmt(c.price)} ₽ · Ур.${c.min_level}`)));
     const row = document.createElement('div');
     row.className = 'car-row' + (c.admin_only ? ' admin-car' : '') + (c.owned ? ' owned' : '') + (isSel ? ' sel' : '');
@@ -1243,6 +1251,7 @@ async function saveProfile() {
         crystals: Number(document.getElementById('f-cryst').value),
         energy: Number(document.getElementById('f-energy').value),
         best_offroad_m: Number(document.getElementById('f-offroad').value),
+        xp_boost_x2: Boolean(document.getElementById('f-xp2') && document.getElementById('f-xp2').checked),
         rating: Number(document.getElementById('f-rating').value),
         level: Number(document.getElementById('f-lvl').value),
         win_streak: Number(document.getElementById('f-streak').value),
@@ -1333,9 +1342,11 @@ function renderTuneModal() {
       </select>
     </div>`;
   }).join('') + `<div class="field">
-      <label style="color:#ffe27a">⚡ Свои л.с. (база, пусто = сток)</label>
+      <label style="color:#ffe27a">⚡ Свои л.с. (пусто = сток)</label>
       <input type="number" min="0" max="50000" placeholder="Сток" value="${apwr}"
         oninput="tmDraft.admin_power = (Number(this.value) > 0) ? Math.round(Number(this.value)) : null">
+      <label class="chk" style="margin-top:6px;color:#fda4af"><input type="checkbox" ${tmDraft.admin_power_lock ? 'checked' : ''}
+        onchange="tmDraft.admin_power_lock = this.checked"> 🔒 Зафиксировать л.с. (игрок не сможет менять!)</label>
     </div>`;
 
   const optWrap = document.getElementById('tm-options');

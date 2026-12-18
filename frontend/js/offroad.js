@@ -466,6 +466,9 @@ class OffroadGame {
             const oCol = obs.kind === 'rock' ? '#9ba4b5' : '#8c5a32';
             this._emit(wx, gy + 0.08, -this.vx * 0.45 + (Math.random() - 0.5) * 3.5, 1.8 + Math.random() * 2.8, oCol, 0.38);
           }
+          if (window.EngineAudio && Math.abs(this.vx) > 2.2) {
+            EngineAudio.offBump(Math.min(1.2, obs.sev * (0.45 + 0.7 * this.offPenalty)));
+          }
         }
 
         // Брызги грязи/воды/снега
@@ -474,6 +477,9 @@ class OffroadGame {
             : (z && z.type === 'puddle' ? '#5cc8ff'
               : (this.biome === 'winter' ? '#e8f4ff' : '#7b5836'));
           this._emit(wx, gy + 0.05, -this.vx * 0.35 + (Math.random() - 0.5) * 3, 1.5 + Math.random() * 3.2, pCol, 0.45);
+          if (window.EngineAudio && z && (z.type === 'mud' || z.type === 'puddle')) {
+            EngineAudio.mudSquelch(Math.min(1.2, Math.abs(this.vx) / 7));
+          }
         }
       } else {
         this.wDeflect[i] *= 0.85;
@@ -490,6 +496,7 @@ class OffroadGame {
       this.vx *= Math.max(0.80, 1 - scrape * scrapeBrake * dt * 12);
       if (Math.abs(this.vx) > 1.8 && Math.random() < 0.6) {
         this._emit(this.cx, midGroundY + 0.06, -this.vx * 0.4 + (Math.random() - 0.5) * 4, 2 + Math.random() * 3, '#ffb703', 0.32);
+        if (window.EngineAudio) EngineAudio.offBump(Math.min(1.0, scrape * 3));
       }
     }
 
@@ -502,10 +509,12 @@ class OffroadGame {
         if (fullFlips >= 1) {
           this.flips += fullFlips;
           this._popup(this.cx, this.cy + 1.4, `🔥 САЛЬТО ×${fullFlips}! +${fullFlips * 450} ₽`, '#ffd54a');
+          if (window.EngineAudio) EngineAudio.flipFanfare();
           if (window.TG) TG.haptic('notify', 'success');
         } else if (this.airTime >= 1.15) {
           this.coinsRub += 120;
           this._popup(this.cx, this.cy + 1.3, '✈️ ПОЛЁТ +120 ₽', '#5ce1ff');
+          if (window.EngineAudio) EngineAudio.coinPickup();
         }
       }
       this.airTime = 0;
@@ -583,9 +592,14 @@ class OffroadGame {
     }
 
     this.wheelRot += (this.vx / this.wheelR) * dt;
-    if (window.EngineAudio) {
-      const rpmFake = 950 + Math.min(1, Math.abs(this.vx) / this.maxSpeed + (gasOn ? 0.28 : 0)) * 5200;
-      EngineAudio.update(rpmFake, 6500, gasOn ? 1 : 0.1, false);
+    if (window.EngineAudio && EngineAudio.enabled) {
+      if (!EngineAudio.nodes && (gasOn || brakeOn)) {
+        const cyl = (this.car.power || 80) > 450 ? 8 : ((this.car.weight || 1100) > 2200 ? 6 : 4);
+        EngineAudio.start(cyl);
+      }
+      const loadBoost = grounded > 0 ? (gasOn ? 0.34 : 0) : (gasOn ? 0.55 : 0);
+      const rpmFake = (hasFuel ? 950 : 0) + (hasFuel ? Math.min(1, Math.abs(this.vx) / this.maxSpeed + loadBoost) * 5100 : 0);
+      EngineAudio.update(rpmFake, gasOn || brakeOn, !hasFuel);
     }
 
     // Дистанция, чекпоинты и рекорд
@@ -594,11 +608,13 @@ class OffroadGame {
     if (this.maxDist >= this.nextCp) {
       this._popup(this.cx, this.cy + 1.5, `🏁 ${this.nextCp} м!`, '#2ee07a');
       this.nextCp += 250;
+      if (window.EngineAudio) EngineAudio.flipFanfare();
       if (window.TG) TG.haptic('impact', 'medium');
     }
     if (!this.passedRecord && this.bestRecordM > 0 && this.maxDist > this.bestRecordM) {
       this.passedRecord = true;
       this._popup(this.cx, this.cy + 1.7, '🏆 НОВЫЙ РЕКОРД!', '#ffd54a');
+      if (window.EngineAudio) EngineAudio.flipFanfare();
       if (window.TG) TG.haptic('notify', 'success');
     }
 
@@ -611,6 +627,7 @@ class OffroadGame {
         this.fuel = 100;
         this.emptyTimer = 0;
         this._popup(f.x, f.y + 0.7, '⛽ ПОЛНЫЙ БАК!', '#2ee07a');
+        if (window.EngineAudio) EngineAudio.fuelPickup();
         if (window.TG) TG.haptic('notify', 'success');
       }
     }
@@ -620,6 +637,7 @@ class OffroadGame {
         c.taken = true;
         this.coinsRub += c.val;
         this._popup(c.x, c.y + 0.5, `+${c.val} ₽`, '#ffcf40');
+        if (window.EngineAudio) EngineAudio.coinPickup();
         if (window.TG) TG.haptic('select');
       }
     }
@@ -630,6 +648,7 @@ class OffroadGame {
     if (cosT < -0.25 && roofWorldY <= this.surfaceY(roofWorldX) + 0.28) {
       this.roofTimer += dt;
       if (this.roofTimer > 0.32 * this.armor) {
+        if (window.EngineAudio) EngineAudio.offCrash();
         if (window.TG) TG.haptic('notify', 'error');
         this.finishRun('flip');
         return;

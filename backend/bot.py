@@ -52,17 +52,16 @@ async def cmd_start(message: Message, command: CommandObject):
                 row = None
             if row:
                 g, opp, car = row
-                duel_done = await s.scalar(
-                    select(Match.id).where(
+                duel_claimed = (await s.execute(
+                    select(Match.user_id, Match.finished).where(
                         Match.ghost_id == g.id,
                         Match.is_duel.is_(True),
-                        Match.finished.is_(True),
-                    ).limit(1)
-                )
-                if duel_done:
+                    )
+                )).all()
+                if any(fin for _, fin in duel_claimed) or any(uid != message.from_user.id for uid, _ in duel_claimed):
                     await message.answer(
-                        "⛔ <b>Эта дуэль уже завершена!</b>\n\n"
-                        "По одной ссылке на дуэль можно участвовать только <b>один раз</b>.",
+                        "⛔ <b>Эта дуэль уже недоступна!</b>\n\n"
+                        "По одной ссылке на дуэль может сыграть только <b>1 человек и 1 раз</b>.",
                         reply_markup=play_keyboard(),
                     )
                     return
@@ -236,8 +235,8 @@ async def cmd_garage(message: Message):
             lines.append(f"🚗 <b>{html.escape(c.name)}</b>{sel}\n     {c.power} л.с. · {c.weight} кг · класс {c.car_class}{bt}")
         else:
             if (c.price_crystals or 0) > 0:
-                can = "💎" if (user.crystals or 0) >= c.price_crystals else "🔒"
-                lines.append(f"{can} {html.escape(c.name)} — {c.price_crystals} 💎 (кристальный)\n     {c.power} л.с. · класс {c.car_class}")
+                can = "💎" if ((user.crystals or 0) >= c.price_crystals and (user.level or 1) >= (c.min_level or 1)) else "🔒"
+                lines.append(f"{can} {html.escape(c.name)} — {c.price_crystals} 💎 (ур. {c.min_level})\n     {c.power} л.с. · класс {c.car_class}")
             elif (c.min_rating or 0) > 0:
                 can = "🏆" if (user.rating or 0) >= c.min_rating else "🔒"
                 lines.append(f"{can} {html.escape(c.name)} — {c.min_rating} 🏆 (эксклюзив)\n     {c.power} л.с. · класс {c.car_class}")
@@ -400,6 +399,25 @@ async def on_pre_checkout(query: PreCheckoutQuery):
 async def on_successful_payment(message: Message):
     sp = message.successful_payment
     payload = sp.invoice_payload or ""
+    charge_id = sp.telegram_payment_charge_id
+
+    # Бустер ×2 XP навсегда за 50 звёзд
+    if payload.startswith("xp_boost:"):
+        async with SessionLocal() as s:
+            if await s.scalar(select(StarPayment).where(StarPayment.charge_id == charge_id)):
+                return
+            user = await upsert_user(s, _tg_user(message))
+            user.xp_boost_x2 = True
+            s.add(StarPayment(charge_id=charge_id, user_id=user.telegram_id,
+                              stars=sp.total_amount, crystals=0))
+            await s.commit()
+        await message.answer(
+            "⚡ <b>Бустер ×2 XP активирован навсегда!</b>\n"
+            "Теперь ты получаешь <b>в 2 раза больше опыта</b> за каждый заезд в драге и бездорожье!",
+            reply_markup=play_keyboard(),
+        )
+        return
+
     if not payload.startswith("crystals:"):
         return
     parts = payload.split(":")
@@ -408,7 +426,6 @@ async def on_successful_payment(message: Message):
     pack = next((p for p in STAR_PACKS if p["id"] == parts[2]), None)
     if not pack:
         return
-    charge_id = sp.telegram_payment_charge_id
     async with SessionLocal() as s:
         if await s.scalar(select(StarPayment).where(StarPayment.charge_id == charge_id)):
             return

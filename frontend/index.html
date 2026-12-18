@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=32">
+  <link rel="stylesheet" href="css/style.css?v=33">
 </head>
 <body>
 <div id="app">
@@ -17,7 +17,7 @@
         <div class="avatar sm" id="player-avatar"></div>
         <div class="prof-meta">
           <div class="pname" id="player-name">...</div>
-          <div class="prating"><span class="lvl-pill" id="player-level">Ур. 1</span> 🏆 <span id="player-rating">0</span> <span id="player-streak" class="streak-pill hidden">🔥 0</span></div>
+          <div class="prating"><span class="lvl-pill clickable-lvl" id="player-level" title="Бустер ×2 XP">Ур. 1</span> 🏆 <span id="player-rating">0</span> <span id="player-streak" class="streak-pill hidden">🔥 0</span></div>
         </div>
       </div>
       <div class="top-right-mini">
@@ -222,13 +222,16 @@
         </div>
       </div>
 
-      <div class="prof-level-card">
+      <div class="prof-level-card clickable" id="prof-level-card" title="Нажми, чтобы открыть ×2 XP бустер">
         <div class="prof-lvl-head">
           <b id="prof-level-txt">⭐ Уровень 1</b>
           <span id="prof-lvl-mult">Награда в гонках: ×1.00</span>
         </div>
         <div class="bar"><i id="prof-xp-bar"></i></div>
-        <div class="muted-sm" id="prof-xp-txt">0 / 120 XP</div>
+        <div class="prof-lvl-foot">
+          <span class="muted-sm" id="prof-xp-txt">0 / 120 XP</span>
+          <span class="xp-boost-badge" id="prof-xp-boost-tag">⚡ Бустер ×2 XP ›</span>
+        </div>
       </div>
 
       <div class="prof-grid">
@@ -313,7 +316,7 @@
         <p class="setup-note">🎲 Погода и время суток выпадают случайно перед заездом</p>
         <div class="mode-extra-btns">
           <button class="btn offroad-mode-btn full" id="btn-offroad-open">🏔️ БЕЗДОРОЖЬЕ · −20 ⚡ · Больше ₽!</button>
-          <button class="btn chase-mode-btn full" id="btn-chase-open">🚓 ПОГОНЯ ОТ ДПС · Ставки ×1–×5</button>
+          <button class="btn chase-mode-btn full" id="btn-chase-open">🚓 ПОГОНЯ ОТ ДПС · −30 ⚡ · Ставки ×1–×5</button>
         </div>
         <div class="actions">
           <button class="btn secondary" id="btn-setup-back">Назад</button>
@@ -574,6 +577,10 @@
       <button class="modal-close" id="chase-setup-close">✕</button>
     </div>
     <p class="muted-sm">Бесконечная погоня на автогазе! Объезжай трафик, мусор и шипы стрелками <b>▲ / ▼</b>. Успей нажать <b>🏃 УЙТИ</b> — умножишь ставку на звёзды (1★=×1 … 5★=×5)! Разобьёшься — ставка сгорит.</p>
+    <div class="offroad-info-row">
+      <span>⚡ Энергия: <b id="chase-en-txt">100/100</b></span>
+      <span>Стоимость: <b style="color:#fde047">−30 ⚡</b></span>
+    </div>
     <div class="slider-wrap">
       <div class="slider-val-row">
         <span>Ставка (до 10% баланса, макс. 50 000 ₽)</span>
@@ -586,7 +593,7 @@
       </div>
       <div class="slider-effect" id="chase-bet-preview">На 5★ можно забрать ×5 от ставки!</div>
     </div>
-    <button class="btn primary sm full" id="btn-chase-go">🚨 ПОГНАЛИ!</button>
+    <button class="btn primary sm full" id="btn-chase-go">🚨 ПОГНАЛИ! · −30 ⚡</button>
   </div>
 </div>
 
@@ -618,8 +625,25 @@
       <span id="en-timer-txt">Энергия полная!</span>
     </div>
     <div class="bar"><i id="en-bar" style="width:100%"></i></div>
-    <p class="muted-sm">Один заезд в <b>🏔️ Бездорожье</b> стоит <b>20 ⚡</b>. Восстанавливается сама: <b>+1 ⚡ каждые 1.5 мин</b> (Драг и ДПС энергию не тратят).</p>
+    <p class="muted-sm"><b>🏔️ Бездорожье</b> стоит <b>20 ⚡</b>, <b>🚓 Погоня от ДПС</b> — <b>30 ⚡</b>. Восстанавливается сама: <b>+1 ⚡ каждые 1.5 мин</b> (обычный Драг энергию не тратит).</p>
     <button class="btn primary sm full" id="btn-energy-refill">⚡ Пополнить до 100 ⚡ · 30 💎</button>
+  </div>
+</div>
+
+<div id="xp-booster-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>⚡ Бустер уровня ×2 XP</h3>
+      <button class="modal-close" id="xp-booster-close">✕</button>
+    </div>
+    <div class="booster-hero">
+      <div class="booster-lvl" id="boost-lvl-txt">⭐ Уровень 1</div>
+      <div class="booster-mult" id="boost-status-txt">Обычный опыт (×1 XP)</div>
+    </div>
+    <div class="bar"><i id="boost-xp-bar" style="width:0%"></i></div>
+    <div class="muted-sm" id="boost-xp-txt">0 / 120 XP до следующего уровня</div>
+    <p class="muted-sm">Бустер <b>×2 XP навсегда</b> удваивает весь получаемый опыт в <b>Драге</b> и <b>Бездорожье</b> — в 2 раза быстрее открывай новые уровни, тачки за кристаллы (Ур. 7 / 10 / 15) и повышенный бонус ₽!</p>
+    <button class="btn primary sm full" id="btn-xp-booster-buy">⭐ Купить ×2 XP навсегда · 50 ⭐</button>
   </div>
 </div>
 
@@ -679,13 +703,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=22"></script>
-<script src="js/api.js?v=29"></script>
+<script src="js/api.js?v=33"></script>
 <script src="js/physics.js?v=25"></script>
 <script src="js/cars.js?v=29"></script>
-<script src="js/audio.js?v=17"></script>
+<script src="js/audio.js?v=33"></script>
 <script src="js/race.js?v=17"></script>
 <script src="js/chase.js?v=23"></script>
-<script src="js/offroad.js?v=32"></script>
-<script src="js/app.js?v=32"></script>
+<script src="js/offroad.js?v=33"></script>
+<script src="js/app.js?v=33"></script>
 </body>
 </html>

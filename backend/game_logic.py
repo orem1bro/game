@@ -573,6 +573,8 @@ STAGE_CONFLICTS = {
     "off_bumper": "weight", "weight": "off_bumper",
 }
 
+POWER_LOCKED_PARTS = {"engine", "turbo", "intake", "exhaust", "ecu", "nitro"}
+
 DEFAULT_TUNING = {
     "engine": 0, "turbo": 0, "gearbox": 0, "tires": 0, "weight": 0,
     "intake": 0, "exhaust": 0, "ecu": 0, "nitro": 0,
@@ -583,6 +585,7 @@ DEFAULT_TUNING = {
     "spoiler": "none", "siren": "none", "neon": "none", "tint": "none", "color": "stock",
     "admin_paint": "none", "admin_aura": "none", "admin_roof": "none", "admin_wheels": "none",
     "admin_power": None,
+    "admin_power_lock": False,
     "owned": {},
     "max_stages": {},
 }
@@ -664,6 +667,7 @@ def normalize_tuning(t: dict | None) -> dict:
     res["engine_car_id"] = int(ecid) if isinstance(ecid, (int, float)) and int(ecid) > 0 else None
     apwr = t.get("admin_power")
     res["admin_power"] = max(1, min(50000, int(apwr))) if isinstance(apwr, (int, float)) and int(apwr) > 0 else None
+    res["admin_power_lock"] = bool(t.get("admin_power_lock"))
     owned = t.get("owned")
     if isinstance(owned, dict):
         res["owned"] = {k: list(v) for k, v in owned.items() if isinstance(v, list)}
@@ -678,13 +682,15 @@ def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None)
     eng, trb, gbx, tir, wgt = t["engine"], t["turbo"], t["gearbox"], t["tires"], t["weight"]
     intk, exh, ecu = t["intake"], t["exhaust"], t["ecu"]
     ot, og, os_, osn, ob = t["off_tires"], t["off_gearbox"], t["off_susp"], t["off_snorkel"], t["off_bumper"]
+    power_locked = bool(t.get("admin_power_lock") and t.get("admin_power"))
     base_pwr = t["admin_power"] if t.get("admin_power") else eng_src["power"]
     out["base_power"] = base_pwr
     out["base_weight"] = car["weight"]
     out["base_grip"] = car["grip"]
     out["base_final_drive"] = car["final_drive"]
     p_mult = (1 + 0.12 * eng) * (1 + 0.16 * trb) * (1 + 0.06 * intk) * (1 + 0.07 * exh) * (1 + 0.05 * ecu) * max(0.75, 1 - 0.03 * osn)
-    out["power"] = max(1, round(base_pwr * p_mult))
+    out["power"] = int(t["admin_power"]) if power_locked else max(1, round(base_pwr * p_mult))
+    out["power_locked"] = power_locked
     out["max_rpm"] = max(1500, eng_src["max_rpm"] + 250 * eng + 150 * intk + 100 * ecu - 100 * osn)
     out["idle_rpm"] = eng_src["idle_rpm"]
     out["weight"] = max(100, round(car["weight"] * (1 - 0.05 * wgt + 0.06 * ob) + 25 * ot + 35 * og))
@@ -698,7 +704,7 @@ def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None)
     out["final_drive"] = round(car["final_drive"] * t["final_mult"], 3)
     out["shift_mult"] = round(max(0.45, 1.0 - 0.16 * gbx + 0.14 * og), 3)
     out["eff_bonus"] = round(0.02 * gbx - 0.02 * og, 3)
-    out["nitro_lvl"] = t["nitro"]
+    out["nitro_lvl"] = 0 if power_locked else t["nitro"]
     # Внедорожные показатели для режима «Бездорожье»
     susp_map = {"low2": -0.28, "low1": -0.14, "stock": 0.0, "high1": 0.14, "high2": 0.28}
     base_clr = 0.35 + max(0.0, (car["wheel_radius"] - 0.28) * 1.4) + susp_map.get(t["suspension"], 0.0)
@@ -780,6 +786,7 @@ def plate_rarity_from_str(plate: str) -> str:
 
 
 # ---------- Пакеты Telegram Stars ----------
+XP_BOOSTER_STARS = 50
 STAR_PACKS = [
     {"id": "s10", "stars": 10, "crystals": 20, "badge": ""},
     {"id": "s25", "stars": 25, "crystals": 55, "badge": "+10%"},
@@ -1139,6 +1146,7 @@ ACHIEVEMENTS_BY_ID = {a["id"]: a for a in ACHIEVEMENTS}
 # ---------- Энергия и режим «Бездорожье» (Hill Climb) ----------
 MAX_ENERGY = 100
 OFFROAD_ENERGY_COST = 20
+CHASE_ENERGY_COST = 30
 ENERGY_REGEN_SEC = 90           # +1 ⚡ каждые 90 сек (20 ⚡ за 30 мин, 100 ⚡ за 2.5 часа)
 ENERGY_REFILL_CRYSTALS = 30     # пополнение до 100 ⚡ за 30 💎
 OFFROAD_BIOMES = ("forest", "mud_village", "winter")

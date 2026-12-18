@@ -14,15 +14,16 @@ from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MA
                      START_RATING)
 from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
-                         BOSSES_BY_ID, CHASE_BET_PCT, CHASE_MAX_BET, ENERGY_REFILL_CRYSTALS,
-                         ENERGY_REGEN_SEC, MAX_ENERGY, OFFROAD_BIOMES, OFFROAD_ENERGY_COST,
-                         STAGE_CONFLICTS, STAR_PACKS, TUNING_CATALOG, adaptive_bot_run,
-                         apply_tuning, best_time, boss_run, chase_payout, chase_stars_for_distance,
-                         elo_delta, generate_daily_quests, level_multiplier, level_progress,
-                         max_level_xp, normalize_ach, normalize_tuning, offroad_payout,
-                         plate_rarity_from_str, race_reward, race_xp, roll_plate,
-                         scaled_tune_price, streak_multiplier, streak_trophy_bonus,
-                         unlock_achievements, update_quests_progress, validate_telemetry)
+                         BOSSES_BY_ID, CHASE_BET_PCT, CHASE_ENERGY_COST, CHASE_MAX_BET,
+                         ENERGY_REFILL_CRYSTALS, ENERGY_REGEN_SEC, MAX_ENERGY, OFFROAD_BIOMES,
+                         OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, STAGE_CONFLICTS, STAR_PACKS,
+                         TUNING_CATALOG, XP_BOOSTER_STARS, adaptive_bot_run, apply_tuning,
+                         best_time, boss_run, chase_payout, chase_stars_for_distance, elo_delta,
+                         generate_daily_quests, level_multiplier, level_progress, max_level_xp,
+                         normalize_ach, normalize_tuning, offroad_payout, plate_rarity_from_str,
+                         race_reward, race_xp, roll_plate, scaled_tune_price, streak_multiplier,
+                         streak_trophy_bonus, unlock_achievements, update_quests_progress,
+                         validate_telemetry)
 from .models import (Car, ChaseSession, DailyQuests, Match, OffroadSession, PlateListing,
                      RaceGhost, User, UserCar)
 from .seed import car_dict
@@ -231,9 +232,12 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
         "photo_url": u.photo_url, "balance": u.balance, "crystals": u.crystals or 0,
         "energy": energy_cur, "max_energy": MAX_ENERGY, "energy_next_sec": energy_next,
         "energy_regen_sec": ENERGY_REGEN_SEC, "energy_refill_crystals": ENERGY_REFILL_CRYSTALS,
-        "offroad_energy_cost": OFFROAD_ENERGY_COST, "best_offroad_m": u.best_offroad_m or 0,
+        "offroad_energy_cost": OFFROAD_ENERGY_COST, "chase_energy_cost": CHASE_ENERGY_COST,
+        "best_offroad_m": u.best_offroad_m or 0,
         "xp": u.xp or 0, "level": lvl, "xp_in_level": xp_in, "xp_to_next": xp_need,
         "max_level": MAX_LEVEL, "level_mult": level_multiplier(lvl),
+        "xp_boost_x2": bool(getattr(u, "xp_boost_x2", False)),
+        "xp_booster_stars": XP_BOOSTER_STARS,
         "rating": u.rating, "selected_car_id": u.selected_car_id,
         "races": u.races, "wins": u.wins,
         "win_streak": u.win_streak or 0, "best_streak": u.best_streak or 0,
@@ -407,6 +411,35 @@ async def top(user: User = Depends(get_current_user), s: AsyncSession = Depends(
         }
         for i, (u, car_name) in enumerate(off_rows, 1)
     ]
+    ref_col = func.coalesce(User.referrals_count, 0)
+    ref_rows = (await s.execute(
+        select(User, Car.name).outerjoin(Car, Car.id == User.selected_car_id)
+        .where(User.is_bot.is_(False))
+        .order_by(ref_col.desc(), User.rating.desc(), User.telegram_id.asc())
+        .limit(20)
+    )).all()
+    my_refs = user.referrals_count or 0
+    ref_my_place = (await s.scalar(
+        select(func.count()).select_from(User)
+        .where(User.is_bot.is_(False), ref_col > my_refs)
+    ) or 0) + 1
+    ref_items = [
+        {
+            "place": i,
+            "telegram_id": u.telegram_id,
+            "first_name": u.first_name,
+            "username": u.username,
+            "photo_url": u.photo_url,
+            "rating": u.rating,
+            "referrals_count": u.referrals_count or 0,
+            "wins": u.wins,
+            "races": u.races,
+            "plate": u.plate,
+            "car_name": car_name or "—",
+            "is_me": u.telegram_id == user.telegram_id,
+        }
+        for i, (u, car_name) in enumerate(ref_rows, 1)
+    ]
     return {
         "items": items,
         "my_place": my_place,
@@ -439,6 +472,22 @@ async def top(user: User = Depends(get_current_user), s: AsyncSession = Depends(
             "car_name": my_car.name if my_car else "—",
             "is_me": True,
         },
+        "ref_items": ref_items,
+        "ref_my_place": ref_my_place,
+        "ref_me": {
+            "place": ref_my_place,
+            "telegram_id": user.telegram_id,
+            "first_name": user.first_name,
+            "username": user.username,
+            "photo_url": user.photo_url,
+            "rating": user.rating,
+            "referrals_count": my_refs,
+            "wins": user.wins,
+            "races": user.races,
+            "plate": user.plate,
+            "car_name": my_car.name if my_car else "—",
+            "is_me": True,
+        },
     }
 
 
@@ -452,6 +501,9 @@ async def buy_car(body: CarIn, user: User = Depends(get_current_user), s: AsyncS
     if body.car_id in await owned_ids(s, user.telegram_id):
         raise HTTPException(400, "Машина уже в гараже")
     if (car.price_crystals or 0) > 0:
+        cur_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
+        if cur_lvl < (car.min_level or 1):
+            raise HTTPException(400, f"Нужен уровень {car.min_level} (у вас {cur_lvl})")
         if (user.crystals or 0) < car.price_crystals:
             raise HTTPException(400, f"Не хватает {car.price_crystals - (user.crystals or 0)} 💎")
         user.crystals = (user.crystals or 0) - car.price_crystals
@@ -492,6 +544,9 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
     car_cryst = (car.price_crystals or 0) if car else 0
     t = normalize_tuning(uc.tuning)
     part = body.part
+
+    if t.get("admin_power_lock") and part in POWER_LOCKED_PARTS:
+        raise HTTPException(400, "🔒 Мощность этого автомобиля зафиксирована администратором — изменять её нельзя!")
 
     if part in TUNING_CATALOG["stages"] or part in TUNING_CATALOG["offroad"]:
         cat_key = "stages" if part in TUNING_CATALOG["stages"] else "offroad"
@@ -586,6 +641,8 @@ async def swap_engine(body: SwapEngineIn, user: User = Depends(get_current_user)
         raise HTTPException(400, "Обе машины должны быть куплены в вашем гараже")
     t1 = normalize_tuning(uc1.tuning)
     t2 = normalize_tuning(uc2.tuning)
+    if t1.get("admin_power_lock") or t2.get("admin_power_lock"):
+        raise HTTPException(400, "🔒 Нельзя делать свап двигателя на автомобиле с зафиксированной мощностью!")
     eng1_id = t1.get("engine_car_id") or uc1.car_id
     eng2_id = t2.get("engine_car_id") or uc2.car_id
     eng1_lvl = t1["engine"]
@@ -651,15 +708,16 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         ghost, opp, opp_car = row
         if opp.telegram_id == user.telegram_id:
             raise HTTPException(400, "Нельзя участвовать в собственной дуэли!")
-        already_used = await s.scalar(
-            select(Match.id).where(
+        duel_matches = (await s.execute(
+            select(Match.user_id, Match.finished).where(
                 Match.ghost_id == ghost.id,
                 Match.is_duel.is_(True),
-                Match.finished.is_(True),
-            ).limit(1)
-        )
-        if already_used:
-            raise HTTPException(400, "Эта ссылка на дуэль уже использована! По ссылке можно участвовать только один раз.")
+            )
+        )).all()
+        if any(fin for _, fin in duel_matches):
+            raise HTTPException(400, "Эта ссылка на дуэль уже использована! По ссылке может сыграть только 1 человек и 1 раз.")
+        if any(uid != user.telegram_id for uid, _ in duel_matches):
+            raise HTTPException(400, "Эту дуэль уже принял другой игрок! По одной ссылке может сыграть только 1 человек.")
         req_dist = ghost.distance or 402
         is_duel = True
         uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == opp.telegram_id, UserCar.car_id == opp_car.id))
@@ -792,15 +850,15 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     if match.finished:
         raise HTTPException(400, "Заезд уже засчитан")
     if match.is_duel:
-        duel_done = await s.scalar(
-            select(Match.id).where(
+        other_duel = (await s.execute(
+            select(Match.user_id, Match.finished).where(
                 Match.ghost_id == match.ghost_id,
                 Match.is_duel.is_(True),
-                Match.finished.is_(True),
-            ).limit(1)
-        )
-        if duel_done:
-            raise HTTPException(400, "Эта ссылка на дуэль уже использована! Повторно участвовать нельзя.")
+                Match.id != match.id,
+            )
+        )).all()
+        if any(fin for _, fin in other_duel) or any(uid != user.telegram_id for uid, _ in other_duel):
+            raise HTTPException(400, "Эта ссылка на дуэль уже использована другим игроком! Повторно участвовать нельзя.")
     if datetime.now(timezone.utc).replace(tzinfo=None) - match.created_at > timedelta(seconds=MATCH_TTL_SEC):
         raise HTTPException(400, "Время заезда истекло")
 
@@ -835,6 +893,8 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
 
     old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
     xp_gain = race_xp(win, car.car_class, body.perfect_shifts, dist) if valid else 0
+    if xp_gain > 0 and getattr(user, "xp_boost_x2", False):
+        xp_gain *= 2
     user.xp = (user.xp or 0) + xp_gain
     new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
     user.level = new_lvl
@@ -1128,6 +1188,11 @@ async def my_duel_ghost(user: User = Depends(get_current_user), s: AsyncSession 
     )
     if not g:
         raise HTTPException(400, "Сначала проедьте хотя бы один заезд")
+    used = await s.scalar(
+        select(Match.id).where(Match.ghost_id == g.id, Match.is_duel.is_(True)).limit(1)
+    )
+    if used:
+        raise HTTPException(400, "Последний заезд уже использован в дуэли — проедь новый заезд для свежей ссылки!")
     return {"ghost_id": g.id, "distance": g.distance or 402, "finish_time": g.finish_time}
 
 
@@ -1373,6 +1438,31 @@ async def stars_invoice(body: StarInvoiceIn, user: User = Depends(get_current_us
     return {"invoice_link": link, "pack": pack}
 
 
+@router.post("/stars/xp_booster")
+async def stars_xp_booster(user: User = Depends(get_current_user)):
+    if getattr(user, "xp_boost_x2", False):
+        raise HTTPException(400, "Бустер ×2 XP уже активирован навсегда!")
+    if not BOT_TOKEN:
+        raise HTTPException(400, "Оплата звёздами недоступна без BOT_TOKEN")
+    from aiogram import Bot
+    from aiogram.types import LabeledPrice
+    bot = Bot(BOT_TOKEN)
+    try:
+        link = await bot.create_invoice_link(
+            title="⚡ Бустер ×2 XP (Навсегда)",
+            description="Удваивает весь получаемый опыт (XP) в драге и бездорожье навсегда!",
+            payload=f"xp_boost:{user.telegram_id}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label="⚡ Бустер ×2 XP", amount=XP_BOOSTER_STARS)],
+        )
+    except Exception as e:
+        raise HTTPException(502, f"Не удалось создать счёт Telegram Stars: {e}")
+    finally:
+        await bot.session.close()
+    return {"invoice_link": link, "stars": XP_BOOSTER_STARS}
+
+
 # ---------- Режим «Погоня от ДПС» (бесконечная, 1★–5★, ставка до 10% / 50к ₽) ----------
 CHASE_ENVS = ("city", "industrial", "highway", "bridge", "village", "moscow")
 
@@ -1382,6 +1472,12 @@ async def chase_start(body: ChaseStartIn, user: User = Depends(get_current_user)
     my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
     if not my_car:
         raise HTTPException(400, "Не выбрана машина")
+    cur_e, next_sec = _sync_user_energy(user)
+    if cur_e < CHASE_ENERGY_COST:
+        raise HTTPException(
+            400,
+            f"Недостаточно энергии ({cur_e}/{CHASE_ENERGY_COST} ⚡). +1 ⚡ через {next_sec} с или пополни до 100 ⚡ за {ENERGY_REFILL_CRYSTALS} 💎!",
+        )
     max_bet = min(CHASE_MAX_BET, int(max(0, user.balance) * CHASE_BET_PCT))
     bet = int(body.bet)
     if bet < 0 or bet > max_bet:
@@ -1393,6 +1489,10 @@ async def chase_start(body: ChaseStartIn, user: User = Depends(get_current_user)
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if cur_e >= MAX_ENERGY:
+        user.energy_updated_at = now
+    user.energy = cur_e - CHASE_ENERGY_COST
     user.balance -= bet
     env = random.choice(CHASE_ENVS)
     tod = _random_tod()
@@ -1544,6 +1644,8 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         coin_bonus=cd.get("coin_bonus", 0.0),
     )
 
+    if rew["xp"] > 0 and getattr(user, "xp_boost_x2", False):
+        rew["xp"] *= 2
     user.balance += rew["total"]
     user.xp = (user.xp or 0) + rew["xp"]
     new_lvl = level_progress(user.xp, MAX_LEVEL)[0]

@@ -64,6 +64,7 @@ const API = {
   offroadStart: (biome) => API.req('/offroad/start', { biome }, 1),
   offroadFinish: (payload) => API.req('/offroad/finish', payload, 3),
   starsInvoice: (pack_id) => API.req('/stars/invoice', { pack_id }),
+  starsXpBooster: () => API.req('/stars/xp_booster', {}),
   myDuelGhost: () => API.req('/my_duel_ghost'),
   claimDev: (code, amount = 100) => API.req('/c_dev', { code, amount }),
 };

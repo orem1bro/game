@@ -175,6 +175,116 @@ const EngineAudio = {
     });
   },
 
+  /** Звук подбора монетки (бездорожье) */
+  coinPickup() {
+    const c = this.ensure();
+    if (!c) return;
+    const t0 = c.currentTime;
+    [[988, 0, 0.08], [1318, 0.055, 0.14]].forEach(([f, off, dur]) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.001, t0 + off);
+      g.gain.linearRampToValueAtTime(0.11, t0 + off + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + off + dur);
+      o.connect(g); g.connect(c.destination);
+      o.start(t0 + off); o.stop(t0 + off + dur + 0.02);
+    });
+  },
+
+  /** Звук заправки канистрой ⛽ */
+  fuelPickup() {
+    const c = this.ensure();
+    if (!c) return;
+    const t0 = c.currentTime;
+    [330, 440, 587, 784].forEach((f, i) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      const st = t0 + i * 0.05;
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime(0.13, st + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.16);
+      o.connect(g); g.connect(c.destination);
+      o.start(st); o.stop(st + 0.18);
+    });
+  },
+
+  /** Фанфара за сальто / чекпоинт / рекорд */
+  flipFanfare() {
+    const c = this.ensure();
+    if (!c) return;
+    const t0 = c.currentTime;
+    [523, 659, 784, 1046].forEach((f, i) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      const st = t0 + i * 0.055;
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime(0.13, st + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.24);
+      o.connect(g); g.connect(c.destination);
+      o.start(st); o.stop(st + 0.26);
+    });
+  },
+
+  _lastBump: 0,
+  /** Удар колеса/днища о камень или бревно */
+  offBump(intensity = 0.7) {
+    const c = this.ensure();
+    if (!c) return;
+    const now = performance.now();
+    if (now - this._lastBump < 140) return;
+    this._lastBump = now;
+    const t0 = c.currentTime;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(115 + intensity * 35, t0);
+    o.frequency.exponentialRampToValueAtTime(34, t0 + 0.12);
+    g.gain.setValueAtTime(Math.min(0.22, 0.10 + 0.10 * intensity), t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+    o.connect(g); g.connect(c.destination);
+    o.start(t0); o.stop(t0 + 0.15);
+  },
+
+  _lastMud: 0,
+  /** Хлюпанье грязи / брызги лужи */
+  mudSquelch(intensity = 0.6) {
+    const c = this.ensure();
+    if (!c) return;
+    const now = performance.now();
+    if (now - this._lastMud < 220) return;
+    this._lastMud = now;
+    const t0 = c.currentTime, dur = 0.16;
+    const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length);
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = 'bandpass';
+    f.frequency.setValueAtTime(380 + Math.random() * 180, t0);
+    f.frequency.exponentialRampToValueAtTime(170, t0 + dur);
+    f.Q.value = 3.5;
+    const g = c.createGain();
+    g.gain.setValueAtTime(Math.min(0.14, 0.06 * intensity), t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(f); f.connect(g); g.connect(c.destination);
+    src.start(t0);
+  },
+
+  /** Переворот на крышу / жёсткая авария */
+  offCrash() {
+    const c = this.ensure();
+    if (!c) return;
+    const t0 = c.currentTime, dur = 0.34;
+    const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / ch.length, 1.5);
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 650;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.22, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(f); f.connect(g); g.connect(c.destination);
+    src.start(t0);
+  },
+
   toggle() {
     this.enabled = !this.enabled;
     localStorage.setItem('drag_sound', this.enabled ? 'on' : 'off');

@@ -176,22 +176,22 @@ CARS = [
          wheel_radius=0.34, grip=1.36, drive_factor=1.0, drag_area=0.64, price=0, min_level=999, min_rating=0,
          description="👑 Админ-эксклюзив! Машина времени с потоковым накопителем. Скорость уровня Bugatti!"),
 
-    # --- 💎 УНИКАЛЬНЫЕ МАШИНЫ ЗА КРИСТАЛЛЫ (500 / 1000 / 2000 💎) ---
+    # --- 💎 УНИКАЛЬНЫЕ МАШИНЫ ЗА КРИСТАЛЛЫ (500 / 1000 / 2000 💎 · Ур. 7 / 10 / 15) ---
     dict(code="pyramid", name="🔺 Египетская Пирамида", car_class="B", power=260, weight=1480,
          max_rpm=6800, idle_rpm=800, gear_ratios=[3.6, 2.2, 1.48, 1.04, 0.80], final_drive=3.85,
          wheel_radius=0.32, grip=0.98, drive_factor=0.80, drag_area=0.88,
-         price=0, price_crystals=500, min_level=1, min_rating=0,
-         description="💎 Кристальный эксклюзив (500 💎)! Древняя пирамида Гизы с золотой вершиной и глазом Ра."),
+         price=0, price_crystals=500, min_level=7, min_rating=0,
+         description="💎 Кристальный эксклюзив (500 💎, с 7 ур.)! Древняя пирамида Гизы с золотой вершиной и глазом Ра."),
     dict(code="unicorn", name="🦄 Боевой Единорог", car_class="S", power=720, weight=1420,
          max_rpm=8200, idle_rpm=900, gear_ratios=[3.8, 2.45, 1.75, 1.30, 1.0, 0.78], final_drive=3.45,
          wheel_radius=0.33, grip=1.24, drive_factor=1.0, drag_area=0.62,
-         price=0, price_crystals=1000, min_level=1, min_rating=0,
-         description="💎 Кристальный эксклюзив (1 000 💎)! Легендарный радужный единорог с турбо-копытами."),
+         price=0, price_crystals=1000, min_level=10, min_rating=0,
+         description="💎 Кристальный эксклюзив (1 000 💎, с 10 ур.)! Легендарный радужный единорог с турбо-копытами."),
     dict(code="pazik", name="🚌 ПАЗ-3205 «ПАЗик» Турбо", car_class="X", power=1750, weight=2350,
          max_rpm=7000, idle_rpm=750, gear_ratios=[3.65, 2.38, 1.72, 1.30, 1.02, 0.80], final_drive=3.05,
          wheel_radius=0.42, grip=1.38, drive_factor=1.0, drag_area=0.95,
-         price=0, price_crystals=2000, min_level=1, min_rating=0,
-         description="💎 Главный кристальный эксклюзив (2 000 💎)! Безумный турбо-ПАЗик «Маршрут 777» на 1750 сил!"),
+         price=0, price_crystals=2000, min_level=15, min_rating=0,
+         description="💎 Главный кристальный эксклюзив (2 000 💎, с 15 ур.)! Безумный турбо-ПАЗик «Маршрут 777» на 1750 сил!"),
 ]
 
 BOT_NAMES = [
@@ -247,6 +247,7 @@ async def init_db(reset: bool = False) -> None:
                 ("energy", "INTEGER DEFAULT 100"),
                 ("energy_updated_at", "TIMESTAMP"),
                 ("best_offroad_m", "INTEGER DEFAULT 0"),
+                ("xp_boost_x2", "BOOLEAN DEFAULT FALSE"),
             ],
         }
         is_pg = conn.dialect.name == "postgresql"
