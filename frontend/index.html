@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=25">
+  <link rel="stylesheet" href="css/style.css?v=29">
 </head>
 <body>
 <div id="app">
@@ -21,6 +21,7 @@
         </div>
       </div>
       <div class="currencies">
+        <button class="energy-pill clickable" id="btn-energy-open" title="Энергия Бездорожья">⚡ <span id="player-energy">100</span></button>
         <button class="balance clickable" id="btn-buy-coins"><span id="player-balance">0</span> ₽ <i class="plus">+</i></button>
         <button class="crystals clickable" id="btn-buy-stars">💎 <span id="player-crystals">0</span> <i class="plus blue">+</i></button>
       </div>
@@ -69,9 +70,10 @@
     <div class="tune-preview">
       <canvas id="tune-canvas"></canvas>
     </div>
-    <div class="tune-tabs three">
+    <div class="tune-tabs four">
       <button class="tune-tab active" data-sub="stages">⚙️ Железо</button>
-      <button class="tune-tab" data-sub="setup">🎛️ Настройка</button>
+      <button class="tune-tab" data-sub="offroad">🏔️ Оффроуд</button>
+      <button class="tune-tab" data-sub="setup">🎛️ Настр.</button>
       <button class="tune-tab" data-sub="options">🎨 Вид</button>
     </div>
     <div class="scroll-list" id="tune-list"></div>
@@ -301,7 +303,10 @@
           </div>
         </div>
         <p class="setup-note">🎲 Погода и время суток выпадают случайно перед заездом</p>
-        <button class="btn chase-mode-btn full" id="btn-chase-open">🚓 ПОГОНЯ ОТ ДПС · Ставки ×1–×5</button>
+        <div class="mode-extra-btns">
+          <button class="btn offroad-mode-btn full" id="btn-offroad-open">🏔️ БЕЗДОРОЖЬЕ · −5 ⚡ · Больше ₽!</button>
+          <button class="btn chase-mode-btn full" id="btn-chase-open">🚓 ПОГОНЯ ОТ ДПС · Ставки ×1–×5</button>
+        </div>
         <div class="actions">
           <button class="btn secondary" id="btn-setup-back">Назад</button>
           <button class="btn primary" id="btn-setup-go">НАЙТИ СОПЕРНИКА 🔍</button>
@@ -369,6 +374,16 @@
         <button class="ctl lane-btn" id="btn-lane-up">▲</button>
         <button class="ctl lane-btn" id="btn-lane-down">▼</button>
       </div>
+    </div>
+  </section>
+
+  <!-- ===== БЕЗДОРОЖЬЕ (HILL CLIMB) ===== -->
+  <section id="screen-offroad" class="screen">
+    <canvas id="offroad-canvas"></canvas>
+    <button class="ctl offroad-exit" id="btn-offroad-exit">🏁 Забрать ₽</button>
+    <div class="offroad-controls">
+      <button class="ctl pedal-brake" id="btn-off-brake"><span>ТОРМОЗ</span></button>
+      <button class="ctl gas" id="btn-off-gas"><span>ГАЗ</span></button>
     </div>
   </section>
 
@@ -584,6 +599,67 @@
   </div>
 </div>
 
+<div id="energy-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>⚡ Энергия Бездорожья</h3>
+      <button class="modal-close" id="energy-close">✕</button>
+    </div>
+    <div class="energy-hero">
+      <b id="en-cur-txt">⚡ 100 / 100</b>
+      <span id="en-timer-txt">Энергия полная!</span>
+    </div>
+    <div class="bar"><i id="en-bar" style="width:100%"></i></div>
+    <p class="muted-sm">Один заезд в <b>🏔️ Бездорожье</b> стоит <b>5 ⚡</b>. Восстанавливается сама: <b>+1 ⚡ каждые 1.5 мин</b> (Драг и ДПС энергию не тратят).</p>
+    <button class="btn primary sm full" id="btn-energy-refill">⚡ Пополнить до 100 ⚡ · 30 💎</button>
+  </div>
+</div>
+
+<div id="offroad-setup-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>🏔️ Русское Бездорожье</h3>
+      <button class="modal-close" id="offroad-setup-close">✕</button>
+    </div>
+    <p class="muted-sm">Холмы, грязь, брёвна, мостики и канистры ⛽! Награда в <b>₽ выше Драга</b> и растёт от дистанции. В воздухе педали крутят сальто (+450 ₽)!</p>
+    <div class="offroad-info-row">
+      <span>⚡ Энергия: <b id="off-en-txt">100/100</b></span>
+      <span>🚩 Рекорд: <b class="teal" id="off-best-txt">0 м</b></span>
+    </div>
+    <div class="setup-group">
+      <div class="setup-label">Маршрут</div>
+      <div class="setup-opts" id="offroad-biome-opts">
+        <button class="setup-opt active" data-biome="forest"><b>🌲 Лес</b><span>Грунтовка и брёвна</span></button>
+        <button class="setup-opt" data-biome="mud_village"><b>🏡 Распутица</b><span>Глубокая грязь</span></button>
+        <button class="setup-opt" data-biome="winter"><b>❄️ Зимник</b><span>Скользкий снег</span></button>
+        <button class="setup-opt" data-biome="random"><b>🎲 Случайно</b><span>Любой биом</span></button>
+      </div>
+    </div>
+    <div class="muted-sm" id="off-car-tip">💡 Прокачай раздел «🏔️ Оффроуд» в Тюнинге для грязи и крутых горок!</div>
+    <button class="btn primary sm full" id="btn-offroad-go">🏔️ В БЕЗДОРОЖЬЕ · −5 ⚡</button>
+  </div>
+</div>
+
+<div id="offroad-result-modal" class="modal hidden">
+  <div class="modal-card" style="text-align:center">
+    <h2 id="offres-title" style="font-size:24px">⛽ КОНЧИЛСЯ БЕНЗИН!</h2>
+    <p class="muted-sm" id="offres-sub"></p>
+    <div class="res-pb hidden" id="offres-record">🏆 НОВЫЙ ЛИЧНЫЙ РЕКОРД!</div>
+    <div class="res-stats" style="text-align:left">
+      <div>Пройдено<b id="offres-dist">0 м</b></div>
+      <div>За дистанцию и чекпоинты<b id="offres-dist-rub">+0 ₽</b></div>
+      <div>Собрано монет и полётов<b id="offres-coins-rub">+0 ₽</b></div>
+      <div>Сальто в воздухе<b id="offres-flips">0</b></div>
+      <div>Опыт<b class="teal" id="offres-xp">+0 XP</b></div>
+      <div>Итого заработано<b class="green" id="offres-payout">+0 ₽</b></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn secondary sm" id="btn-offres-garage">В гараж</button>
+      <button class="btn primary sm" id="btn-offres-again">🏔️ Ещё (−5 ⚡)</button>
+    </div>
+  </div>
+</div>
+
 <div id="rotate-overlay" class="rotate-overlay">
   <div class="rotate-card">
     <div class="rotate-ico">📱</div>
@@ -595,12 +671,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=22"></script>
-<script src="js/api.js?v=17"></script>
+<script src="js/api.js?v=29"></script>
 <script src="js/physics.js?v=25"></script>
-<script src="js/cars.js?v=26"></script>
+<script src="js/cars.js?v=29"></script>
 <script src="js/audio.js?v=17"></script>
 <script src="js/race.js?v=17"></script>
 <script src="js/chase.js?v=23"></script>
-<script src="js/app.js?v=28"></script>
+<script src="js/offroad.js?v=29"></script>
+<script src="js/app.js?v=29"></script>
 </body>
 </html>

@@ -1238,9 +1238,10 @@ const CarArt = (() => {
     const t = o.tuning || {};
     const color = o.color || (t.color && t.color !== 'stock' ? t.color : sp.color);
     const suspBase = SUSP_OFF[t.suspension] || 0;
+    const offLift = (Number(t.off_susp) || 0) * 0.048;
     const now = o.time != null ? o.time : performance.now() / 1000;
     const hoverY = sp.hoverBase ? sp.hoverBase + Math.sin(now * 3.8) * (sp.hoverAmp || 0.06) : 0;
-    const suspY = suspBase * (sp.wheelR > 0.5 ? 1.8 : 1.0) + hoverY; // смещение кузова в метрах (+ вверх, - вниз)
+    const suspY = (suspBase + offLift) * (sp.wheelR > 0.5 ? 1.6 : 1.0) + hoverY; // смещение кузова в метрах (+ вверх, - вниз)
     const lights = o.lights || 0;
     const lw = Math.max(1.1, s * 0.045);
     const H = makeH(ctx, s, lw);
@@ -1405,6 +1406,30 @@ const CarArt = (() => {
           H.rect(-0.22, botY + 0.24, 0.02, botY + 0.50, '#22242d');                       // контейнер парашюта
           H.line([[-0.22, botY + 0.37], [0.02, botY + 0.37]], '#ff3b3b', H.lw * 0.9);
         }
+      }
+
+      // внедорожный тюнинг: кенгурятник + экспедиционный бак/канистра + шноркель
+      const ob = Number(t.off_bumper) || 0;
+      if (ob > 0 && sp.headlight) {
+        const L = sp.length, hy = sp.headlight[1];
+        const botY = Math.min(...sp.body.map((p) => p[1]));
+        H.line([[L - 0.10, botY + 0.04], [L + 0.16, botY + 0.10], [L + 0.18, hy + 0.14], [L - 0.06, hy + 0.16]], '#242832', H.lw * 1.9);
+        H.line([[L - 0.02, hy - 0.04], [L + 0.18, hy - 0.02]], '#3a4150', H.lw * 1.3);
+        H.circle(L + 0.17, botY + 0.13, 0.042, '#e53935'); // крюк лебёдки
+        if (ob >= 2) {
+          // красная экспедиционная канистра сзади/на крыше
+          const jx = 0.06, jy = botY + 0.28;
+          H.rect(jx - 0.20, jy, jx - 0.02, jy + 0.28, '#d32f2f');
+          H.line([[jx - 0.17, jy + 0.05], [jx - 0.05, jy + 0.23]], '#8e1b1b', H.lw * 0.7);
+          H.line([[jx - 0.05, jy + 0.05], [jx - 0.17, jy + 0.23]], '#8e1b1b', H.lw * 0.7);
+        }
+      }
+      const osn = Number(t.off_snorkel) || 0;
+      if (osn > 0 && sp.roof) {
+        const [rx, ry] = sp.roof;
+        const sx0 = Math.min(sp.length - 0.45, rx + 0.72), sy0 = Math.max(0.65, ry - 0.46);
+        H.line([[sx0 + 0.22, sy0], [sx0, sy0 + 0.05], [rx + 0.34, ry + 0.10]], '#1c1f28', H.lw * 1.8);
+        H.rect(rx + 0.26, ry + 0.08, rx + 0.44, ry + 0.20, osn >= 3 ? '#d97706' : '#242833'); // голова шноркеля / циклон
       }
 
       // спойлер (тюнинг)
@@ -1587,8 +1612,26 @@ const CarArt = (() => {
 
     const rimStyle = (t.rims && t.rims !== 'stock') ? t.rims : sp.rim;
     const aw = t.admin_wheels || 'none';
-    sp.wheels.forEach((wx) => {
-      const wcx = wx * s, wcy = -sp.wheelR * s, wr = sp.wheelR * s;
+    const mudLvl = Number(t.off_tires) || 0;
+    sp.wheels.forEach((wx, idx) => {
+      const wOff = (o.wheelOff && o.wheelOff[idx]) ? o.wheelOff[idx] * s : 0;
+      const wcx = wx * s, wcy = -sp.wheelR * s + wOff, wr = sp.wheelR * (1 + mudLvl * 0.035) * s;
+      if (mudLvl > 0) {
+        // зубастый грязевой протектор боггеров
+        ctx.save();
+        ctx.translate(wcx, wcy);
+        ctx.rotate(o.rot || 0);
+        const lugs = 12;
+        ctx.fillStyle = '#14151a';
+        for (let k = 0; k < lugs; k++) {
+          const a = k * TAU / lugs;
+          ctx.save();
+          ctx.rotate(a);
+          ctx.fillRect(-wr * 0.11, -wr * 1.07, wr * 0.22, wr * 0.14);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
       wheel(ctx, wcx, wcy, wr, o.rot || 0, rimStyle, lw, o.blur || 0);
       if (aw !== 'none') {
         ctx.save();

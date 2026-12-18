@@ -341,24 +341,28 @@ TUNING_CATALOG = {
         "gearbox": {
             "name": "Коробка и сцепление", "icon": "⚙️", "max": 3,
             "desc": "−16% время переключения, +2% КПД за уровень",
+            "conflict": "off_gearbox", "conflict_name": "Понижайка 4×4",
             "prices": [1000, 2800, 7500],
             "labels": ["Сток КПП", "Короткая кулиса", "Керамика + ряд", "Кулачковая КПП"],
         },
         "tires": {
             "name": "Резина (слики)", "icon": "🛞", "max": 3,
             "desc": "+0.08 к зацепу на старте за уровень",
+            "conflict": "off_tires", "conflict_name": "Грязевая резина",
             "prices": [900, 2500, 6500],
             "labels": ["Кама Евро", "Полуслики", "Драг-слики", "Липкие Хузьеры"],
         },
         "weight": {
             "name": "Облегчение", "icon": "🪶", "max": 3,
             "desc": "−5% веса кузова за уровень",
+            "conflict": "off_bumper", "conflict_name": "Кенгурятник и бак",
             "prices": [800, 2200, 5500],
             "labels": ["Сток салон", "Минус запаска", "Пластик + ковш", "Каркас и карбон"],
         },
         "intake": {
             "name": "Впуск / Нулевик", "icon": "💨", "max": 3,
             "desc": "+6% мощности и +150 об/мин за уровень",
+            "conflict": "off_snorkel", "conflict_name": "Шноркель",
             "prices": [700, 1900, 4800],
             "labels": ["Сток фильтр", "Нулевик K&N", "Холодный впуск", "Ресивер + дроссели"],
         },
@@ -379,6 +383,43 @@ TUNING_CATALOG = {
             "desc": "Мощнейший рывок кнопкой NITRO в заезде + синее пламя",
             "prices": [4500, 12000, 28000],
             "labels": ["Нет", "NOS 50 л.с. (1.8с)", "NOS 100 л.с. (2.6с)", "NOS 180 л.с. (3.6с)"],
+        },
+    },
+    "offroad": {
+        "off_tires": {
+            "name": "Грязевая резина", "icon": "🛞", "max": 3,
+            "desc": "🏔️ +30% зацепа в грязи/горах · 🏁 Драг: −0.04 зацеп, +18% трение, +25 кг/ур.",
+            "conflict": "tires", "conflict_name": "Резина (слики)",
+            "prices": [1100, 3200, 8200],
+            "labels": ["Нет", "АТ протектор", "Mud-Terrain", "Злые Боггеры"],
+        },
+        "off_gearbox": {
+            "name": "Понижайка и Блокировки", "icon": "⚙️", "max": 3,
+            "desc": "🏔️ +24% тяги в крутые горы · 🏁 Драг: +14% время КПП, −2% КПД, +35 кг/ур.",
+            "conflict": "gearbox", "conflict_name": "Коробка и сцепление",
+            "prices": [1300, 3600, 9200],
+            "labels": ["Нет", "Самоблок", "Раздатка 4×4", "Жёсткие блокировки"],
+        },
+        "off_susp": {
+            "name": "Ралли-лифт подвески", "icon": "🔩", "max": 3,
+            "desc": "🏔️ Высокий клиренс, гасит брёвна и прыжки · 🏁 Драг: +12% парусность/ур.",
+            "conflict": "suspension", "conflict_name": "Занижение БПАН",
+            "prices": [950, 2700, 6900],
+            "labels": ["Нет", "Пружины +5 см", "Ралли-стойки +10 см", "Трофи-порталы +16 см"],
+        },
+        "off_snorkel": {
+            "name": "Шноркель", "icon": "🤿", "max": 3,
+            "desc": "🏔️ Защита в воде/грязи, −11% расход ⛽ · 🏁 Драг: −3% л.с., −100 об/мин/ур.",
+            "conflict": "intake", "conflict_name": "Впуск / Нулевик",
+            "prices": [800, 2200, 5600],
+            "labels": ["Нет", "Вывод под крыло", "Шноркель Safari", "Трофи-шноркель + циклон"],
+        },
+        "off_bumper": {
+            "name": "Кенгурятник и Доп. бак", "icon": "🛡️", "max": 3,
+            "desc": "🏔️ +18% бак ⛽, сносит брёвна, защита крыши · 🏁 Драг: +6% веса, +5% парусность/ур.",
+            "conflict": "weight", "conflict_name": "Облегчение",
+            "prices": [1050, 3000, 7600],
+            "labels": ["Нет", "Стальной бампер", "Кенгурятник + канистра", "Экспедиционный обвес"],
         },
     },
     "options": {
@@ -525,9 +566,17 @@ ADMIN_EXCLUSIVE_OPTIONS = {
     },
 }
 
+STAGE_CONFLICTS = {
+    "off_tires": "tires", "tires": "off_tires",
+    "off_gearbox": "gearbox", "gearbox": "off_gearbox",
+    "off_snorkel": "intake", "intake": "off_snorkel",
+    "off_bumper": "weight", "weight": "off_bumper",
+}
+
 DEFAULT_TUNING = {
     "engine": 0, "turbo": 0, "gearbox": 0, "tires": 0, "weight": 0,
     "intake": 0, "exhaust": 0, "ecu": 0, "nitro": 0,
+    "off_tires": 0, "off_gearbox": 0, "off_susp": 0, "off_snorkel": 0, "off_bumper": 0,
     "tire_psi": 2.2, "final_mult": 1.0,
     "engine_car_id": None,
     "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
@@ -535,6 +584,7 @@ DEFAULT_TUNING = {
     "admin_paint": "none", "admin_aura": "none", "admin_roof": "none", "admin_wheels": "none",
     "admin_power": None,
     "owned": {},
+    "max_stages": {},
 }
 
 
@@ -583,12 +633,21 @@ def scaled_tune_price(base_price: int, car_price: int, min_rating: int = 0, code
 
 
 def normalize_tuning(t: dict | None) -> dict:
-    res = {**DEFAULT_TUNING, "owned": {}}
+    res = {**DEFAULT_TUNING, "owned": {}, "max_stages": {}}
     if not isinstance(t, dict):
         return res
-    for k, meta in TUNING_CATALOG["stages"].items():
-        v = t.get(k, 0)
-        res[k] = max(0, min(meta["max"], int(v))) if isinstance(v, (int, float)) else 0
+    raw_ms = t.get("max_stages") if isinstance(t.get("max_stages"), dict) else {}
+    ms: dict[str, int] = {}
+    for cat_key in ("stages", "offroad"):
+        for k, meta in TUNING_CATALOG[cat_key].items():
+            v = t.get(k, 0)
+            cur = max(0, min(meta["max"], int(v))) if isinstance(v, (int, float)) else 0
+            res[k] = cur
+            prev_m = raw_ms.get(k, 0)
+            pm = max(0, min(meta["max"], int(prev_m))) if isinstance(prev_m, (int, float)) else 0
+            if max(cur, pm) > 0:
+                ms[k] = max(cur, pm)
+    res["max_stages"] = ms
     for k, meta in TUNING_CATALOG["options"].items():
         valid = {it["id"] for it in meta["items"]}
         v = t.get(k)
@@ -612,32 +671,47 @@ def normalize_tuning(t: dict | None) -> dict:
 
 
 def apply_tuning(car: dict, tuning: dict | None, engine_car: dict | None = None) -> dict:
-    """Возвращает копию характеристик авто с учётом внутреннего тюнинга и свапа мотора."""
+    """Возвращает копию характеристик авто с учётом драгового/внедорожного тюнинга и свапа мотора."""
     t = normalize_tuning(tuning)
     out = dict(car)
     eng_src = engine_car if (engine_car and engine_car.get("id") != car.get("id")) else car
     eng, trb, gbx, tir, wgt = t["engine"], t["turbo"], t["gearbox"], t["tires"], t["weight"]
     intk, exh, ecu = t["intake"], t["exhaust"], t["ecu"]
+    ot, og, os_, osn, ob = t["off_tires"], t["off_gearbox"], t["off_susp"], t["off_snorkel"], t["off_bumper"]
     base_pwr = t["admin_power"] if t.get("admin_power") else eng_src["power"]
     out["base_power"] = base_pwr
     out["base_weight"] = car["weight"]
     out["base_grip"] = car["grip"]
     out["base_final_drive"] = car["final_drive"]
-    p_mult = (1 + 0.12 * eng) * (1 + 0.16 * trb) * (1 + 0.06 * intk) * (1 + 0.07 * exh) * (1 + 0.05 * ecu)
-    out["power"] = round(base_pwr * p_mult)
-    out["max_rpm"] = eng_src["max_rpm"] + 250 * eng + 150 * intk + 100 * ecu
+    p_mult = (1 + 0.12 * eng) * (1 + 0.16 * trb) * (1 + 0.06 * intk) * (1 + 0.07 * exh) * (1 + 0.05 * ecu) * max(0.75, 1 - 0.03 * osn)
+    out["power"] = max(1, round(base_pwr * p_mult))
+    out["max_rpm"] = max(1500, eng_src["max_rpm"] + 250 * eng + 150 * intk + 100 * ecu - 100 * osn)
     out["idle_rpm"] = eng_src["idle_rpm"]
-    out["weight"] = round(car["weight"] * (1 - 0.05 * wgt))
+    out["weight"] = max(100, round(car["weight"] * (1 - 0.05 * wgt + 0.06 * ob) + 25 * ot + 35 * og))
     psi = t["tire_psi"]
     dp = 2.2 - psi
     psi_grip = 0.16 * dp if dp >= 0 else 0.12 * dp
-    roll_mult = (1.0 + 0.85 * dp) if dp >= 0 else max(0.45, 1.0 + 0.50 * dp)
-    out["grip"] = round(max(0.45, car["grip"] + 0.08 * tir + psi_grip), 3)
+    roll_mult = ((1.0 + 0.85 * dp) if dp >= 0 else max(0.45, 1.0 + 0.50 * dp)) * (1.0 + 0.18 * ot)
+    out["grip"] = round(max(0.40, car["grip"] + 0.08 * tir - 0.04 * ot + psi_grip), 3)
     out["roll_mult"] = round(roll_mult, 3)
+    out["drag_area"] = round(car["drag_area"] * (1.0 + 0.12 * os_ + 0.05 * ob), 3)
     out["final_drive"] = round(car["final_drive"] * t["final_mult"], 3)
-    out["shift_mult"] = round(max(0.45, 1.0 - 0.16 * gbx), 3)
-    out["eff_bonus"] = round(0.02 * gbx, 3)
+    out["shift_mult"] = round(max(0.45, 1.0 - 0.16 * gbx + 0.14 * og), 3)
+    out["eff_bonus"] = round(0.02 * gbx - 0.02 * og, 3)
     out["nitro_lvl"] = t["nitro"]
+    # Внедорожные показатели для режима «Бездорожье»
+    susp_map = {"low2": -0.28, "low1": -0.14, "stock": 0.0, "high1": 0.14, "high2": 0.28}
+    base_clr = 0.35 + max(0.0, (car["wheel_radius"] - 0.28) * 1.4) + susp_map.get(t["suspension"], 0.0)
+    out["offroad"] = {
+        "mud_grip": round((0.72 + 0.30 * ot - 0.08 * tir) * (1.22 if car["drive_factor"] >= 0.8 else 1.0), 3),
+        "climb_mult": round(1.0 + 0.24 * og + 0.10 * ot, 3),
+        "clearance": round(max(0.08, base_clr + 0.26 * os_), 3),
+        "susp_travel": round(1.0 + 0.32 * os_, 3),
+        "fuel_cap": round(1.0 + 0.18 * ob, 3),
+        "fuel_burn": round(max(0.55, 1.0 - 0.11 * osn), 3),
+        "water_resist": round(min(1.0, 0.25 + 0.25 * osn), 3),
+        "armor": round(1.0 + 0.28 * ob, 3),
+    }
     glo, ghi, gdiff = shift_zone_for_car(car)
     out["green_lo"] = glo
     out["green_hi"] = ghi
@@ -1055,8 +1129,52 @@ ACHIEVEMENTS = [
     {"id": "chase_3", "icon": "🚓", "title": "Уход на 3★", "desc": "Уйди от ДПС на 3+ звёздах розыска", "reward": 1, "tier": "common"},
     {"id": "chase_4", "icon": "🚁", "title": "Скрылся от вертолёта", "desc": "Уйди от ДПС на 4+ звёздах розыска", "reward": 2, "tier": "rare"},
     {"id": "chase_5", "icon": "⭐", "title": "Неуловимый 5★", "desc": "Уйди от Спецполка на максимальных 5 звёздах!", "reward": 5, "tier": "legendary"},
+    {"id": "offroad_500", "icon": "🏔️", "title": "Покоритель просёлка", "desc": "Проедь 500+ метров в режиме Бездорожья", "reward": 1, "tier": "common"},
+    {"id": "offroad_1000", "icon": "🌲", "title": "Король тайги", "desc": "Проедь 1 000+ метров в режиме Бездорожья", "reward": 2, "tier": "rare"},
+    {"id": "offroad_2000", "icon": "🚜", "title": "Легенда трофи-рейда", "desc": "Проедь 2 000+ метров по бездорожью за один заезд!", "reward": 5, "tier": "legendary"},
 ]
 ACHIEVEMENTS_BY_ID = {a["id"]: a for a in ACHIEVEMENTS}
+
+
+# ---------- Энергия и режим «Бездорожье» (Hill Climb) ----------
+MAX_ENERGY = 100
+OFFROAD_ENERGY_COST = 5
+ENERGY_REGEN_SEC = 90           # +1 ⚡ каждые 90 сек (5 ⚡ за 7.5 мин, 100 ⚡ за 2.5 часа)
+ENERGY_REFILL_CRYSTALS = 30     # пополнение до 100 ⚡ за 30 💎
+OFFROAD_BIOMES = ("forest", "mud_village", "winter")
+OFFROAD_CLASS_MULT = {"M": 1.05, "D": 1.15, "C": 1.35, "B": 1.60, "A": 1.85, "S": 2.05, "X": 2.35}
+
+
+def offroad_payout(distance: int, coins_rub: int = 0, flips: int = 0,
+                   car_class: str = "D", level: int = 1, coin_bonus: float = 0.0) -> dict:
+    """Награда за Бездорожье (выше Драга, прогрессивно растёт от пройденной дистанции)."""
+    d = max(0, int(distance))
+    if d <= 0:
+        return {"total": 0, "dist_rub": 0, "cp_rub": 0, "coins_rub": 0, "flips_rub": 0, "xp": 0}
+    # Прогрессивная шкала за метры: первые 300м -> 2.4 ₽/м, 300..800м -> 3.6 ₽/м, 800м+ -> 5.2 ₽/м
+    b1 = min(d, 300) * 2.4
+    b2 = max(0, min(d, 800) - 300) * 3.6
+    b3 = max(0, d - 800) * 5.2
+    mult = OFFROAD_CLASS_MULT.get(car_class, 1.15) * level_multiplier(level) * (1.0 + max(0.0, coin_bonus))
+    dist_rub = int((b1 + b2 + b3) * mult)
+    cp_cnt = d // 250
+    cp_rub = int(cp_cnt * 240 * mult)
+    safe_coins = min(max(0, int(coins_rub)), int(d * 3.6 + 150))
+    safe_flips = min(max(0, int(flips)), max(1, d // 55))
+    flips_rub = int(safe_flips * 450 * max(1.0, level_multiplier(level) * 0.75))
+    coins_scaled = int(safe_coins * max(1.0, (1.0 + max(0.0, coin_bonus))))
+    total = dist_rub + cp_rub + coins_scaled + flips_rub
+    xp = int((18 + d * 0.22 + cp_cnt * 25 + safe_flips * 15) * CLASS_MULT.get(car_class, 1.0))
+    return {
+        "total": total,
+        "dist_rub": dist_rub,
+        "cp_rub": cp_rub,
+        "coins_rub": coins_scaled,
+        "flips_rub": flips_rub,
+        "flips": safe_flips,
+        "checkpoints": cp_cnt,
+        "xp": xp,
+    }
 
 
 def normalize_ach(raw: dict | None) -> dict:

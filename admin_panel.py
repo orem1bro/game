@@ -21,7 +21,8 @@ from pydantic import BaseModel
 
 from backend.config import BOT_TOKEN
 from backend.game_logic import (ACHIEVEMENTS, ADMIN_EXCLUSIVE_OPTIONS, ADMIN_ONLY_CAR_CODES,
-                                BOSSES, DEFAULT_TUNING, TUNING_CATALOG, normalize_tuning, xp_needed)
+                                BOSSES, DEFAULT_TUNING, STAGE_CONFLICTS, TUNING_CATALOG,
+                                normalize_tuning, xp_needed)
 from backend.seed import CARS as SEED_CARS
 
 try:
@@ -120,6 +121,8 @@ class UserUpdateIn(BaseModel):
     first_name: str | None = None
     balance: int | None = None
     crystals: int | None = None
+    energy: int | None = None
+    best_offroad_m: int | None = None
     rating: int | None = None
     level: int | None = None
     win_streak: int | None = None
@@ -336,14 +339,21 @@ def api_user_detail(uid: int):
         ud["bosses_defeated"] = _jload(ud.get("bosses_defeated"), [])
         ud["achievements"] = _jload(ud.get("achievements"), {"unlocked": [], "claimed": []})
 
-        # Автомиграция колонки price_crystals + автосинхронизация новых машин из backend/seed.py
-        try:
-            conn.execute("SELECT price_crystals FROM cars LIMIT 1").fetchall()
-        except Exception:
-            if conn.is_pg:
-                conn.raw.rollback()
-            conn.execute("ALTER TABLE cars ADD COLUMN price_crystals INTEGER DEFAULT 0")
-            conn.commit()
+        # Автомиграция новых колонок users (energy, energy_updated_at, best_offroad_m) и cars (price_crystals)
+        for col_sql in (
+            ("users", "energy", "INTEGER DEFAULT 100"),
+            ("users", "energy_updated_at", "TIMESTAMP"),
+            ("users", "best_offroad_m", "INTEGER DEFAULT 0"),
+            ("cars", "price_crystals", "INTEGER DEFAULT 0"),
+        ):
+            tbl, cname, cdef = col_sql
+            try:
+                conn.execute(f"SELECT {cname} FROM {tbl} LIMIT 1").fetchall()
+            except Exception:
+                if conn.is_pg:
+                    conn.raw.rollback()
+                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {cname} {cdef}")
+                conn.commit()
         existing_codes = {r["code"] for r in conn.execute("SELECT code FROM cars").fetchall()}
         missing = [c for c in SEED_CARS if c["code"] not in existing_codes]
         if missing:
@@ -399,6 +409,10 @@ def api_user_update(uid: int, body: UserUpdateIn):
             updates["balance"] = max(0, int(body.balance))
         if body.crystals is not None:
             updates["crystals"] = max(0, int(body.crystals))
+        if body.energy is not None:
+            updates["energy"] = max(0, min(100, int(body.energy)))
+        if body.best_offroad_m is not None:
+            updates["best_offroad_m"] = max(0, int(body.best_offroad_m))
         if body.rating is not None:
             updates["rating"] = max(0, int(body.rating))
         if body.level is not None:
@@ -881,8 +895,12 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div>
-      <div style="font-size:12px;color:var(--mut);font-weight:800;margin-bottom:7px">⚙️ ЖЕЛЕЗО (УРОВНИ 0–3)</div>
+      <div style="font-size:12px;color:var(--mut);font-weight:800;margin-bottom:7px">⚙️ ЖЕЛЕЗО ДРАГ (УРОВНИ 0–3)</div>
       <div class="stage-grid" id="tm-stages"></div>
+    </div>
+    <div>
+      <div style="font-size:12px;color:#fbbf24;font-weight:800;margin-bottom:7px">🏔️ ОФФРОУД-ЖЕЛЕЗО (УРОВНИ 0–3 · несовместимые узлы сбрасывают друг друга в 0)</div>
+      <div class="stage-grid" id="tm-offroad"></div>
     </div>
     <div style="background:linear-gradient(135deg,rgba(255,184,0,0.12),rgba(168,85,247,0.14));border:1px solid rgba(255,207,64,0.45);border-radius:12px;padding:11px 12px">
       <div style="font-size:12px;color:#ffd54a;font-weight:900;margin-bottom:8px">👑 ЭКСКЛЮЗИВНЫЙ АДМИН-ТЮНИНГ (недоступен в игре — только через эту прогу!)</div>
@@ -1086,6 +1104,18 @@ function renderEditor() {
           <input type="number" id="f-streak" value="${u.win_streak || 0}">
         </div>
         <div class="field">
+          <label>⚡ Энергия (0–100)</label>
+          <input type="number" id="f-energy" min="0" max="100" value="${u.energy != null ? u.energy : 100}">
+          <div class="quick-btns">
+            <button class="sm green" onclick="setVal('f-energy', 100)">⚡ 100</button>
+            <button class="sm" onclick="setVal('f-energy', 0)">0</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>🏔️ Рекорд бездорожья (м)</label>
+          <input type="number" id="f-offroad" min="0" value="${u.best_offroad_m || 0}">
+        </div>
+        <div class="field">
           <label>🏁 Заездов / Побед</label>
           <div class="row">
             <input type="number" id="f-races" value="${u.races || 0}" style="width:48%">
@@ -1211,6 +1241,8 @@ async function saveProfile() {
         first_name: document.getElementById('f-name').value,
         balance: Number(document.getElementById('f-bal').value),
         crystals: Number(document.getElementById('f-cryst').value),
+        energy: Number(document.getElementById('f-energy').value),
+        best_offroad_m: Number(document.getElementById('f-offroad').value),
         rating: Number(document.getElementById('f-rating').value),
         level: Number(document.getElementById('f-lvl').value),
         win_streak: Number(document.getElementById('f-streak').value),
@@ -1249,8 +1281,13 @@ function closeTuneModal() {
   tmCarId = null; tmDraft = null;
 }
 
+const JS_CONFLICTS = { off_tires:'tires', tires:'off_tires', off_gearbox:'gearbox', gearbox:'off_gearbox', off_snorkel:'intake', intake:'off_snorkel', off_bumper:'weight', weight:'off_bumper' };
 function tmSetStage(key, lvl) {
   tmDraft[key] = lvl;
+  if (!tmDraft.max_stages) tmDraft.max_stages = {};
+  if (lvl > (tmDraft.max_stages[key] || 0)) tmDraft.max_stages[key] = lvl;
+  if (lvl > 0 && JS_CONFLICTS[key]) tmDraft[JS_CONFLICTS[key]] = 0;
+  if (lvl > 0 && key === 'off_susp' && (tmDraft.suspension === 'low1' || tmDraft.suspension === 'low2')) tmDraft.suspension = 'stock';
   renderTuneModal();
 }
 
@@ -1271,6 +1308,19 @@ function renderTuneModal() {
       </div>
     </div>`;
   }).join('');
+
+  const offWrap = document.getElementById('tm-offroad');
+  if (offWrap && cat.offroad) {
+    offWrap.innerHTML = Object.entries(cat.offroad).map(([k, m]) => {
+      const cur = Number(tmDraft[k] || 0);
+      return `<div class="stage-item">
+        <label>${m.icon} ${m.name} <span style="color:var(--mut);font-weight:600">(${m.labels[cur] || cur})</span></label>
+        <div class="lvl-btns">
+          ${[0,1,2,3].map(v => `<button class="lvl-btn ${cur === v ? 'on' : ''}" onclick="tmSetStage('${k}', ${v})">${v}</button>`).join('')}
+        </div>
+      </div>`;
+    }).join('');
+  }
 
   const admEx = curDetail.admin_exclusive || {};
   const apwr = tmDraft.admin_power ? Number(tmDraft.admin_power) : '';

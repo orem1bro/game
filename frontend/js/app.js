@@ -34,7 +34,35 @@
   let race = null;
   let chase = null;
   let chaseSession = null;
+  let offroad = null;
+  let offroadSession = null;
+  let offroadBiome = localStorage.getItem('drag_off_biome') || 'forest';
+  let energyAnchorMs = Date.now();
   let previewRaf = null;
+
+  function getLiveEnergy() {
+    const u = state.user;
+    if (!u) return { cur: 100, max: 100, nextSec: 0 };
+    const maxE = u.max_energy || 100;
+    const regen = u.energy_regen_sec || 90;
+    const base = u.energy != null ? u.energy : maxE;
+    if (base >= maxE) return { cur: maxE, max: maxE, nextSec: 0 };
+    const baseNext = u.energy_next_sec || regen;
+    const elapsed = Math.max(0, Math.floor((Date.now() - energyAnchorMs) / 1000));
+    if (elapsed < baseNext) {
+      return { cur: base, max: maxE, nextSec: baseNext - elapsed };
+    }
+    const afterFirst = elapsed - baseNext;
+    const extra = 1 + Math.floor(afterFirst / regen);
+    const cur = Math.min(maxE, base + extra);
+    if (cur >= maxE) return { cur: maxE, max: maxE, nextSec: 0 };
+    return { cur, max: maxE, nextSec: regen - (afterFirst % regen) };
+  }
+
+  function fmtSec(s) {
+    const m = Math.floor(s / 60), sec = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
 
   function renderPlateEl(plateStr, small = false) {
     if (!plateStr) return null;
@@ -134,6 +162,7 @@
   function applyGarage(g, fromSync = false) {
     const sig = JSON.stringify([
       g.user && g.user.balance, g.user && g.user.crystals, g.user && g.user.rating,
+      g.user && g.user.energy, g.user && g.user.best_offroad_m,
       g.user && g.user.level, g.user && g.user.selected_car_id, g.user && g.user.plate,
       g.user && g.user.owned_plates, g.user && g.user.bosses_count,
       g.user && g.user.quests_ready, g.user && g.user.achievements_ready,
@@ -142,6 +171,7 @@
     if (fromSync && sig === lastSyncSig) return;
     lastSyncSig = sig;
     state.user = g.user;
+    energyAnchorMs = Date.now();
     state.cars = g.cars;
     if (g.tuning_catalog) state.catalog = g.tuning_catalog;
     const sel = state.cars.findIndex((c) => c.id === state.user.selected_car_id);
@@ -176,6 +206,8 @@
     $('player-balance').textContent = money(u.balance);
     if ($('player-crystals')) $('player-crystals').textContent = money(u.crystals || 0);
     if ($('pl-crystals')) $('pl-crystals').textContent = money(u.crystals || 0);
+    const liveE = getLiveEnergy();
+    if ($('player-energy')) $('player-energy').textContent = liveE.cur;
     const sp = $('player-streak');
     if (sp) {
       const ws = u.win_streak || 0;
@@ -386,10 +418,22 @@
     const tMult = car.tuning_mult || 1.0;
     const eMult = car.engine_tuning_mult != null ? car.engine_tuning_mult : tMult;
     const scalePrice = (p, mult = tMult) => (p <= 0 ? 0 : Math.max(50, Math.round(p * mult / 50) * 50));
-    if (state.tuneSub === 'stages') {
-      Object.entries(state.catalog.stages).forEach(([key, meta]) => {
+    if (state.tuneSub === 'stages' || state.tuneSub === 'offroad') {
+      const isOff = state.tuneSub === 'offroad';
+      const catDict = (isOff ? state.catalog.offroad : state.catalog.stages) || {};
+      const maxStages = t.max_stages || {};
+      if (isOff) {
+        const banner = document.createElement('div');
+        banner.className = 'tune-card offroad-card';
+        banner.innerHTML = `<div class="tune-title">🏔️ Подготовка к бездорожью</div>
+          <div class="tune-sub">Усиливает машину в грязи, горах и на брёвнах, но ухудшает её в Драге. Купленные уровни сохраняются навсегда — переключаться между Драгом и Оффроудом можно <b>бесплатно</b>!</div>`;
+        list.append(banner);
+      }
+      Object.entries(catDict).forEach(([key, meta]) => {
         const lvl = t[key] || 0;
-        const card = document.createElement('div'); card.className = 'tune-card';
+        const maxOwned = Math.max(lvl, Number(maxStages[key] || 0));
+        const card = document.createElement('div');
+        card.className = 'tune-card' + (isOff ? ' offroad-card' : '');
         const head = document.createElement('div'); head.className = 'tune-head';
         const left = document.createElement('div');
         const title = document.createElement('div'); title.className = 'tune-title';
@@ -400,15 +444,35 @@
         sub.textContent = (key === 'engine' && car.engine_swapped)
           ? `${meta.desc} · цена по донору` : meta.desc;
         left.append(title, sub);
+
+        if (meta.conflict) {
+          const confActive = meta.conflict === 'suspension'
+            ? (t.suspension === 'low1' || t.suspension === 'low2')
+            : ((t[meta.conflict] || 0) > 0);
+          const confEl = document.createElement('div');
+          confEl.className = 'tune-conflict' + (confActive ? ' hot' : '');
+          confEl.textContent = confActive
+            ? `⚠️ Сбросит в 0: ${meta.conflict_name} (сейчас активно — потом вернёшь бесплатно)`
+            : `↔ Несовместимо с: ${meta.conflict_name}`;
+          left.append(confEl);
+        }
+
         const btn = document.createElement('button'); btn.className = 'tune-buy';
-        if (lvl >= meta.max) {
-          btn.textContent = 'MAX ✓'; btn.disabled = true;
+        if (maxOwned >= meta.max) {
+          if (lvl < maxOwned) {
+            btn.textContent = `Установить Ур.${maxOwned}`;
+            btn.onclick = () => doTune(car.id, key, String(maxOwned), 0);
+          } else {
+            btn.textContent = 'MAX ✓'; btn.disabled = true;
+          }
         } else {
-          const price = scalePrice(meta.prices[lvl], key === 'engine' ? eMult : tMult);
-          btn.textContent = `Улучшить · ${money(price)} ₽`;
-          btn.onclick = () => doTune(car.id, key, null, price);
+          const nextBuy = maxOwned + 1;
+          const price = scalePrice(meta.prices[maxOwned], key === 'engine' ? eMult : tMult);
+          btn.textContent = `Купить Ур.${nextBuy} · ${money(price)} ₽`;
+          btn.onclick = () => doTune(car.id, key, String(nextBuy), price);
         }
         head.append(left, btn);
+
         const pips = document.createElement('div'); pips.className = 'tune-pips';
         for (let i = 0; i < meta.max; i++) {
           const pip = document.createElement('i');
@@ -416,6 +480,19 @@
           pips.append(pip);
         }
         card.append(head, pips);
+
+        // Бесплатное переключение между уже купленными уровнями (0..maxOwned)
+        if (maxOwned > 0) {
+          const swRow = document.createElement('div'); swRow.className = 'tune-lvl-row';
+          for (let lv = 0; lv <= maxOwned; lv++) {
+            const chip = document.createElement('button');
+            chip.className = 'tune-lvl-chip' + (lvl === lv ? ' active' : '');
+            chip.textContent = lv === 0 ? 'Снять (0)' : `Ур.${lv}${lvl === lv ? ' ✓' : ''}`;
+            chip.onclick = () => { if (lvl !== lv) doTune(car.id, key, String(lv), 0); };
+            swRow.append(chip);
+          }
+          card.append(swRow);
+        }
         list.append(card);
       });
     } else if (state.tuneSub === 'setup') {
@@ -711,8 +788,170 @@
   function backToGarage() {
     if (race) race.stop();
     if (chase) chase.stop();
+    if (offroad) { offroad.stop(); offroad = null; }
     TG.backButton(null);
     show('garage');
+  }
+
+  // ---------- Энергия и Режим «🏔️ Бездорожье» ----------
+  function refreshEnergyUI() {
+    const u = state.user; if (!u) return;
+    const e = getLiveEnergy();
+    if ($('player-energy')) $('player-energy').textContent = e.cur;
+    if ($('off-en-txt')) $('off-en-txt').textContent = `${e.cur}/${e.max}`;
+    if ($('en-cur-txt')) $('en-cur-txt').textContent = `⚡ ${e.cur} / ${e.max}`;
+    if ($('en-bar')) $('en-bar').style.width = `${Math.min(100, (e.cur / e.max) * 100)}%`;
+    const costC = u.energy_refill_crystals || 30;
+    const regen = u.energy_regen_sec || 90;
+    if ($('en-timer-txt')) {
+      if (e.cur >= e.max) $('en-timer-txt').textContent = 'Бак энергии полон!';
+      else {
+        const fullSec = e.nextSec + Math.max(0, e.max - e.cur - 1) * regen;
+        $('en-timer-txt').textContent = `+1 ⚡ через ${fmtSec(e.nextSec)} · до 100 ⚡: ${fmtSec(fullSec)}`;
+      }
+    }
+    const rBtn = $('btn-energy-refill');
+    if (rBtn) {
+      rBtn.disabled = e.cur >= e.max;
+      rBtn.textContent = e.cur >= e.max ? '⚡ Энергия полная (100/100)' : `⚡ Пополнить до ${e.max} ⚡ · ${costC} 💎`;
+    }
+  }
+
+  function openEnergyModal() {
+    refreshEnergyUI();
+    $('energy-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+
+  async function refillEnergyNow() {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await API.refillEnergy();
+      state.user = r.user;
+      energyAnchorMs = Date.now();
+      renderUser();
+      refreshEnergyUI();
+      TG.haptic('notify', 'success');
+      toast(`⚡ Энергия восстановлена до 100 ⚡ за ${r.crystals_spent} 💎!`);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message);
+    } finally { state.busy = false; }
+  }
+
+  function openOffroadSetup() {
+    if (!state.user) return;
+    refreshEnergyUI();
+    if ($('off-best-txt')) $('off-best-txt').textContent = `${money(state.user.best_offroad_m || 0)} м`;
+    document.querySelectorAll('#offroad-biome-opts .setup-opt').forEach((b) =>
+      b.classList.toggle('active', b.dataset.biome === offroadBiome));
+    const car = curCar() || selectedCar();
+    if (car && $('off-car-tip')) {
+      const t = car.tuning || {};
+      const offSum = (t.off_tires || 0) + (t.off_gearbox || 0) + (t.off_susp || 0) + (t.off_snorkel || 0) + (t.off_bumper || 0);
+      $('off-car-tip').textContent = offSum > 0
+        ? `🚜 ${car.name}: оффроуд-тюнинг активен (${offSum}/15 ур.) — готов месить грязь!`
+        : `💡 ${car.name}: загляни в «Тюнинг → 🏔️ Оффроуд», чтобы поставить грязевую резину и лифт!`;
+    }
+    $('offroad-setup-modal').classList.remove('hidden');
+    TG.haptic('select');
+  }
+
+  async function startOffroadGame() {
+    if (state.busy) return;
+    const e = getLiveEnergy();
+    const cost = (state.user && state.user.offroad_energy_cost) || 5;
+    if (e.cur < cost) {
+      $('offroad-setup-modal').classList.add('hidden');
+      openEnergyModal();
+      toast(`Нужно ${cost} ⚡ энергии! Восстанови или подожди таймер.`);
+      return;
+    }
+    state.busy = true;
+    try {
+      const car = curCar();
+      if (car && car.owned && car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
+      const reqBiome = offroadBiome === 'random' ? '' : offroadBiome;
+      const sess = await API.offroadStart(reqBiome);
+      offroadSession = sess;
+      state.user = sess.user;
+      energyAnchorMs = Date.now();
+      renderUser();
+      $('offroad-setup-modal').classList.add('hidden');
+      EngineAudio.ensure();
+      EngineAudio.start();
+      show('offroad');
+      TG.backButton(() => { if (offroad) offroad.finishRun('exit'); });
+      if (offroad) offroad.stop();
+      offroad = new OffroadGame($('offroad-canvas'), {
+        car: sess.car,
+        plate: state.user && state.user.plate,
+        seed: sess.seed,
+        biome: sess.biome,
+        tod: sess.tod,
+        bestRecordM: sess.best_offroad_m || 0,
+      }, onOffroadFinish);
+      offroad.start();
+      TG.haptic('impact', 'medium');
+    } catch (e2) {
+      toast(e2.message);
+    } finally { state.busy = false; }
+  }
+
+  async function onOffroadFinish(res) {
+    EngineAudio.stop();
+    TG.backButton(null);
+    const sess = offroadSession;
+    offroad = null;
+    show('garage');
+    const REASON_TITLES = {
+      fuel: '⛽ КОНЧИЛСЯ БЕНЗИН!',
+      flip: '🙃 ПЕРЕВЕРНУЛСЯ НА КРЫШУ!',
+      exit: '🏁 ЗАЕЗД ЗАВЕРШЁН!',
+    };
+    $('offres-title').textContent = REASON_TITLES[res.reason] || '🏁 ЗАЕЗД ЗАВЕРШЁН!';
+    $('offres-title').style.color = res.reason === 'flip' ? '#fbbf24' : 'var(--green)';
+    $('offres-sub').textContent = 'Считаем награду…';
+    $('offres-record').classList.add('hidden');
+    $('offres-dist').textContent = `${money(res.distance)} м`;
+    $('offres-dist-rub').textContent = '…';
+    $('offres-coins-rub').textContent = `+${money(res.coins_rub)} ₽`;
+    $('offres-flips').textContent = `${res.flips}`;
+    $('offres-xp').textContent = '…';
+    $('offres-payout').textContent = '… ₽';
+    $('offroad-result-modal').classList.remove('hidden');
+    if (!sess) return;
+    try {
+      const r = await API.offroadFinish({
+        session_id: sess.session_id,
+        distance: res.distance,
+        coins_rub: res.coins_rub,
+        flips: res.flips,
+        reason: res.reason,
+      });
+      state.user = r.user;
+      energyAnchorMs = Date.now();
+      renderUser();
+      const b = r.breakdown || {};
+      $('offres-dist').textContent = `${money(r.distance)} м`;
+      $('offres-dist-rub').textContent = `+${money((b.dist_rub || 0) + (b.cp_rub || 0))} ₽`;
+      $('offres-coins-rub').textContent = `+${money(b.coins_rub || 0)} ₽`;
+      $('offres-flips').textContent = `${b.flips || 0}` + ((b.flips_rub || 0) > 0 ? ` (+${money(b.flips_rub)} ₽)` : '');
+      $('offres-xp').textContent = `+${money(b.xp || 0)} XP`;
+      $('offres-payout').textContent = `+${money(r.payout)} ₽`;
+      $('offres-record').classList.toggle('hidden', !r.is_record);
+      $('offres-sub').textContent = r.leveled_up
+        ? `⭐ Новый уровень ${r.level}! Рекорд: ${money(r.best_offroad_m)} м`
+        : `Твой рекорд бездорожья: ${money(r.best_offroad_m)} м · Энергия: ⚡ ${r.user.energy}/${r.user.max_energy}`;
+      if (r.new_achievements && r.new_achievements.length) {
+        const names = r.new_achievements.map((a) => `${a.icon} ${a.title} (+${a.reward} 💎)`).join(', ');
+        toast(`🏅 Новая ачивка: ${names}! Забери в Заданиях`, 4500);
+      }
+      API.garage().then(applyGarage).catch(() => {});
+    } catch (e) {
+      toast('Ошибка сохранения заезда: ' + e.message, 3500);
+    }
   }
 
   // ---------- Режим «Погоня от ДПС» ----------
@@ -1796,6 +2035,49 @@
     if ($('btn-chase-go')) $('btn-chase-go').onclick = startChaseGame;
     if ($('btn-chres-garage')) $('btn-chres-garage').onclick = () => $('chase-result-modal').classList.add('hidden');
     if ($('btn-chres-again')) $('btn-chres-again').onclick = () => { $('chase-result-modal').classList.add('hidden'); openChaseSetup(); };
+
+    // Энергия и Бездорожье
+    if ($('btn-energy-open')) $('btn-energy-open').onclick = openEnergyModal;
+    if ($('energy-close')) $('energy-close').onclick = () => $('energy-modal').classList.add('hidden');
+    if ($('btn-energy-refill')) $('btn-energy-refill').onclick = refillEnergyNow;
+    if ($('btn-offroad-open')) $('btn-offroad-open').onclick = openOffroadSetup;
+    if ($('offroad-setup-close')) $('offroad-setup-close').onclick = () => $('offroad-setup-modal').classList.add('hidden');
+    if ($('btn-offroad-go')) $('btn-offroad-go').onclick = startOffroadGame;
+    if ($('btn-offres-garage')) $('btn-offres-garage').onclick = () => $('offroad-result-modal').classList.add('hidden');
+    if ($('btn-offres-again')) $('btn-offres-again').onclick = () => { $('offroad-result-modal').classList.add('hidden'); openOffroadSetup(); };
+    if ($('btn-offroad-exit')) $('btn-offroad-exit').onclick = () => { if (offroad) offroad.finishRun('exit'); };
+    document.querySelectorAll('#offroad-biome-opts .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        offroadBiome = btn.dataset.biome;
+        localStorage.setItem('drag_off_biome', offroadBiome);
+        document.querySelectorAll('#offroad-biome-opts .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        TG.haptic('select');
+      };
+    });
+    const bindOffPedal = (el, prop) => {
+      if (!el) return;
+      const set = (v) => {
+        el.classList.toggle('pressed', v);
+        if (offroad) offroad[prop] = v;
+      };
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
+      el.addEventListener('pointerup', () => set(false));
+      el.addEventListener('pointercancel', () => set(false));
+      el.addEventListener('pointerleave', () => set(false));
+    };
+    bindOffPedal($('btn-off-gas'), 'gas');
+    bindOffPedal($('btn-off-brake'), 'brake');
+    window.addEventListener('keydown', (e) => {
+      if (state.screen !== 'offroad' || !offroad) return;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Space') { offroad.gas = true; if ($('btn-off-gas')) $('btn-off-gas').classList.add('pressed'); }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') { offroad.brake = true; if ($('btn-off-brake')) $('btn-off-brake').classList.add('pressed'); }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (!offroad) return;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Space') { offroad.gas = false; if ($('btn-off-gas')) $('btn-off-gas').classList.remove('pressed'); }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') { offroad.brake = false; if ($('btn-off-brake')) $('btn-off-brake').classList.remove('pressed'); }
+    });
+    setInterval(refreshEnergyUI, 1000);
     if ($('btn-prof-market')) $('btn-prof-market').onclick = openMarketModal;
     if ($('coins-close')) $('coins-close').onclick = closeCoinsModal;
     if ($('stars-close')) $('stars-close').onclick = () => $('stars-modal').classList.add('hidden');
@@ -1810,7 +2092,7 @@
         $('list-plate-price').value = listingCur === 'crystals' ? '15' : '5000';
       };
     });
-    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal'].forEach((id) => {
+    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'offroad-setup-modal', 'offroad-result-modal'].forEach((id) => {
       const m = $(id);
       if (m) m.onclick = (e) => { if (e.target === m) m.classList.add('hidden'); };
     });

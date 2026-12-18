@@ -40,12 +40,18 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .actions { display: flex; gap: 12px; margin-top: auto; padding-top: 12px; }
 
 /* ---------- Гараж ---------- */
-.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.profile { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.pname { font-weight: 800; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 48vw; }
-.prating { color: var(--muted); font-size: 13px; }
-.balance { background: var(--panel); padding: 8px 14px; border-radius: 20px; font-weight: 800; color: var(--accent2);
-  border: 1px solid #3a3a52; white-space: nowrap; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.profile { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.pname { font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
+.prating { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.currencies { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.balance { background: var(--panel); padding: 6px 9px; border-radius: 16px; font-weight: 800; color: var(--accent2);
+  border: 1px solid #3a3a52; white-space: nowrap; font-size: 12.5px; }
+.crystals { padding: 6px 9px; border-radius: 16px; font-weight: 800; color: #5ce1ff; white-space: nowrap; font-size: 12.5px; }
+.energy-pill { padding: 6px 8px; border-radius: 16px; font-weight: 900; color: #fde047; font-size: 12.5px;
+  background: rgba(20, 24, 42, 0.56); border: 1px solid rgba(250, 204, 21, 0.35);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); cursor: pointer; white-space: nowrap; }
+.energy-pill:active { transform: scale(.95); }
 .avatar { width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg,#5b6cff,#a24dff);
   display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px;
   background-size: cover; background-position: center; flex-shrink: 0; border: 2px solid #ffffff30; }
@@ -220,6 +226,8 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .tune-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
 .tune-tabs.three { grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .tune-tabs.three .tune-tab { padding: 9px 4px; font-size: 12px; }
+.tune-tabs.four { grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.tune-tabs.four .tune-tab { padding: 9px 2px; font-size: 11.5px; white-space: nowrap; }
 .tune-tab { border: 1px solid #2f2f45; background: var(--panel); color: var(--muted);
   border-radius: 12px; padding: 10px; font-size: 14px; font-weight: 800; cursor: pointer; }
 .tune-tab.active { background: var(--panel2); color: #fff; border-color: var(--accent); }
@@ -737,6 +745,40 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
   background: linear-gradient(180deg, #3e4566, #24283e);
   border: 2px solid rgba(255, 255, 255, 0.18); box-shadow: 0 5px 0 #0d0f1a; }
 .ctl.lane-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #0d0f1a; border-color: var(--teal); }
+
+/* ---------- Режим «Бездорожье» + переключение купленных уровней тюнинга ---------- */
+.mode-extra-btns { display: flex; flex-direction: column; gap: 8px; }
+.offroad-mode-btn { padding: 13px 12px; font-size: 15px; border-radius: 14px;
+  background: linear-gradient(90deg, #15803d 0%, #ca8a04 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 0 #1e3a1e, 0 6px 18px rgba(34, 197, 94, 0.30); }
+#screen-offroad { padding: 0; }
+#offroad-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.offroad-exit { position: absolute; top: calc(78px + var(--safe-top)); left: 10px; z-index: 6;
+  padding: 8px 12px; border-radius: 11px; font-size: 12px;
+  background: rgba(18, 22, 38, 0.82); border: 1.5px solid rgba(255, 255, 255, 0.22); }
+.offroad-controls { position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 0 14px calc(16px + var(--safe-bottom));
+  display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; }
+.ctl.pedal-brake { width: 92px; height: 116px; border-radius: 18px 18px 24px 24px; font-size: 15px;
+  background: repeating-linear-gradient(0deg, #322428 0 8px, #463136 8px 16px); border: 3px solid #9a6b73;
+  box-shadow: 0 6px 0 #0c0c16; display: flex; align-items: center; justify-content: center; }
+.ctl.pedal-brake span { background: #000a; padding: 4px 7px; border-radius: 8px; }
+.ctl.pedal-brake.pressed { transform: translateY(4px) scaleY(.96); border-color: #ff4d4d; box-shadow: 0 2px 0 #0c0c16, 0 0 22px #ff4d4d77; }
+
+.energy-hero { display: flex; justify-content: space-between; align-items: baseline; }
+.energy-hero b { font-size: 24px; color: #fde047; }
+.energy-hero span { font-size: 12px; color: var(--teal); font-weight: 700; }
+.offroad-info-row { display: flex; justify-content: space-between; font-size: 13px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 11px; padding: 8px 11px; }
+
+.tune-conflict { font-size: 11px; color: #94a3b8; margin-top: 4px; font-weight: 700; }
+.tune-conflict.hot { color: #fbbf24; }
+.tune-lvl-row { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+.tune-lvl-chip { border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #cbd5e1;
+  border-radius: 8px; padding: 5px 9px; font-size: 11px; font-weight: 800; cursor: pointer; }
+.tune-lvl-chip.active { background: rgba(46, 224, 122, 0.24); border-color: var(--green); color: #fff; }
+.tune-card.offroad-card { border-color: rgba(234, 179, 8, 0.28); }
 
 /* ---------- Принудительный вертикальный режим ---------- */
 @media (min-width: 520px) and (min-height: 521px) {

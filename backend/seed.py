@@ -244,6 +244,9 @@ async def init_db(reset: bool = False) -> None:
                 ("referrals_count", "INTEGER DEFAULT 0"),
                 ("bosses_defeated", "JSON DEFAULT '[]'"),
                 ("achievements", "JSON DEFAULT '{}'"),
+                ("energy", "INTEGER DEFAULT 100"),
+                ("energy_updated_at", "TIMESTAMP"),
+                ("best_offroad_m", "INTEGER DEFAULT 0"),
             ],
         }
         is_pg = conn.dialect.name == "postgresql"

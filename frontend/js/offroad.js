@@ -1,0 +1,938 @@
+/* Режим «🏔️ Бездорожье» (2D Hill-Climb физика подвески, процедурный ландшафт, бензин, трюки). */
+'use strict';
+class OffroadGame {
+  constructor(canvas, opts, onFinish) {
+    this.cv = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.car = opts.car;
+    this.plate = opts.plate || '';
+    this.seed = Number(opts.seed) || 123456;
+    this.biome = opts.biome || 'forest';
+    this.tod = opts.tod || 'day';
+    this.bestRecordM = Number(opts.bestRecordM) || 0;
+    this.onFinish = onFinish;
+
+    const sp = CarArt.spec(this.car.code);
+    this.sp = sp;
+    this.carLen = sp.length;
+    this.carH = CarArt.height(this.car.code);
+    this.wheelR = Math.max(0.24, sp.wheelR || 0.30);
+    const wArr = (sp.wheels && sp.wheels.length >= 2)
+      ? [sp.wheels[0], sp.wheels[sp.wheels.length - 1]]
+      : [this.carLen * 0.24, this.carLen * 0.76];
+    this.wxRear = wArr[0] - this.carLen * 0.5;
+    this.wxFront = wArr[1] - this.carLen * 0.5;
+
+    const off = this.car.offroad || {};
+    this.mudGrip = off.mud_grip != null ? off.mud_grip : 0.75;
+    this.climbMult = off.climb_mult != null ? off.climb_mult : 1.0;
+    this.clearance = off.clearance != null ? off.clearance : 0.35;
+    this.suspTravel = off.susp_travel != null ? off.susp_travel : 1.0;
+    this.fuelCap = off.fuel_cap != null ? off.fuel_cap : 1.0;
+    this.fuelBurn = off.fuel_burn != null ? off.fuel_burn : 1.0;
+    this.waterResist = off.water_resist != null ? off.water_resist : 0.25;
+    this.armor = off.armor != null ? off.armor : 1.0;
+
+    // Нормализованная тяга: любая машина (от 64 л.с. до 1750 л.с.) едет бодро и управляемо
+    const pwRatio = Math.max(0.015, (this.car.power || 80) / Math.max(300, this.car.weight || 1100));
+    this.driveAcc = (11.5 + 17.5 * Math.pow(Math.min(1.2, pwRatio), 0.38)) * this.climbMult;
+    this.maxSpeed = 17.5 + 12.5 * Math.pow(Math.min(1.2, pwRatio), 0.35);
+
+    this.rng = this._mulberry32(this.seed);
+    this.STEP = 0.8;
+    this.heights = [0];
+    this.zones = [];       // { x1, x2, type: 'mud'|'puddle'|'bridge', ySurf }
+    this.logs = [];        // { x, r }
+    this.rocks = [];       // { x, r, h }
+    this.fuels = [];       // { x, y, taken }
+    this.coins = [];       // { x, y, val, taken }
+    this.trees = [];       // фоновые деревья/декор
+    this.nextFuelX = 135;
+    this.nextCoinX = 48;
+    this.genX = 0;
+
+    // Состояние машины (центр масс)
+    this.startX = 6;
+    this.cx = this.startX;
+    this.cy = this.wheelR + 0.48;
+    this.vx = 0;
+    this.vy = 0;
+    this.theta = 0;        // + нос вверх (против часовой в мировых коорд.)
+    this.omega = 0;
+    this.wheelRot = 0;
+    this.wDeflect = [0, 0];
+
+    this.gas = false;
+    this.brake = false;
+    this.fuel = 100;       // 0..100 %
+    this.maxDist = 0;
+    this.coinsRub = 0;
+    this.flips = 0;
+    this.nextCp = 250;
+    this.passedRecord = this.bestRecordM <= 0;
+
+    this.airTime = 0;
+    this.airRot = 0;
+    this.roofTimer = 0;
+    this.emptyTimer = 0;
+    this.particles = [];
+    this.popups = [];
+
+    this.running = false;
+    this.ended = false;
+    this.raf = null;
+    this.lastT = 0;
+    this.acc = 0;
+    this.time = 0;
+
+    this._generateUpTo(320);
+    this.resize = this.resize.bind(this);
+    this.loop = this.loop.bind(this);
+  }
+
+  _mulberry32(a) {
+    return function () {
+      let t = (a += 0x6D2B79F5);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  start() {
+    this.resize();
+    window.addEventListener('resize', this.resize);
+    this.running = true;
+    this.lastT = performance.now();
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  stop() {
+    this.running = false;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = null; }
+    window.removeEventListener('resize', this.resize);
+  }
+
+  finishRun(reason) {
+    if (this.ended) return;
+    this.ended = true;
+    this.stop();
+    if (this.onFinish) {
+      this.onFinish({
+        distance: Math.max(0, Math.floor(this.maxDist)),
+        coins_rub: Math.round(this.coinsRub),
+        flips: this.flips,
+        reason,
+      });
+    }
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = this.cv.getBoundingClientRect();
+    this.W = Math.max(300, r.width);
+    this.H = Math.max(400, r.height);
+    this.cv.width = Math.round(this.W * dpr);
+    this.cv.height = Math.round(this.H * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // ---------- Процедурная генерация ландшафта ----------
+  _pushPoint(y) {
+    this.heights.push(y);
+    this.genX = (this.heights.length - 1) * this.STEP;
+  }
+
+  _generateUpTo(targetX) {
+    const r = this.rng;
+    while (this.genX < targetX) {
+      const x0 = this.genX;
+      const y0 = this.heights[this.heights.length - 1];
+
+      // Декор фона (ёлки, берёзы, столбы, кусты)
+      if (x0 > 5 && r() < 0.55) {
+        this.trees.push({
+          x: x0 + r() * 14,
+          scale: 0.75 + r() * 0.75,
+          kind: r() < 0.55 ? 'pine' : (r() < 0.8 ? 'birch' : 'bush'),
+        });
+      }
+
+      if (x0 < 30) {
+        for (let i = 0; i < 12; i++) this._pushPoint(0);
+        continue;
+      }
+
+      const diff = Math.min(1.0, (x0 - 30) / 1500);
+      const roll = r();
+
+      if (roll < 0.32) {
+        // Холм + спуск (гарантированно проходимый уклон!)
+        const upLen = 14 + r() * 16;
+        const dnLen = 12 + r() * 16;
+        const maxSlope = 0.28 + 0.22 * diff; // макс. градиент dy/dx
+        const hGain = Math.min(upLen * maxSlope, (2.2 + r() * (3.6 + 4.5 * diff)));
+        const hDrop = (1.6 + r() * (3.2 + 3.8 * diff));
+        const nUp = Math.max(6, Math.round(upLen / this.STEP));
+        for (let i = 1; i <= nUp; i++) {
+          const k = 0.5 - 0.5 * Math.cos((Math.PI * i) / nUp);
+          this._pushPoint(y0 + hGain * k);
+        }
+        const peakY = this.heights[this.heights.length - 1];
+        const peakX = this.genX;
+        // Дуга монет над вершиной холма
+        if (peakX >= this.nextCoinX) {
+          this._spawnCoinArc(peakX - 4, 5, 50 + Math.round(diff * 50), 1.15);
+          this.nextCoinX = peakX + 38 + r() * 28;
+        }
+        const nDn = Math.max(6, Math.round(dnLen / this.STEP));
+        for (let i = 1; i <= nDn; i++) {
+          const k = 0.5 - 0.5 * Math.cos((Math.PI * i) / nDn);
+          this._pushPoint(peakY - hDrop * k);
+        }
+      } else if (roll < 0.50) {
+        // Вязкая грязевая низина (Mud pit)
+        const len = 13 + r() * 11;
+        const depth = 0.65 + r() * 0.45;
+        const n = Math.max(8, Math.round(len / this.STEP));
+        const zStart = this.genX + 1.6;
+        for (let i = 1; i <= n; i++) {
+          const u = i / n;
+          const dip = Math.sin(Math.PI * u) * depth;
+          this._pushPoint(y0 - dip);
+        }
+        this.zones.push({ x1: zStart, x2: this.genX - 1.6, type: 'mud', ySurf: y0 - depth * 0.22 });
+      } else if (roll < 0.66) {
+        // Гать из брёвен (бревна на дороге!)
+        const count = 3 + Math.floor(r() * (3 + Math.round(diff * 3)));
+        const segLen = count * 1.45 + 6;
+        const n = Math.max(6, Math.round(segLen / this.STEP));
+        const startLogX = this.genX + 2.6;
+        const gentle = (r() - 0.42) * 1.4;
+        for (let i = 1; i <= n; i++) {
+          this._pushPoint(y0 + gentle * (i / n));
+        }
+        for (let k = 0; k < count; k++) {
+          const lx = startLogX + k * (1.05 + r() * 0.55);
+          this.logs.push({ x: lx, r: 0.15 + r() * (0.08 + 0.05 * diff) });
+        }
+      } else if (roll < 0.78) {
+        // Трамплин + серия монет в воздухе!
+        const rLen = 10 + r() * 6;
+        const rH = 1.9 + r() * (1.8 + 1.6 * diff);
+        const nR = Math.max(6, Math.round(rLen / this.STEP));
+        for (let i = 1; i <= nR; i++) {
+          const u = i / nR;
+          this._pushPoint(y0 + rH * (u * u));
+        }
+        const launchX = this.genX, launchY = this.heights[this.heights.length - 1];
+        this._spawnCoinArc(launchX + 3.5, 6, 100, 2.2);
+        this.nextCoinX = launchX + 44;
+        // Пологий стол приземления ниже трамплина
+        const gLen = 14 + r() * 8;
+        const nG = Math.max(8, Math.round(gLen / this.STEP));
+        for (let i = 1; i <= nG; i++) {
+          const u = i / nG;
+          this._pushPoint(launchY - rH * 0.85 * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, u * 1.3))));
+        }
+      } else if (roll < 0.90) {
+        // Глубокая лужа с водой или каменистая гряда
+        if (r() < 0.52 && this.biome !== 'winter') {
+          const len = 11 + r() * 9;
+          const depth = 0.75 + r() * 0.35;
+          const n = Math.max(7, Math.round(len / this.STEP));
+          const zStart = this.genX + 1.4;
+          for (let i = 1; i <= n; i++) {
+            this._pushPoint(y0 - Math.sin((Math.PI * i) / n) * depth);
+          }
+          this.zones.push({ x1: zStart, x2: this.genX - 1.4, type: 'puddle', ySurf: y0 - depth * 0.18 });
+        } else {
+          // Каменистые ухабы
+          const len = 12 + r() * 10;
+          const n = Math.max(7, Math.round(len / this.STEP));
+          const sx = this.genX + 2.0;
+          for (let i = 1; i <= n; i++) {
+            this._pushPoint(y0 + Math.sin(i * 0.9) * 0.14);
+          }
+          const cnt = 3 + Math.floor(r() * 4);
+          for (let k = 0; k < cnt; k++) {
+            this.rocks.push({ x: sx + k * (2.1 + r() * 0.9), r: 0.24 + r() * 0.18, h: 0.16 + r() * 0.14 });
+          }
+        }
+      } else {
+        // Деревянный мостик через овраг!
+        const bLen = 11 + r() * 7;
+        const n = Math.max(7, Math.round(bLen / this.STEP));
+        const zStart = this.genX + 0.8;
+        for (let i = 1; i <= n; i++) {
+          // провис мостика на 12 см по центру
+          const sag = Math.sin((Math.PI * i) / n) * 0.14;
+          this._pushPoint(y0 - sag);
+        }
+        this.zones.push({ x1: zStart, x2: this.genX - 0.8, type: 'bridge', ySurf: y0 });
+      }
+
+      // Канистры с бензином (гарантированно по пути!)
+      while (this.genX >= this.nextFuelX + 4) {
+        const fx = this.nextFuelX;
+        const fy = this.surfaceY(fx) + 0.52;
+        this.fuels.push({ x: fx, y: fy, taken: false });
+        const stretch = Math.min(48, Math.max(0, fx - 100) * 0.028);
+        this.nextFuelX += 132 + stretch + r() * 18;
+      }
+
+      // Обычные монетки на волнах рельефа
+      if (this.genX >= this.nextCoinX + 10) {
+        this._spawnCoinArc(this.nextCoinX, 4, 50, 0.55);
+        this.nextCoinX += 34 + r() * 24;
+      }
+    }
+  }
+
+  _spawnCoinArc(xStart, count, val, arcH) {
+    for (let i = 0; i < count; i++) {
+      const cx = xStart + i * 1.65;
+      const u = count > 1 ? i / (count - 1) : 0.5;
+      const arch = Math.sin(Math.PI * u) * arcH;
+      this.coins.push({ x: cx, y: this.baseGroundY(cx) + 0.58 + arch, val, taken: false });
+    }
+  }
+
+  baseGroundY(x) {
+    if (x <= 0) return this.heights[0];
+    const f = x / this.STEP;
+    const i = Math.min(this.heights.length - 2, Math.max(0, Math.floor(f)));
+    const t = Math.max(0, Math.min(1, f - i));
+    return this.heights[i] * (1 - t) + this.heights[i + 1] * t;
+  }
+
+  surfaceY(x) {
+    let y = this.baseGroundY(x);
+    // Круглые брёвна добавляют реальный физический рельеф под колёса
+    for (let i = 0; i < this.logs.length; i++) {
+      const lg = this.logs[i];
+      const dx = x - lg.x;
+      if (Math.abs(dx) < lg.r * 1.15) {
+        const rr = lg.r * 1.08;
+        const bump = Math.sqrt(Math.max(0, rr * rr - dx * dx)) * 0.85;
+        y = Math.max(y, this.baseGroundY(lg.x) + bump);
+      }
+    }
+    for (let i = 0; i < this.rocks.length; i++) {
+      const rk = this.rocks[i];
+      const dx = x - rk.x;
+      if (Math.abs(dx) < rk.r) {
+        const u = 1 - (dx * dx) / (rk.r * rk.r);
+        y = Math.max(y, this.baseGroundY(rk.x) + rk.h * u);
+      }
+    }
+    return y;
+  }
+
+  zoneAt(x) {
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const z = this.zones[i];
+      if (x >= z.x1 && x <= z.x2) return z;
+    }
+    return null;
+  }
+
+  // ---------- Физика шага DT = 1/120 ----------
+  step(dt) {
+    this.time += dt;
+    this._generateUpTo(this.cx + 180);
+
+    // Расход топлива
+    if (this.fuel > 0) {
+      const rate = ((this.gas || this.brake ? 4.4 : 1.7) * this.fuelBurn) / this.fuelCap;
+      this.fuel = Math.max(0, this.fuel - rate * dt);
+    }
+    const hasFuel = this.fuel > 0;
+    const gasOn = this.gas && hasFuel;
+    const brakeOn = this.brake && hasFuel;
+
+    const cosT = Math.cos(this.theta), sinT = Math.sin(this.theta);
+    // Мировые координаты ступиц заднего и переднего колеса
+    const restDrop = -0.34;
+    const wLocal = [this.wxRear, this.wxFront];
+    let grounded = 0;
+    let sumFy = 0, sumFx = 0, sumTau = 0;
+    const kSpring = 46 * (0.9 + 0.15 * this.suspTravel);
+    const cDamp = 9.2 * (0.9 + 0.12 * this.suspTravel);
+    let inZone = null;
+
+    for (let i = 0; i < 2; i++) {
+      const lx = wLocal[i], ly = restDrop;
+      const wx = this.cx + lx * cosT - ly * sinT;
+      const wy = this.cy + lx * sinT + ly * cosT;
+      const gy = this.surfaceY(wx);
+      const bottomY = wy - this.wheelR;
+      const pen = gy - bottomY; // глубина сжатия пружины
+
+      const z = this.zoneAt(wx);
+      if (z) inZone = z;
+
+      if (pen > 0) {
+        grounded++;
+        const comp = Math.min(0.45 * this.suspTravel, pen);
+        this.wDeflect[i] = -Math.min(0.18, comp * 0.52);
+        // Вертикальная скорость этой точки кузова
+        const vwy = this.vy + this.omega * (lx * cosT - ly * sinT);
+        let fn = Math.max(0, kSpring * comp - cDamp * vwy);
+        // Жёсткий упор от пробоя подвески
+        if (pen > 0.34 * this.suspTravel) {
+          fn += (pen - 0.34 * this.suspTravel) * 140;
+        }
+        // Нормаль склона
+        const slope = (this.surfaceY(wx + 0.28) - this.surfaceY(wx - 0.28)) / 0.56;
+        const invLen = 1 / Math.hypot(1, slope);
+        const nx = -slope * invLen, ny = invLen;
+        sumFx += fn * nx;
+        sumFy += fn * ny;
+        // Крутящий момент вокруг центра масс
+        const rx = wx - this.cx, ry = wy - this.cy;
+        sumTau += rx * (fn * ny) - ry * (fn * nx);
+
+        // Брызги грязи/воды/снега
+        if (Math.abs(this.vx) > 2.2 && Math.random() < 0.42) {
+          const pCol = z && z.type === 'mud' ? '#5c3a1e'
+            : (z && z.type === 'puddle' ? '#5cc8ff'
+              : (this.biome === 'winter' ? '#e8f4ff' : '#7b5836'));
+          this._emit(wx, gy + 0.05, -this.vx * 0.35 + (Math.random() - 0.5) * 3, 1.5 + Math.random() * 3.2, pCol, 0.45);
+        }
+      } else {
+        this.wDeflect[i] *= 0.85;
+      }
+    }
+
+    // Проверка зацепа днищем (клиренс! БПАН цепляет острые кочки и брёвна с искрами)
+    const bellyWorldY = this.cy - (0.34 + this.wheelR - Math.min(0.26, this.clearance * 0.42)) * Math.max(0.2, cosT);
+    const midGroundY = this.surfaceY(this.cx);
+    if (cosT > 0.2 && midGroundY > bellyWorldY) {
+      const scrape = midGroundY - bellyWorldY;
+      sumFy += scrape * 65;
+      this.vx *= Math.max(0.86, 1 - scrape * 2.4 * dt * 12);
+      if (Math.abs(this.vx) > 1.8 && Math.random() < 0.6) {
+        this._emit(this.cx, midGroundY + 0.06, -this.vx * 0.4 + (Math.random() - 0.5) * 4, 2 + Math.random() * 3, '#ffb703', 0.32);
+      }
+    }
+
+    // Тяга двигателя и торможение на земле / управление наклоном в воздухе
+    const biomeGrip = this.biome === 'winter' ? 0.80 : (this.biome === 'mud_village' ? 0.90 : 1.0);
+    if (grounded > 0) {
+      // Проверка завершения трюков после полёта
+      if (this.airTime > 0.45 && cosT > 0.45) {
+        const fullFlips = Math.floor((Math.abs(this.airRot) + 0.65) / (Math.PI * 2));
+        if (fullFlips >= 1) {
+          this.flips += fullFlips;
+          this._popup(this.cx, this.cy + 1.4, `🔥 САЛЬТО ×${fullFlips}! +${fullFlips * 450} ₽`, '#ffd54a');
+          if (window.TG) TG.haptic('notify', 'success');
+        } else if (this.airTime >= 1.15) {
+          this.coinsRub += 120;
+          this._popup(this.cx, this.cy + 1.3, '✈️ ПОЛЁТ +120 ₽', '#5ce1ff');
+        }
+      }
+      this.airTime = 0;
+      this.airRot = 0;
+
+      const slopeMid = (this.surfaceY(this.cx + 0.5) - this.surfaceY(this.cx - 0.5));
+      const tx = 1 / Math.hypot(1, slopeMid), ty = slopeMid * tx;
+      let surfGrip = biomeGrip * (grounded === 2 ? 1.0 : 0.68);
+      let dragVisc = 0.22;
+      if (inZone && inZone.type === 'mud') {
+        surfGrip *= Math.min(1.25, 0.44 + 0.52 * this.mudGrip);
+        dragVisc = Math.max(0.35, 1.95 - 0.95 * Math.min(1.4, this.mudGrip));
+      } else if (inZone && inZone.type === 'puddle') {
+        surfGrip *= (0.58 + 0.42 * this.waterResist);
+        dragVisc = Math.max(0.30, 1.35 - 0.85 * this.waterResist);
+      }
+
+      if (gasOn) {
+        const spdFactor = Math.max(0.15, 1 - this.vx / this.maxSpeed);
+        const acc = this.driveAcc * surfGrip * spdFactor;
+        sumFx += tx * acc;
+        sumFy += ty * acc;
+        // Лёгкое приседание на заднюю ось при разгоне
+        sumTau += 1.6 * surfGrip;
+      } else if (brakeOn) {
+        if (this.vx > 0.6) {
+          // Торможение
+          sumFx -= this.vx * 3.8 * surfGrip;
+          sumTau -= 1.4;
+        } else {
+          // Задний ход (чтобы можно было откатиться и взять разгон перед крутой горкой!)
+          const revFactor = Math.max(0, 1 - Math.abs(Math.min(0, this.vx)) / 7.5);
+          const racc = this.driveAcc * 0.58 * surfGrip * revFactor;
+          sumFx -= tx * racc;
+          sumFy -= ty * racc;
+        }
+      } else {
+        // Плавное сопротивление качению
+        sumFx -= this.vx * 0.38;
+      }
+      sumFx -= this.vx * dragVisc;
+      // Демпфирование угловых колебаний на земле
+      this.omega *= Math.pow(0.08, dt);
+    } else {
+      // В воздухе: педали крутят машину вперёд/назад (как в Hill Climb Racing!)
+      this.airTime += dt;
+      if (gasOn) sumTau += 7.8;        // нос вверх / бекфлип
+      if (brakeOn) sumTau -= 7.8;      // нос вниз / фронтфлип
+      this.omega *= Math.pow(0.45, dt);
+    }
+
+    // Гравитация и интегрирование
+    const G = 13.2; // чуть плотнее земной для сочной аркадной динамики
+    this.vx += sumFx * dt;
+    this.vy += (sumFy - G) * dt;
+    // Не даём уехать далеко назад за старт
+    if (this.cx < 2.2 && this.vx < 0) { this.vx = 0; this.cx = 2.2; }
+
+    this.cx += this.vx * dt;
+    this.cy += this.vy * dt;
+
+    const prevTheta = this.theta;
+    this.omega = Math.max(-7.5, Math.min(7.5, this.omega + sumTau * dt));
+    this.theta += this.omega * dt;
+    if (grounded === 0) this.airRot += (this.theta - prevTheta);
+
+    // Не даём провалиться центром корпуса сквозь землю при перевороте
+    const minCenterY = this.surfaceY(this.cx) + 0.28;
+    if (this.cy < minCenterY) {
+      this.cy = minCenterY;
+      if (this.vy < 0) this.vy = -this.vy * 0.15;
+      this.vx *= 0.90;
+    }
+
+    this.wheelRot += (this.vx / this.wheelR) * dt;
+    if (window.EngineAudio) {
+      const rpmFake = 950 + Math.min(1, Math.abs(this.vx) / this.maxSpeed + (gasOn ? 0.28 : 0)) * 5200;
+      EngineAudio.update(rpmFake, 6500, gasOn ? 1 : 0.1, false);
+    }
+
+    // Дистанция, чекпоинты и рекорд
+    const curDist = Math.max(0, this.cx - this.startX);
+    if (curDist > this.maxDist) this.maxDist = curDist;
+    if (this.maxDist >= this.nextCp) {
+      this._popup(this.cx, this.cy + 1.5, `🏁 ${this.nextCp} м!`, '#2ee07a');
+      this.nextCp += 250;
+      if (window.TG) TG.haptic('impact', 'medium');
+    }
+    if (!this.passedRecord && this.bestRecordM > 0 && this.maxDist > this.bestRecordM) {
+      this.passedRecord = true;
+      this._popup(this.cx, this.cy + 1.7, '🏆 НОВЫЙ РЕКОРД!', '#ffd54a');
+      if (window.TG) TG.haptic('notify', 'success');
+    }
+
+    // Подбор канистр и монет
+    const pickR = this.carLen * 0.58 + 0.55;
+    for (let i = 0; i < this.fuels.length; i++) {
+      const f = this.fuels[i];
+      if (!f.taken && Math.abs(f.x - this.cx) < pickR && Math.abs(f.y - this.cy) < 1.8) {
+        f.taken = true;
+        this.fuel = 100;
+        this.emptyTimer = 0;
+        this._popup(f.x, f.y + 0.7, '⛽ ПОЛНЫЙ БАК!', '#2ee07a');
+        if (window.TG) TG.haptic('notify', 'success');
+      }
+    }
+    for (let i = 0; i < this.coins.length; i++) {
+      const c = this.coins[i];
+      if (!c.taken && Math.abs(c.x - this.cx) < pickR && Math.abs(c.y - this.cy) < 1.65) {
+        c.taken = true;
+        this.coinsRub += c.val;
+        this._popup(c.x, c.y + 0.5, `+${c.val} ₽`, '#ffcf40');
+        if (window.TG) TG.haptic('select');
+      }
+    }
+
+    // Проверка переворота на крышу («Уши!»)
+    const roofWorldX = this.cx - sinT * (this.carH * 0.62);
+    const roofWorldY = this.cy + cosT * (this.carH * 0.62);
+    if (cosT < -0.28 && roofWorldY <= this.surfaceY(roofWorldX) + 0.26) {
+      this.roofTimer += dt;
+      if (this.roofTimer > 0.55 * this.armor) {
+        if (window.TG) TG.haptic('notify', 'error');
+        this.finishRun('flip');
+        return;
+      }
+    } else {
+      this.roofTimer = Math.max(0, this.roofTimer - dt * 2);
+    }
+
+    // Проверка окончания бензина (даём докатиться по инерции до канистры!)
+    if (this.fuel <= 0 && Math.abs(this.vx) < 0.85) {
+      this.emptyTimer += dt;
+      if (this.emptyTimer > 1.25) {
+        this.finishRun('fuel');
+        return;
+      }
+    } else {
+      this.emptyTimer = 0;
+    }
+
+    // Обновление частиц и всплывающих текстов
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= 9.5 * dt; p.life -= dt;
+      if (p.life <= 0) this.particles.splice(i, 1);
+    }
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pp = this.popups[i];
+      pp.y += 1.1 * dt; pp.life -= dt;
+      if (pp.life <= 0) this.popups.splice(i, 1);
+    }
+  }
+
+  _emit(x, y, vx, vy, col, life) {
+    if (this.particles.length > 90) return;
+    this.particles.push({ x, y, vx, vy, col, life, maxLife: life });
+  }
+
+  _popup(x, y, txt, col) {
+    this.popups.push({ x, y, txt, col, life: 1.15 });
+  }
+
+  // ---------- Отрисовка ----------
+  loop(now) {
+    if (!this.running) return;
+    const dtRaw = Math.min(0.05, (now - this.lastT) / 1000);
+    this.lastT = now;
+    this.acc += dtRaw;
+    const FIXED = 1 / 120;
+    while (this.acc >= FIXED && this.running) {
+      this.step(FIXED);
+      this.acc -= FIXED;
+    }
+    if (this.running) {
+      this.render();
+      this.raf = requestAnimationFrame(this.loop);
+    }
+  }
+
+  render() {
+    const ctx = this.ctx, W = this.W, H = this.H;
+    // Масштаб: чтобы было видно холмы далеко впереди!
+    const S = Math.max(22, Math.min(34, W / 14.5));
+    const camX = this.cx + 2.8;
+    const camY = this.cy + 0.55;
+    const sx = (wx) => W * 0.30 + (wx - camX) * S;
+    const sy = (wy) => H * 0.58 - (wy - camY) * S;
+
+    // 1) Небо и далёкие горы по биому + времени суток
+    const pal = this._palette();
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, pal.skyTop);
+    sky.addColorStop(0.65, pal.skyBot);
+    sky.addColorStop(1, pal.earthDeep);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    // Параллакс-горы/лес вдалеке
+    ctx.fillStyle = pal.farHills;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let px = 0; px <= W + 24; px += 24) {
+      const wx = px / S + camX * 0.22;
+      const hy = H * 0.46 - (Math.sin(wx * 0.22) * 26 + Math.cos(wx * 0.09) * 34);
+      ctx.lineTo(px, hy);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    const xMin = camX - (W * 0.4) / S - 3;
+    const xMax = camX + (W * 0.8) / S + 4;
+
+    // 2) Деревья и кусты на заднем плане вдоль рельефа
+    for (let i = 0; i < this.trees.length; i++) {
+      const tr = this.trees[i];
+      if (tr.x < xMin - 3 || tr.x > xMax + 3) continue;
+      const tx = sx(tr.x), ty = sy(this.baseGroundY(tr.x));
+      const ts = S * tr.scale;
+      if (tr.kind === 'pine') {
+        ctx.fillStyle = '#4a321f';
+        ctx.fillRect(tx - ts * 0.08, ty - ts * 0.5, ts * 0.16, ts * 0.55);
+        ctx.fillStyle = pal.tree;
+        for (let l = 0; l < 3; l++) {
+          const w = ts * (0.75 - l * 0.16), yB = ty - ts * (0.35 + l * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(tx - w, yB); ctx.lineTo(tx, yB - ts * 0.65); ctx.lineTo(tx + w, yB);
+          ctx.closePath(); ctx.fill();
+        }
+      } else if (tr.kind === 'birch') {
+        ctx.fillStyle = '#e8ecf2';
+        ctx.fillRect(tx - ts * 0.06, ty - ts * 1.35, ts * 0.12, ts * 1.4);
+        ctx.fillStyle = '#222';
+        ctx.fillRect(tx - ts * 0.06, ty - ts * 0.5, ts * 0.08, ts * 0.06);
+        ctx.fillRect(tx, ty - ts * 0.9, ts * 0.06, ts * 0.05);
+        ctx.fillStyle = pal.birchLeaf;
+        ctx.beginPath(); ctx.arc(tx, ty - ts * 1.4, ts * 0.52, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = pal.tree;
+        ctx.beginPath(); ctx.arc(tx, ty - ts * 0.15, ts * 0.36, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // 3) Овраги под деревянными мостиками + грязь и вода в ямах
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
+      if (z.x2 < xMin || z.x1 > xMax) continue;
+      if (z.type === 'mud' || z.type === 'puddle') {
+        ctx.fillStyle = z.type === 'mud' ? 'rgba(92, 54, 24, 0.92)' : 'rgba(38, 152, 235, 0.68)';
+        ctx.beginPath();
+        ctx.moveTo(sx(z.x1), sy(z.ySurf));
+        ctx.lineTo(sx(z.x2), sy(z.ySurf));
+        for (let wx = z.x2; wx >= z.x1; wx -= this.STEP) {
+          ctx.lineTo(sx(wx), sy(this.baseGroundY(wx) - 0.15));
+        }
+        ctx.closePath(); ctx.fill();
+      }
+    }
+
+    // 4) Основной массив земли + верхний слой травы/снега/грязи
+    ctx.fillStyle = pal.earth;
+    ctx.beginPath();
+    const startI = Math.max(0, Math.floor(xMin / this.STEP));
+    const endI = Math.min(this.heights.length - 1, Math.ceil(xMax / this.STEP));
+    ctx.moveTo(sx(startI * this.STEP), H + 40);
+    for (let i = startI; i <= endI; i++) {
+      ctx.lineTo(sx(i * this.STEP), sy(this.heights[i]));
+    }
+    ctx.lineTo(sx(endI * this.STEP), H + 40);
+    ctx.closePath();
+    ctx.fill();
+
+    // Полоска дёрна / травы / снега сверху
+    ctx.strokeStyle = pal.grass;
+    ctx.lineWidth = Math.max(4, S * 0.22);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = startI; i <= endI; i++) {
+      const px = sx(i * this.STEP), py = sy(this.heights[i]);
+      if (i === startI) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // 5) Деревянные мостики, брёвна и валуны
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
+      if (z.type !== 'bridge' || z.x2 < xMin || z.x1 > xMax) continue;
+      // Опоры моста
+      ctx.fillStyle = '#4e3019';
+      for (const px of [z.x1 + 0.5, (z.x1 + z.x2) * 0.5, z.x2 - 0.5]) {
+        const bx = sx(px), by = sy(this.baseGroundY(px));
+        ctx.fillRect(bx - S * 0.10, by, S * 0.20, S * 1.8);
+      }
+      // Доски настила
+      ctx.fillStyle = '#8b5a2b';
+      ctx.strokeStyle = '#3b2310'; ctx.lineWidth = 1.3;
+      for (let wx = z.x1; wx <= z.x2; wx += 0.65) {
+        const bx = sx(wx), by = sy(this.baseGroundY(wx));
+        ctx.fillRect(bx - S * 0.26, by - S * 0.12, S * 0.52, S * 0.16);
+        ctx.strokeRect(bx - S * 0.26, by - S * 0.12, S * 0.52, S * 0.16);
+      }
+    }
+    for (let i = 0; i < this.logs.length; i++) {
+      const lg = this.logs[i];
+      if (lg.x < xMin - 1 || lg.x > xMax + 1) continue;
+      const lx = sx(lg.x), ly = sy(this.baseGroundY(lg.x) + lg.r * 0.55), lr = lg.r * S;
+      ctx.fillStyle = '#734421';
+      ctx.beginPath(); ctx.arc(lx, ly, lr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#2d190a'; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.fillStyle = '#c49260';
+      ctx.beginPath(); ctx.arc(lx, ly, lr * 0.55, 0, Math.PI * 2); ctx.fill();
+    }
+    for (let i = 0; i < this.rocks.length; i++) {
+      const rk = this.rocks[i];
+      if (rk.x < xMin - 1 || rk.x > xMax + 1) continue;
+      const rx = sx(rk.x), ry = sy(this.baseGroundY(rk.x));
+      ctx.fillStyle = '#6c7582';
+      ctx.beginPath();
+      ctx.ellipse(rx, ry - rk.h * S * 0.35, rk.r * S, rk.h * S, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#2b3038'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+
+    // 6) Указатели чекпоинтов (каждые 250м) и Флажок личного рекорда
+    const firstSign = Math.max(250, Math.floor((xMin - this.startX) / 250) * 250);
+    for (let m = firstSign; m <= xMax - this.startX + 10; m += 250) {
+      if (m <= 0) continue;
+      const wx = this.startX + m;
+      const px = sx(wx), py = sy(this.baseGroundY(wx));
+      ctx.fillStyle = '#5c3a1d'; ctx.fillRect(px - 2, py - S * 1.35, 4, S * 1.35);
+      ctx.fillStyle = '#1e293b'; ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 1.5;
+      ctx.fillRect(px - 24, py - S * 1.55, 48, 20);
+      ctx.strokeRect(px - 24, py - S * 1.55, 48, 20);
+      ctx.fillStyle = '#ffd54a'; ctx.font = '900 11px Arial'; ctx.textAlign = 'center';
+      ctx.fillText(`${m} м`, px, py - S * 1.55 + 14);
+    }
+    if (this.bestRecordM > 0) {
+      const rx = this.startX + this.bestRecordM;
+      if (rx >= xMin - 2 && rx <= xMax + 2) {
+        const px = sx(rx), py = sy(this.baseGroundY(rx));
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(px - 1.5, py - S * 1.75, 3, S * 1.75);
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(px + 1.5, py - S * 1.75);
+        ctx.lineTo(px + 32, py - S * 1.52);
+        ctx.lineTo(px + 1.5, py - S * 1.30);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ffd54a'; ctx.font = '900 11px Arial'; ctx.textAlign = 'center';
+        ctx.fillText(`🚩 РЕКОРД ${this.bestRecordM}м`, px + 8, py - S * 1.85);
+      }
+    }
+
+    // 7) Монеты и Канистры бензина
+    const bob = Math.sin(this.time * 4.5) * 4;
+    for (let i = 0; i < this.coins.length; i++) {
+      const c = this.coins[i];
+      if (c.taken || c.x < xMin - 1 || c.x > xMax + 1) continue;
+      const px = sx(c.x), py = sy(c.y) + bob * 0.6;
+      const cr = Math.max(8, S * 0.30);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(px, py, cr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#92400e'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#78350f'; ctx.font = `900 ${Math.round(cr * 1.1)}px Arial`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('₽', px, py + 0.5);
+    }
+    for (let i = 0; i < this.fuels.length; i++) {
+      const f = this.fuels[i];
+      if (f.taken || f.x < xMin - 2 || f.x > xMax + 2) continue;
+      const px = sx(f.x), py = sy(f.y) + bob;
+      const w = Math.max(18, S * 0.68), h = Math.max(22, S * 0.82);
+      ctx.save();
+      ctx.shadowColor = '#ef4444'; ctx.shadowBlur = 12;
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(px - w * 0.5, py - h * 0.5, w, h);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.8;
+      ctx.strokeRect(px - w * 0.5, py - h * 0.5, w, h);
+      ctx.fillStyle = '#fde047';
+      ctx.font = `900 ${Math.round(w * 0.58)}px Arial`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('⛽', px, py + 1);
+      ctx.restore();
+    }
+
+    // 8) Машина игрока (с вращением кузова theta и ходом подвески колёс!)
+    ctx.save();
+    ctx.translate(sx(this.cx), sy(this.cy));
+    ctx.rotate(-this.theta);
+    // В локальной системе центр масс на (carLen/2, 0.34 + wheelR) над землёй
+    const localGroundY = (0.34 + this.wheelR) * S;
+    const localBackX = -this.carLen * 0.5 * S;
+    CarArt.draw(ctx, this.car.code, localBackX, localGroundY, S, {
+      rot: this.wheelRot,
+      tuning: this.car.tuning || {},
+      lights: this.tod === 'night' ? 1.0 : (this.tod === 'sunset' ? 0.65 : 0),
+      shadow: false,
+      time: this.time,
+      wheelOff: this.wDeflect,
+    });
+    if (this.plate) {
+      ctx.fillStyle = 'rgba(248,250,252,0.92)';
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 1.4;
+      const pw = 66, ph = 15, py = -this.carH * S - 12;
+      ctx.fillRect(-pw / 2, py, pw, ph);
+      ctx.strokeRect(-pw / 2, py, pw, ph);
+      ctx.fillStyle = '#111'; ctx.font = '900 10px Arial';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(this.plate, 0, py + ph / 2 + 0.5);
+    }
+    ctx.restore();
+
+    // 9) Частицы (грязь, брызги, искры днища) и всплывающие бонусы
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < this.popups.length; i++) {
+      const pp = this.popups[i];
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, pp.life * 1.4);
+      ctx.font = '900 15px Arial';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 3.5;
+      ctx.strokeText(pp.txt, sx(pp.x), sy(pp.y));
+      ctx.fillStyle = pp.col;
+      ctx.fillText(pp.txt, sx(pp.x), sy(pp.y));
+      ctx.restore();
+    }
+
+    // 10) HUD сверху: Дистанция, Бензин ⛽, Собранные ₽, Скорость + индикатор следующей канистры
+    this._drawHud(ctx, W);
+  }
+
+  _drawHud(ctx, W) {
+    const padTop = 10;
+    // Верхняя стеклянная плашка
+    ctx.fillStyle = 'rgba(12, 15, 28, 0.76)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1;
+    const bx = 10, bw = W - 20, bh = 58;
+    ctx.beginPath(); ctx.roundRect(bx, padTop, bw, bh, 14); ctx.fill(); ctx.stroke();
+
+    // Дистанция
+    const distInt = Math.floor(this.maxDist);
+    ctx.fillStyle = '#fff'; ctx.font = '900 20px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText(`🏔️ ${distInt} м`, bx + 12, padTop + 8);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '700 11px Arial';
+    const kmh = Math.round(Math.abs(this.vx) * 3.6);
+    ctx.fillText(`${kmh} км/ч` + (this.bestRecordM > 0 ? ` · рек. ${this.bestRecordM} м` : ''), bx + 14, padTop + 34);
+
+    // Полоска бензина по центру-справа
+    const fw = Math.min(148, bw * 0.40);
+    const fx = bx + bw - fw - 12, fy = padTop + 11;
+    const lowFuel = this.fuel < 25;
+    const fCol = this.fuel > 50 ? '#22c55e' : (this.fuel > 25 ? '#f59e0b' : '#ef4444');
+    ctx.fillStyle = lowFuel && Math.floor(this.time * 6) % 2 === 0 ? '#ff4d4d' : '#e2e8f0';
+    ctx.font = '900 11px Arial'; ctx.textAlign = 'left';
+    // Дистанция до ближайшей канистры впереди
+    const nextF = this.fuels.find((f) => !f.taken && f.x > this.cx - 2);
+    const toFuel = nextF ? Math.max(0, Math.round(nextF.x - this.cx)) : 0;
+    ctx.fillText(`⛽ ${Math.ceil(this.fuel)}%` + (nextF ? ` (до ⛽ ${toFuel}м)` : ''), fx, fy - 2);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.roundRect(fx, fy + 13, fw, 10, 5); ctx.fill();
+    ctx.fillStyle = fCol;
+    ctx.beginPath(); ctx.roundRect(fx, fy + 13, Math.max(0, (fw * this.fuel) / 100), 10, 5); ctx.fill();
+
+    // Монеты + сальто
+    ctx.fillStyle = '#fbbf24'; ctx.font = '800 12px Arial'; ctx.textAlign = 'right';
+    ctx.fillText(`💰 +${Math.round(this.coinsRub)} ₽` + (this.flips > 0 ? ` · 🔥×${this.flips}` : ''), bx + bw - 12, fy + 27);
+
+    // Тревога «МАЛО БЕНЗИНА!»
+    if (lowFuel && this.fuel > 0 && Math.floor(this.time * 5) % 2 === 0) {
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.88)';
+      ctx.beginPath(); ctx.roundRect(W / 2 - 84, padTop + bh + 8, 168, 24, 8); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '900 12px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(`⚠️ МАЛО БЕНЗИНА! ⛽ ${toFuel} м`, W / 2, padTop + bh + 20);
+    }
+  }
+
+  _palette() {
+    if (this.biome === 'winter') {
+      return this.tod === 'night'
+        ? { skyTop: '#081024', skyBot: '#182b49', farHills: '#1c3150', earth: '#475569', earthDeep: '#1e293b', grass: '#f1f5f9', tree: '#1e3a3a', birchLeaf: '#cbd5e1' }
+        : { skyTop: '#38bdf8', skyBot: '#e0f2fe', farHills: '#94a3b8', earth: '#64748b', earthDeep: '#334155', grass: '#ffffff', tree: '#1e4d3b', birchLeaf: '#e2e8f0' };
+    }
+    if (this.biome === 'mud_village') {
+      return this.tod === 'night'
+        ? { skyTop: '#120d1d', skyBot: '#2d1f3d', farHills: '#231c2e', earth: '#3f2718', earthDeep: '#1f120a', grass: '#7c5826', tree: '#3b2f1e', birchLeaf: '#9a6b24' }
+        : { skyTop: '#c26d38', skyBot: '#f3c68f', farHills: '#7c5c43', earth: '#4e301b', earthDeep: '#28170c', grass: '#9c7a2e', tree: '#6b4f1d', birchLeaf: '#d97706' };
+    }
+    // forest
+    if (this.tod === 'night') {
+      return { skyTop: '#060b19', skyBot: '#14213d', farHills: '#11221c', earth: '#3b2616', earthDeep: '#1c1109', grass: '#1e6b38', tree: '#123824', birchLeaf: '#1f5c35' };
+    }
+    if (this.tod === 'sunset') {
+      return { skyTop: '#3b185f', skyBot: '#e06d53', farHills: '#3a2444', earth: '#472c18', earthDeep: '#23140a', grass: '#3a8c40', tree: '#1f472a', birchLeaf: '#528a35' };
+    }
+    return { skyTop: '#2589e6', skyBot: '#bae6fd', farHills: '#4d7c6f', earth: '#59371e', earthDeep: '#2b190c', grass: '#34a843', tree: '#1e5e32', birchLeaf: '#4ade80' };
+  }
+}

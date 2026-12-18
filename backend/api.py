@@ -14,14 +14,17 @@ from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MA
                      START_RATING)
 from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
-                         BOSSES_BY_ID, CHASE_BET_PCT, CHASE_MAX_BET, STAR_PACKS, TUNING_CATALOG,
-                         adaptive_bot_run, apply_tuning, best_time, boss_run, chase_payout, chase_stars_for_distance, elo_delta,
-                         generate_daily_quests, level_multiplier, level_progress, max_level_xp,
-                         normalize_ach, normalize_tuning, plate_rarity_from_str, race_reward,
-                         race_xp, roll_plate, scaled_tune_price, streak_multiplier,
-                         streak_trophy_bonus, unlock_achievements, update_quests_progress,
-                         validate_telemetry)
-from .models import Car, ChaseSession, DailyQuests, Match, PlateListing, RaceGhost, User, UserCar
+                         BOSSES_BY_ID, CHASE_BET_PCT, CHASE_MAX_BET, ENERGY_REFILL_CRYSTALS,
+                         ENERGY_REGEN_SEC, MAX_ENERGY, OFFROAD_BIOMES, OFFROAD_ENERGY_COST,
+                         STAGE_CONFLICTS, STAR_PACKS, TUNING_CATALOG, adaptive_bot_run,
+                         apply_tuning, best_time, boss_run, chase_payout, chase_stars_for_distance,
+                         elo_delta, generate_daily_quests, level_multiplier, level_progress,
+                         max_level_xp, normalize_ach, normalize_tuning, offroad_payout,
+                         plate_rarity_from_str, race_reward, race_xp, roll_plate,
+                         scaled_tune_price, streak_multiplier, streak_trophy_bonus,
+                         unlock_achievements, update_quests_progress, validate_telemetry)
+from .models import (Car, ChaseSession, DailyQuests, Match, OffroadSession, PlateListing,
+                     RaceGhost, User, UserCar)
 from .seed import car_dict
 
 router = APIRouter(prefix="/api")
@@ -105,6 +108,18 @@ class ChaseFinishIn(BaseModel):
     distance: int = Field(default=0, ge=0, le=200000)
 
 
+class OffroadStartIn(BaseModel):
+    biome: str = "forest"
+
+
+class OffroadFinishIn(BaseModel):
+    session_id: int
+    distance: int = Field(default=0, ge=0, le=200000)
+    coins_rub: int = Field(default=0, ge=0, le=1000000)
+    flips: int = Field(default=0, ge=0, le=500)
+    reason: str = "fuel"
+
+
 class SaveRaceIn(BaseModel):
     match_id: int
     finished: bool = True
@@ -170,10 +185,43 @@ async def cleanup_expired_listings(s: AsyncSession) -> int:
     return len(expired)
 
 
+def _sync_user_energy(u: User) -> tuple[int, int]:
+    """Обновляет самовосстанавливающуюся энергию игрока (до MAX_ENERGY) и возвращает (energy, next_in_sec)."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    cur = MAX_ENERGY if u.energy is None else max(0, min(MAX_ENERGY, int(u.energy)))
+    if cur >= MAX_ENERGY:
+        u.energy = MAX_ENERGY
+        u.energy_updated_at = now
+        return MAX_ENERGY, 0
+    ts = u.energy_updated_at
+    if ts is None:
+        u.energy = cur
+        u.energy_updated_at = now
+        return cur, ENERGY_REGEN_SEC
+    if ts.tzinfo is not None:
+        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+    elapsed = max(0.0, (now - ts).total_seconds())
+    gained = int(elapsed // ENERGY_REGEN_SEC)
+    if gained > 0:
+        cur = min(MAX_ENERGY, cur + gained)
+        u.energy = cur
+        if cur >= MAX_ENERGY:
+            u.energy_updated_at = now
+            return MAX_ENERGY, 0
+        u.energy_updated_at = ts + timedelta(seconds=gained * ENERGY_REGEN_SEC)
+        rem = ENERGY_REGEN_SEC - int((now - u.energy_updated_at).total_seconds())
+        return cur, max(1, min(ENERGY_REGEN_SEC, rem))
+    u.energy = cur
+    rem = ENERGY_REGEN_SEC - int(elapsed)
+    return cur, max(1, min(ENERGY_REGEN_SEC, rem))
+
+
 async def user_payload(s: AsyncSession, u: User) -> dict:
     lvl, xp_in, xp_need = level_progress(u.xp or 0, MAX_LEVEL)
     if (u.level or 1) != lvl:
         u.level = lvl
+    energy_cur, energy_next = _sync_user_energy(u)
+    await s.flush()
     dq = await get_or_create_quests(s, u.telegram_id)
     ready_q = sum(1 for q in (dq.quests or []) if not q.get("claimed") and q.get("progress", 0) >= q.get("target", 1))
     ach = normalize_ach(u.achievements)
@@ -181,6 +229,9 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
     return {
         "telegram_id": u.telegram_id, "username": u.username, "first_name": u.first_name,
         "photo_url": u.photo_url, "balance": u.balance, "crystals": u.crystals or 0,
+        "energy": energy_cur, "max_energy": MAX_ENERGY, "energy_next_sec": energy_next,
+        "energy_regen_sec": ENERGY_REGEN_SEC, "energy_refill_crystals": ENERGY_REFILL_CRYSTALS,
+        "offroad_energy_cost": OFFROAD_ENERGY_COST, "best_offroad_m": u.best_offroad_m or 0,
         "xp": u.xp or 0, "level": lvl, "xp_in_level": xp_in, "xp_to_next": xp_need,
         "max_level": MAX_LEVEL, "level_mult": level_multiplier(lvl),
         "rating": u.rating, "selected_car_id": u.selected_car_id,
@@ -396,21 +447,51 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
     t = normalize_tuning(uc.tuning)
     part = body.part
 
-    if part in TUNING_CATALOG["stages"]:
-        meta = TUNING_CATALOG["stages"][part]
+    if part in TUNING_CATALOG["stages"] or part in TUNING_CATALOG["offroad"]:
+        cat_key = "stages" if part in TUNING_CATALOG["stages"] else "offroad"
+        meta = TUNING_CATALOG[cat_key][part]
         cur = t[part]
-        if cur >= meta["max"]:
+        ms = dict(t.get("max_stages") or {})
+        max_owned = max(cur, int(ms.get(part, 0)))
+        if body.value is not None and str(body.value).strip() != "":
+            try:
+                target_lvl = int(body.value)
+            except ValueError:
+                raise HTTPException(400, "Некорректный уровень тюнинга")
+            if target_lvl < 0 or target_lvl > meta["max"]:
+                raise HTTPException(400, "Недопустимый уровень тюнинга")
+        else:
+            target_lvl = cur + 1
+        if target_lvl > meta["max"]:
             raise HTTPException(400, "Уже максимальный уровень")
-        p_price, p_min_r, p_code, p_cryst = car_price, car_min_rating, (car.code if car else ""), car_cryst
-        if part == "engine" and t.get("engine_car_id") and t["engine_car_id"] != body.car_id:
-            donor = await s.get(Car, t["engine_car_id"])
-            if donor:
-                p_price, p_min_r, p_code, p_cryst = donor.price, donor.min_rating, donor.code, (donor.price_crystals or 0)
-        price = scaled_tune_price(meta["prices"][cur], p_price, p_min_r, p_code, p_cryst)
-        if user.balance < price:
-            raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
-        user.balance -= price
-        t[part] = cur + 1
+
+        if target_lvl > max_owned:
+            # Покупаем следующий ещё не открытый уровень
+            if target_lvl != max_owned + 1:
+                target_lvl = max_owned + 1
+            p_price, p_min_r, p_code, p_cryst = car_price, car_min_rating, (car.code if car else ""), car_cryst
+            if part == "engine" and t.get("engine_car_id") and t["engine_car_id"] != body.car_id:
+                donor = await s.get(Car, t["engine_car_id"])
+                if donor:
+                    p_price, p_min_r, p_code, p_cryst = donor.price, donor.min_rating, donor.code, (donor.price_crystals or 0)
+            price = scaled_tune_price(meta["prices"][max_owned], p_price, p_min_r, p_code, p_cryst)
+            if user.balance < price:
+                raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
+            user.balance -= price
+            ms[part] = target_lvl
+        else:
+            if max_owned > 0:
+                ms[part] = max_owned
+        t["max_stages"] = ms
+        t[part] = target_lvl
+
+        # Автосброс конфликтующего апгрейда в 0 (при этом купленный уровень в max_stages сохраняется!)
+        if target_lvl > 0:
+            conf = STAGE_CONFLICTS.get(part)
+            if conf:
+                t[conf] = 0
+            if part == "off_susp" and t.get("suspension") in ("low1", "low2"):
+                t["suspension"] = "stock"
     elif part in TUNING_CATALOG["options"]:
         meta = TUNING_CATALOG["options"][part]
         item = next((it for it in meta["items"] if it["id"] == body.value), None)
@@ -426,6 +507,8 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
             owned_list.append(item["id"])
             t["owned"] = {**t["owned"], part: owned_list}
         t[part] = item["id"]
+        if part == "suspension" and item["id"] in ("low1", "low2"):
+            t["off_susp"] = 0
     elif part == "tire_psi":
         try:
             v = round(max(1.2, min(3.2, float(body.value))), 2)
@@ -461,11 +544,19 @@ async def swap_engine(body: SwapEngineIn, user: User = Depends(get_current_user)
     eng2_id = t2.get("engine_car_id") or uc2.car_id
     eng1_lvl = t1["engine"]
     eng2_lvl = t2["engine"]
+    ms1 = dict(t1.get("max_stages") or {})
+    ms2 = dict(t2.get("max_stages") or {})
+    eng1_max = max(eng1_lvl, int(ms1.get("engine", 0)))
+    eng2_max = max(eng2_lvl, int(ms2.get("engine", 0)))
 
     t1["engine_car_id"] = None if eng2_id == uc1.car_id else eng2_id
     t2["engine_car_id"] = None if eng1_id == uc2.car_id else eng1_id
     t1["engine"] = eng2_lvl
     t2["engine"] = eng1_lvl
+    ms1["engine"] = eng2_max
+    ms2["engine"] = eng1_max
+    t1["max_stages"] = ms1
+    t2["max_stages"] = ms2
 
     uc1.tuning = dict(t1)
     uc2.tuning = dict(t2)
@@ -1168,6 +1259,13 @@ async def get_achievements(user: User = Depends(get_current_user), s: AsyncSessi
         auto_hits.append("chase_4")
     if max_chase_stars >= 5:
         auto_hits.append("chase_5")
+    best_off = user.best_offroad_m or 0
+    if best_off >= 500:
+        auto_hits.append("offroad_500")
+    if best_off >= 1000:
+        auto_hits.append("offroad_1000")
+    if best_off >= 2000:
+        auto_hits.append("offroad_2000")
     if auto_hits:
         st, newly = unlock_achievements(st, auto_hits)
         if newly:
@@ -1314,6 +1412,128 @@ async def chase_finish(body: ChaseFinishIn, user: User = Depends(get_current_use
         "distance": dist,
         "payout": payout,
         "profit": payout - sess.bet,
+        "new_achievements": new_achievements,
+        "user": await user_payload(s, user),
+    }
+
+
+# ---------- Энергия и режим «Бездорожье» (Hill Climb, -5 ⚡ за заезд, дозаправка 100 ⚡ за 30 💎) ----------
+@router.post("/energy/refill")
+async def refill_energy(user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    cur, _ = _sync_user_energy(user)
+    if cur >= MAX_ENERGY:
+        raise HTTPException(400, f"Энергия уже полная ({MAX_ENERGY}/{MAX_ENERGY} ⚡)!")
+    if (user.crystals or 0) < ENERGY_REFILL_CRYSTALS:
+        raise HTTPException(400, f"Не хватает {ENERGY_REFILL_CRYSTALS - (user.crystals or 0)} 💎 (нужно {ENERGY_REFILL_CRYSTALS} 💎)")
+    user.crystals = (user.crystals or 0) - ENERGY_REFILL_CRYSTALS
+    user.energy = MAX_ENERGY
+    user.energy_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    await s.commit()
+    return {"user": await user_payload(s, user), "crystals_spent": ENERGY_REFILL_CRYSTALS}
+
+
+@router.post("/offroad/start")
+async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends(get_current_user),
+                        s: AsyncSession = Depends(get_session)):
+    my_car = await s.get(Car, user.selected_car_id) if user.selected_car_id else None
+    if not my_car:
+        raise HTTPException(400, "Не выбрана машина")
+    cur_e, next_sec = _sync_user_energy(user)
+    if cur_e < OFFROAD_ENERGY_COST:
+        raise HTTPException(
+            400,
+            f"Недостаточно энергии ({cur_e}/{OFFROAD_ENERGY_COST} ⚡). +1 ⚡ через {next_sec} с или пополни до 100 ⚡ за {ENERGY_REFILL_CRYSTALS} 💎!",
+        )
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if cur_e >= MAX_ENERGY:
+        user.energy_updated_at = now
+    user.energy = cur_e - OFFROAD_ENERGY_COST
+
+    biome = body.biome if (body and body.biome in OFFROAD_BIOMES) else random.choice(OFFROAD_BIOMES)
+    seed = random.randint(100_000, 999_999_999)
+    uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == my_car.id))
+    my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
+    my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
+
+    sess = OffroadSession(
+        user_id=user.telegram_id, car_id=my_car.id, seed=seed,
+        biome=biome, tuning=my_tuning,
+    )
+    s.add(sess)
+    await s.commit()
+    return {
+        "session_id": sess.id,
+        "seed": seed,
+        "biome": biome,
+        "tod": _random_tod(),
+        "best_offroad_m": user.best_offroad_m or 0,
+        "car": my_car_tuned,
+        "user": await user_payload(s, user),
+    }
+
+
+@router.post("/offroad/finish")
+async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current_user),
+                         s: AsyncSession = Depends(get_session)):
+    sess = await s.get(OffroadSession, body.session_id)
+    if not sess or sess.user_id != user.telegram_id:
+        raise HTTPException(404, "Сессия бездорожья не найдена")
+    if sess.finished:
+        raise HTTPException(400, "Заезд уже завершён")
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    elapsed = max(0.5, (now - sess.created_at).total_seconds()) if sess.created_at else 10.0
+    # Античит: по кочкам реальная средняя скорость ограничена
+    dist = min(int(body.distance), int(elapsed * 42 + 45))
+
+    car = await s.get(Car, sess.car_id)
+    cd = await apply_tuning_db(s, car, sess.tuning) if car else {}
+    old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
+    rew = offroad_payout(
+        dist,
+        coins_rub=body.coins_rub,
+        flips=body.flips,
+        car_class=car.car_class if car else "D",
+        level=old_lvl,
+        coin_bonus=cd.get("coin_bonus", 0.0),
+    )
+
+    user.balance += rew["total"]
+    user.xp = (user.xp or 0) + rew["xp"]
+    new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
+    user.level = new_lvl
+
+    prev_best = user.best_offroad_m or 0
+    is_record = dist > prev_best and dist >= 20
+    if dist > prev_best:
+        user.best_offroad_m = dist
+
+    ach_hits = []
+    if dist >= 500:
+        ach_hits.append("offroad_500")
+    if dist >= 1000:
+        ach_hits.append("offroad_1000")
+    if dist >= 2000:
+        ach_hits.append("offroad_2000")
+    new_achievements = []
+    if ach_hits:
+        ach_state, new_achievements = unlock_achievements(user.achievements, ach_hits)
+        user.achievements = ach_state
+
+    sess.finished = True
+    sess.distance = dist
+    sess.payout = rew["total"]
+    sess.reason = (body.reason or "fuel")[:32]
+    await s.commit()
+    return {
+        "distance": dist,
+        "payout": rew["total"],
+        "breakdown": rew,
+        "is_record": is_record,
+        "best_offroad_m": user.best_offroad_m or 0,
+        "leveled_up": new_lvl > old_lvl,
+        "level": new_lvl,
+        "reason": sess.reason,
         "new_achievements": new_achievements,
         "user": await user_payload(s, user),
     }

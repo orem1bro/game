@@ -57,6 +57,9 @@ class User(Base):
     referrals_count: Mapped[int] = mapped_column(Integer, default=0)
     bosses_defeated: Mapped[list] = mapped_column(JSON, default=list)
     achievements: Mapped[dict] = mapped_column(JSON, default=dict)
+    energy: Mapped[int] = mapped_column(Integer, default=100)
+    energy_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    best_offroad_m: Mapped[int] = mapped_column(Integer, default=0)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -155,4 +158,21 @@ class ChaseSession(Base):
     stars: Mapped[int] = mapped_column(Integer, default=1)
     distance: Mapped[int] = mapped_column(Integer, default=0)
     payout: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class OffroadSession(Base):
+    """Сессия заезда по бездорожью (Hill Climb) с процедурным сидом и расходом энергии."""
+    __tablename__ = "offroad_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.telegram_id"), index=True)
+    car_id: Mapped[int] = mapped_column(ForeignKey("cars.id"))
+    seed: Mapped[int] = mapped_column(Integer)
+    biome: Mapped[str] = mapped_column(String(24), default="forest")
+    tuning: Mapped[dict] = mapped_column(JSON, default=dict)
+    finished: Mapped[bool] = mapped_column(Boolean, default=False)
+    distance: Mapped[int] = mapped_column(Integer, default=0)
+    payout: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(String(32), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
