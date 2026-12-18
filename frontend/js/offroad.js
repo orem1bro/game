@@ -83,7 +83,7 @@ class OffroadGame {
     this.fuels = [];       // { x, y, taken }
     this.coins = [];       // { x, y, val, taken }
     this.trees = [];       // фоновые деревья/декор
-    this.nextFuelX = 148;
+    this.nextFuelX = 166;
     this.nextCoinX = 74;
     this.genX = 0;
 
@@ -316,13 +316,13 @@ class OffroadGame {
         this.zones.push({ x1: zStart, x2: this.genX - 0.8, type: 'bridge', ySurf: y0 });
       }
 
-      // Канистры с бензином: рассчитаны так, чтобы доезжать при идеальном или почти идеальном прохождении
+      // Канистры с бензином: рассчитаны так, чтобы доезжать при чистом/почти идеальном прохождении без пробуксовок и тупняка
       while (this.genX >= this.nextFuelX + 4) {
         const fx = this.nextFuelX;
         const fy = this.surfaceY(fx) + 0.52;
         this.fuels.push({ x: fx, y: fy, taken: false });
-        const stretch = Math.min(34, Math.max(0, fx - 140) * 0.024);
-        this.nextFuelX += 146 + stretch + r() * 14;
+        const stretch = Math.min(48, Math.max(0, fx - 160) * 0.032);
+        this.nextFuelX += 164 + stretch + r() * 14;
       }
 
       // Обычные монетки на волнах рельефа (группы заметно реже, чтобы интереснее было ловить серии)
@@ -407,13 +407,15 @@ class OffroadGame {
     this.time += dt;
     this._generateUpTo(this.cx + 180);
 
-    // Расход топлива: тратится ТОЛЬКО при нажатии газа или езде назад (накатом с горки экономим бензин!)
+    // Расход топлива: тратится ТОЛЬКО при газе или езде назад, но быстро — чтобы дотянуть до канистры, нужно ехать чисто и экономить накатом!
     if (this.fuel > 0 && (this.gas || this.brake)) {
       const slopeNow = this.surfaceY(this.cx + 0.5) - this.surfaceY(this.cx - 0.5);
       const zNow = this.zoneAt(this.cx);
-      const loadExtra = (this.gas && (slopeNow > 0.22 || (zNow && (zNow.type === 'mud' || zNow.type === 'puddle')))) ? 1.45 : 0.0;
-      const baseRate = this.gas ? 5.35 : 4.10;
-      const rate = ((baseRate + loadExtra) * this.fuelBurn) / this.fuelCap;
+      const hardZone = zNow && (zNow.type === 'mud' || zNow.type === 'puddle' || zNow.type === 'log_crossing');
+      const loadExtra = (this.gas && (slopeNow > 0.18 || hardZone)) ? 2.85 : 0.0;
+      const stallExtra = (this.gas && this.vx < 3.2) ? 2.35 : 0.0;
+      const baseRate = this.gas ? 8.95 : 6.60;
+      const rate = ((baseRate + loadExtra + stallExtra) * this.fuelBurn) / this.fuelCap;
       this.fuel = Math.max(0, this.fuel - rate * dt);
     }
     const hasFuel = this.fuel > 0;
