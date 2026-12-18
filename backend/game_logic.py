@@ -825,6 +825,10 @@ def plate_rarity_from_str(plate: str) -> str:
 
 # ---------- Пакеты Telegram Stars ----------
 XP_BOOSTER_STARS = 50
+PLATE_STORAGE_UPGRADES = [
+    {"id": "s10", "slots": 10, "stars": 100, "title": "Хранилище номеров: 10 слотов"},
+    {"id": "s50", "slots": 50, "stars": 200, "title": "Хранилище номеров: 50 слотов"},
+]
 STAR_PACKS = [
     {"id": "s10", "stars": 10, "crystals": 20, "badge": ""},
     {"id": "s25", "stars": 25, "crystals": 55, "badge": "+10%"},

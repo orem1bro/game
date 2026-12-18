@@ -67,6 +67,7 @@ const API = {
   offroadFinish: (payload) => API.req('/offroad/finish', payload, 3),
   starsInvoice: (pack_id) => API.req('/stars/invoice', { pack_id }),
   starsXpBooster: () => API.req('/stars/xp_booster', {}),
+  starsPlateStorage: (tier) => API.req('/stars/plate_storage', { tier }),
   wheel: () => API.req('/wheel'),
   wheelSpin: () => API.req('/wheel/spin', {}),
   myDuelGhost: () => API.req('/my_duel_ghost'),

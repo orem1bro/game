@@ -53,6 +53,7 @@ class User(Base):
     plate: Mapped[str | None] = mapped_column(String(24), nullable=True)
     pending_plate: Mapped[str | None] = mapped_column(String(24), nullable=True)
     owned_plates: Mapped[list] = mapped_column(JSON, default=list)
+    max_plates: Mapped[int] = mapped_column(Integer, default=3)
     referred_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     referrals_count: Mapped[int] = mapped_column(Integer, default=0)
     bosses_defeated: Mapped[list] = mapped_column(JSON, default=list)

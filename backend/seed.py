@@ -265,6 +265,7 @@ async def init_db(reset: bool = False) -> None:
                 ("plate", "VARCHAR(24)"),
                 ("pending_plate", "VARCHAR(24)"),
                 ("owned_plates", "JSON DEFAULT '[]'"),
+                ("max_plates", "INTEGER DEFAULT 3"),
                 ("referred_by", "BIGINT"),
                 ("referrals_count", "INTEGER DEFAULT 0"),
                 ("bosses_defeated", "JSON DEFAULT '[]'"),

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=35">
+  <link rel="stylesheet" href="css/style.css?v=36">
 </head>
 <body>
 <div id="app">
@@ -142,14 +142,15 @@
         </div>
       </div>
 
-      <!-- Мои слоты номеров (3 слота) -->
+      <!-- Мои слоты номеров -->
       <div class="prof-box pl-rack-card">
         <div class="prof-box-head">
           <div>
-            <h3>🚗 Мои номера (<span id="pl-owned-cnt">0</span>/3)</h3>
+            <h3>🚗 Мои номера (<span id="pl-owned-cnt">0</span>/<span id="pl-max-cnt">3</span>)</h3>
             <p class="muted-sm">Активный номер отображается на машине в заезде и VS</p>
           </div>
         </div>
+        <div class="pl-upgrade-row" id="pl-upgrade-row"></div>
         <div class="pl-slots" id="pl-slots"></div>
       </div>
 
@@ -250,7 +251,7 @@
       <div class="prof-box">
         <div class="prof-box-head">
           <div>
-            <h3>🔢 Номера РФ (<span id="prof-plates-cnt">0</span>/3)</h3>
+            <h3>🔢 Номера РФ (<span id="prof-plates-cnt">0</span>/<span id="prof-plates-max">3</span>)</h3>
             <p class="muted-sm">Полный рандом · Эпик +5к ₽ · Легенда +10к ₽</p>
           </div>
           <div class="btn-row-tight">
@@ -740,13 +741,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=22"></script>
-<script src="js/api.js?v=36"></script>
+<script src="js/api.js?v=37"></script>
 <script src="js/physics.js?v=41"></script>
 <script src="js/cars.js?v=37"></script>
 <script src="js/audio.js?v=33"></script>
 <script src="js/race.js?v=36"></script>
 <script src="js/chase.js?v=23"></script>
 <script src="js/offroad.js?v=41"></script>
-<script src="js/app.js?v=41"></script>
+<script src="js/app.js?v=42"></script>
 </body>
 </html>

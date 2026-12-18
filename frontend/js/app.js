@@ -165,7 +165,7 @@
       g.user && g.user.energy, g.user && g.user.best_offroad_m, g.user && g.user.xp_boost_x2,
       g.user && g.user.wheel_ready, g.user && g.user.plate_sell_price,
       g.user && g.user.level, g.user && g.user.selected_car_id, g.user && g.user.plate,
-      g.user && g.user.owned_plates, g.user && g.user.bosses_count,
+      g.user && g.user.owned_plates, g.user && g.user.max_plates, g.user && g.user.bosses_count,
       g.user && g.user.quests_ready, g.user && g.user.achievements_ready,
       (g.cars || []).map((c) => [c.id, c.owned, c.power, c.tuning]),
     ]);
@@ -1406,7 +1406,9 @@
   // ---------- профиль ----------
   function renderProfilePlates(u, dropMeta = null) {
     const owned = u.owned_plates || [];
+    const maxP = u.max_plates || 3;
     if ($('prof-plates-cnt')) $('prof-plates-cnt').textContent = owned.length;
+    if ($('prof-plates-max')) $('prof-plates-max').textContent = maxP;
 
     const pbox = $('prof-pending-box');
     if (u.pending_plate) {
@@ -1425,7 +1427,7 @@
       }
       const keepBtn = $('btn-plate-keep');
       const full = owned.length >= (u.max_plates || 3);
-      keepBtn.textContent = full ? 'Макс. 3/3 (продай старый)' : '✅ Оставить';
+      keepBtn.textContent = full ? `Макс. ${u.max_plates || 3}/${u.max_plates || 3} (продай старый)` : '✅ Оставить';
       keepBtn.disabled = full;
     } else {
       pbox.classList.add('hidden');
@@ -1553,6 +1555,8 @@
     const price = u.plate_box_price || 5;
     const sellP = u.plate_sell_price || 400;
     if ($('pl-owned-cnt')) $('pl-owned-cnt').textContent = owned.length;
+    if ($('pl-max-cnt')) $('pl-max-cnt').textContent = maxP;
+    renderPlateStorageUpgrades(maxP, u.plate_storage_upgrades);
     if ($('btn-pl-spin')) $('btn-pl-spin').textContent = `🎰 КРУТИТЬ БОКС · ${price} 💎`;
     if ($('btn-pl-sell')) $('btn-pl-sell').textContent = `💰 Продать (+${money(sellP)} ₽)`;
     const tb = $('btn-pl-turbo');
@@ -1599,16 +1603,20 @@
       }
     }
 
-    // 3 слота коллекции номеров
+    // Слоты коллекции номеров (при большом хранилище показываем все занятые + компактный остаток)
     const slotsEl = $('pl-slots');
     if (slotsEl) {
       slotsEl.innerHTML = '';
-      for (let i = 0; i < maxP; i++) {
+      const emptyLeft = Math.max(0, maxP - owned.length);
+      const showRows = maxP <= 3 ? maxP : Math.min(maxP, owned.length + (emptyLeft > 0 ? 1 : 0));
+      for (let i = 0; i < showRows; i++) {
         const pl = owned[i];
         const row = document.createElement('div');
         if (!pl) {
           row.className = 'pl-slot-row empty';
-          row.textContent = `Слот #${i + 1} — свободен · крути бокс или купи номер на рынке`;
+          row.textContent = emptyLeft > 1
+            ? `Свободно ещё ${emptyLeft} слотов (до ${maxP}) · крути бокс или купи на рынке`
+            : `Слот #${i + 1} — свободен · крути бокс или купи номер на рынке`;
           slotsEl.append(row);
           continue;
         }
@@ -1855,6 +1863,59 @@
     }
     $('xp-booster-modal').classList.remove('hidden');
     TG.haptic('select');
+  }
+
+  function renderPlateStorageUpgrades(maxP, upgrades) {
+    const row = $('pl-upgrade-row');
+    if (!row) return;
+    const list = (upgrades && upgrades.length) ? upgrades : [
+      { id: 's10', slots: 10, stars: 100 },
+      { id: 's50', slots: 50, stars: 200 },
+    ];
+    row.innerHTML = '';
+    const maxCap = Math.max(...list.map((u) => u.slots));
+    if (maxP >= maxCap) {
+      const done = document.createElement('div');
+      done.className = 'pl-upg-max';
+      done.textContent = `✓ Максимальное хранилище: ${maxP} слотов`;
+      row.append(done);
+      return;
+    }
+    list.forEach((up) => {
+      const btn = document.createElement('button');
+      const unlocked = maxP >= up.slots;
+      btn.className = 'pl-upg-btn' + (unlocked ? ' done' : '');
+      btn.disabled = unlocked;
+      btn.innerHTML = unlocked
+        ? `<b>✓ До ${up.slots} слотов</b><span>Уже открыто</span>`
+        : `<b>📦 До ${up.slots} слотов</b><span>${up.stars} ⭐</span>`;
+      if (!unlocked) btn.onclick = () => buyPlateStorage(up.id, up.slots);
+      row.append(btn);
+    });
+  }
+
+  async function buyPlateStorage(tier, slots) {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await API.starsPlateStorage(tier);
+      if (TG.wa && TG.wa.openInvoice) {
+        TG.wa.openInvoice(r.invoice_link, async (status) => {
+          if (status === 'paid') {
+            toast(`📦 Хранилище расширено до ${slots} слотов!`, 4000);
+            TG.haptic('notify', 'success');
+            await sleep(700);
+            API.garage().then((g) => { applyGarage(g); renderPlatesScreen(); renderProfilePlates(g.user); }).catch(() => {});
+          } else if (status === 'failed') {
+            toast('Оплата не прошла');
+          }
+        });
+      } else {
+        window.open(r.invoice_link, '_blank');
+      }
+    } catch (e) {
+      toast(e.message, 3500);
+    } finally { state.busy = false; }
   }
 
   async function buyXpBooster() {

@@ -584,7 +584,18 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .cab-turbo-btn.on { border-color: #fbbf24; background: rgba(251, 191, 36, 0.2); color: #fde68a; }
 .cab-decision { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 
-.pl-slots { display: flex; flex-direction: column; gap: 8px; }
+.pl-upgrade-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 10px; }
+.pl-upg-btn { border: 1px solid rgba(251, 191, 36, 0.45); background: linear-gradient(135deg, rgba(251, 191, 36, 0.16), rgba(245, 158, 11, 0.08));
+  color: #fde68a; border-radius: 11px; padding: 9px 10px; font-size: 12px; font-weight: 800;
+  cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; transition: transform 0.1s; }
+.pl-upg-btn:active { transform: scale(0.97); }
+.pl-upg-btn span { font-size: 11px; color: #fbbf24; font-weight: 700; }
+.pl-upg-btn.done { border-color: rgba(46, 224, 122, 0.45); background: rgba(46, 224, 122, 0.10); color: #86efac; cursor: default; }
+.pl-upg-btn.done span { color: #86efac; }
+.pl-upg-max { grid-column: 1 / -1; text-align: center; font-size: 12px; font-weight: 800; color: #86efac;
+  background: rgba(46, 224, 122, 0.10); border: 1px solid rgba(46, 224, 122, 0.35); border-radius: 11px; padding: 8px 10px; }
+
+.pl-slots { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
 .pl-slot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 13px; padding: 8px 10px; }

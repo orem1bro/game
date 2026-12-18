@@ -157,6 +157,7 @@ def _ensure_schema_once(conn: DBConn):
         ("users", "energy_updated_at", "TIMESTAMP"),
         ("users", "best_offroad_m", "INTEGER DEFAULT 0"),
         ("users", "xp_boost_x2", "BOOLEAN DEFAULT FALSE"),
+        ("users", "max_plates", "INTEGER DEFAULT 3"),
         ("users", "last_wheel_day", "VARCHAR(10)"),
         ("cars", "price_crystals", "INTEGER DEFAULT 0"),
     ):

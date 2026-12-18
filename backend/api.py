@@ -18,6 +18,7 @@ from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES,
                          ENERGY_REFILL_CRYSTALS, ENERGY_REGEN_SEC, MAX_CAR_WEAR, MAX_ENERGY,
                          OFFROAD_BIOMES, OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, REPAIR_CRYSTALS,
                          STAGE_CONFLICTS, STAR_PACKS, TUNING_CATALOG, XP_BOOSTER_STARS,
+                         PLATE_STORAGE_UPGRADES,
                          adaptive_bot_run, apply_tuning, best_time, boss_run, build_wheel_segments,
                          car_repair_cost, chase_payout, chase_stars_for_distance, elo_delta,
                          generate_daily_quests, level_multiplier, level_progress, max_level_xp,
@@ -94,6 +95,10 @@ class QuestClaimIn(BaseModel):
 
 class StarInvoiceIn(BaseModel):
     pack_id: str
+
+
+class PlateStorageIn(BaseModel):
+    tier: str  # "s10" | "s50"
 
 
 class BossChallengeIn(BaseModel):
@@ -212,6 +217,10 @@ async def _add_car_wear(s: AsyncSession, user_id: int, car_id: int) -> tuple[int
     return new_w, new_w >= MAX_CAR_WEAR
 
 
+def _max_plates(u: User) -> int:
+    return max(MAX_OWNED_PLATES, int(getattr(u, "max_plates", None) or MAX_OWNED_PLATES))
+
+
 async def cleanup_expired_listings(s: AsyncSession) -> int:
     """Удаляет лоты на торговой площадке, которые висят дольше 3 дней."""
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=MARKET_TTL_DAYS)
@@ -222,7 +231,7 @@ async def cleanup_expired_listings(s: AsyncSession) -> int:
         seller = await s.get(User, lst.seller_id)
         if seller:
             owned = list(seller.owned_plates or [])
-            if len(owned) < MAX_OWNED_PLATES and lst.plate not in owned:
+            if len(owned) < _max_plates(seller) and lst.plate not in owned:
                 owned.append(lst.plate)
                 seller.owned_plates = owned
                 if not seller.plate:
@@ -292,7 +301,8 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
         "win_streak": u.win_streak or 0, "best_streak": u.best_streak or 0,
         "plate": u.plate, "pending_plate": u.pending_plate,
         "owned_plates": list(u.owned_plates or []),
-        "max_plates": MAX_OWNED_PLATES, "plate_sell_price": sell_price,
+        "max_plates": _max_plates(u), "plate_sell_price": sell_price,
+        "plate_storage_upgrades": PLATE_STORAGE_UPGRADES,
         "referrals_count": u.referrals_count or 0,
         "bosses_defeated": list(u.bosses_defeated or []),
         "bosses_count": len(u.bosses_defeated or []),
@@ -1219,7 +1229,7 @@ async def open_plate_box(user: User = Depends(get_current_user), s: AsyncSession
     await s.commit()
     return {
         **res,
-        "can_keep": len(user.owned_plates or []) < MAX_OWNED_PLATES,
+        "can_keep": len(user.owned_plates or []) < _max_plates(user),
         "user": await user_payload(s, user),
     }
 
@@ -1231,8 +1241,9 @@ async def resolve_plate(body: ResolvePlateIn, user: User = Depends(get_current_u
     p = user.pending_plate
     owned = list(user.owned_plates or [])
     if body.action == "keep":
-        if len(owned) >= MAX_OWNED_PLATES:
-            raise HTTPException(400, f"Максимум {MAX_OWNED_PLATES} номера! Продайте один из старых или продайте новый.")
+        max_p = _max_plates(user)
+        if len(owned) >= max_p:
+            raise HTTPException(400, f"Максимум {max_p} номеров! Продайте старый или увеличьте хранилище.")
         owned.append(p)
         user.owned_plates = owned
         user.plate = p
@@ -1377,8 +1388,9 @@ async def market_cancel(body: ListingIdIn, user: User = Depends(get_current_user
     if not listing or listing.seller_id != user.telegram_id:
         raise HTTPException(404, "Лот не найден")
     owned = list(user.owned_plates or [])
-    if len(owned) >= MAX_OWNED_PLATES:
-        raise HTTPException(400, f"У вас уже {MAX_OWNED_PLATES}/{MAX_OWNED_PLATES} номеров, освободите слот")
+    max_p = _max_plates(user)
+    if len(owned) >= max_p:
+        raise HTTPException(400, f"У вас уже {max_p}/{max_p} номеров, освободите слот или увеличьте хранилище")
     owned.append(listing.plate)
     user.owned_plates = owned
     if not user.plate:
@@ -1397,8 +1409,9 @@ async def market_buy(body: ListingIdIn, user: User = Depends(get_current_user), 
     if listing.seller_id == user.telegram_id:
         raise HTTPException(400, "Нельзя купить собственный номер")
     owned = list(user.owned_plates or [])
-    if len(owned) >= MAX_OWNED_PLATES:
-        raise HTTPException(400, f"Максимум {MAX_OWNED_PLATES} номера! Продайте один из своих.")
+    max_p = _max_plates(user)
+    if len(owned) >= max_p:
+        raise HTTPException(400, f"Максимум {max_p} номеров! Продайте один из своих или увеличьте хранилище.")
 
     seller = await s.get(User, listing.seller_id)
     payout = max(1, int(listing.price * 0.95))  # комиссия площадки 5%
@@ -1567,6 +1580,35 @@ async def stars_xp_booster(user: User = Depends(get_current_user)):
     finally:
         await bot.session.close()
     return {"invoice_link": link, "stars": XP_BOOSTER_STARS}
+
+
+@router.post("/stars/plate_storage")
+async def stars_plate_storage(body: PlateStorageIn, user: User = Depends(get_current_user)):
+    up = next((x for x in PLATE_STORAGE_UPGRADES if x["id"] == body.tier), None)
+    if not up:
+        raise HTTPException(400, "Неизвестное расширение хранилища")
+    cur_max = _max_plates(user)
+    if cur_max >= up["slots"]:
+        raise HTTPException(400, f"У вас уже расширено хранилище до {cur_max} слотов!")
+    if not BOT_TOKEN:
+        raise HTTPException(400, "Оплата звёздами недоступна без BOT_TOKEN")
+    from aiogram import Bot
+    from aiogram.types import LabeledPrice
+    bot = Bot(BOT_TOKEN)
+    try:
+        link = await bot.create_invoice_link(
+            title=f"🔢 {up['title']}",
+            description=f"Увеличивает вместимость коллекции номеров РФ с {cur_max} до {up['slots']} слотов навсегда!",
+            payload=f"plate_storage:{user.telegram_id}:{up['id']}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label=f"🔢 {up['slots']} слотов", amount=up["stars"])],
+        )
+    except Exception as e:
+        raise HTTPException(502, f"Не удалось создать счёт Telegram Stars: {e}")
+    finally:
+        await bot.session.close()
+    return {"invoice_link": link, "stars": up["stars"], "slots": up["slots"], "tier": up["id"]}
 
 
 # ---------- Режим «Погоня от ДПС» (бесконечная, 1★–5★, ставка до 10% / 50к ₽) ----------

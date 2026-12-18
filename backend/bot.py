@@ -16,7 +16,7 @@ from .auth import apply_referral, upsert_user
 from .config import (ADMIN_TELEGRAM_IDS, BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MAX_LEVEL,
                      REF_BONUS_CRYSTALS, WEBAPP_URL)
 from .database import SessionLocal
-from .game_logic import ADMIN_ONLY_CAR_CODES, STAR_PACKS, level_progress, max_level_xp
+from .game_logic import ADMIN_ONLY_CAR_CODES, PLATE_STORAGE_UPGRADES, STAR_PACKS, level_progress, max_level_xp
 from .models import Car, Match, RaceGhost, StarPayment, User, UserCar
 
 log = logging.getLogger("bot")
@@ -414,6 +414,29 @@ async def on_successful_payment(message: Message):
         await message.answer(
             "⚡ <b>Бустер ×2 XP активирован навсегда!</b>\n"
             "Теперь ты получаешь <b>в 2 раза больше опыта</b> за каждый заезд в драге и бездорожье!",
+            reply_markup=play_keyboard(),
+        )
+        return
+
+    # Расширение хранилища номеров (10 / 50 слотов за 100 / 200 звёзд)
+    if payload.startswith("plate_storage:"):
+        parts = payload.split(":")
+        if len(parts) < 3:
+            return
+        up = next((x for x in PLATE_STORAGE_UPGRADES if x["id"] == parts[2]), None)
+        if not up:
+            return
+        async with SessionLocal() as s:
+            if await s.scalar(select(StarPayment).where(StarPayment.charge_id == charge_id)):
+                return
+            user = await upsert_user(s, _tg_user(message))
+            user.max_plates = max(int(getattr(user, "max_plates", None) or 3), int(up["slots"]))
+            s.add(StarPayment(charge_id=charge_id, user_id=user.telegram_id,
+                              stars=sp.total_amount, crystals=0))
+            await s.commit()
+        await message.answer(
+            f"🔢 <b>Хранилище номеров расширено до {up['slots']} слотов навсегда!</b>\n"
+            "Теперь ты можешь собирать ещё большую коллекцию крутых номеров РФ!",
             reply_markup=play_keyboard(),
         )
         return
