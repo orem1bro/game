@@ -10,6 +10,9 @@ class OffroadGame {
     this.biome = opts.biome || 'forest';
     this.tod = opts.tod || 'day';
     this.bestRecordM = Number(opts.bestRecordM) || 0;
+    this.playerLevel = Math.max(1, Math.min(30, Number(opts.level) || 1));
+    // Базовый номинал монеты зависит от уровня игрока (25 ₽ на 1 ур. .. 1 650 ₽ на 30 ур.)
+    this.coinBase = Math.max(25, Math.round((25 * Math.pow(1.155, this.playerLevel - 1)) / 25) * 25);
     this.onFinish = onFinish;
 
     const sp = CarArt.spec(this.car.code);
@@ -218,7 +221,8 @@ class OffroadGame {
         const peakY = this.heights[this.heights.length - 1];
         const peakX = this.genX;
         if (peakX >= this.nextCoinX) {
-          this._spawnCoinArc(peakX - 4, 5, 50 + Math.round(diff * 50), 1.35);
+          const hillCoin = Math.round((this.coinBase * (1.25 + diff * 0.35)) / 25) * 25;
+          this._spawnCoinArc(peakX - 4, 5, Math.max(25, hillCoin), 1.35);
           this.nextCoinX = peakX + 96 + r() * 54;
         }
         const nDn = Math.max(6, Math.round(dnLen / this.STEP));
@@ -227,10 +231,21 @@ class OffroadGame {
           this._pushPoint(peakY - hDrop * k);
         }
       } else if (roll < mudChance) {
-        // Вязкая грязевая яма (глубокая жижа, сильно тормозит без грязевой резины!)
-        const len = 15 + r() * (12 + 6 * diff);
-        const depth = 0.85 + r() * (0.45 + 0.25 * diff);
-        const n = Math.max(10, Math.round(len / this.STEP));
+        // Вязкая грязевая яма: от компактной лужицы грязи до огромного болота!
+        const mTier = r();
+        let len, depth;
+        if (mTier < 0.28) {
+          len = 8 + r() * 5;
+          depth = 0.55 + r() * 0.30;
+        } else if (mTier < 0.72) {
+          len = 15 + r() * (11 + 5 * diff);
+          depth = 0.85 + r() * (0.45 + 0.20 * diff);
+        } else {
+          // Огромное болото-трясина
+          len = 28 + r() * (18 + 8 * diff);
+          depth = 1.15 + r() * (0.45 + 0.25 * diff);
+        }
+        const n = Math.max(8, Math.round(len / this.STEP));
         const zStart = this.genX + 0.4;
         for (let i = 1; i <= n; i++) {
           const u = i / n;
@@ -271,7 +286,7 @@ class OffroadGame {
         }
         const launchX = this.genX, launchY = this.heights[this.heights.length - 1];
         if (launchX >= this.nextCoinX - 18) {
-          this._spawnCoinArc(launchX + 3.5, 6, 100, 2.5);
+          this._spawnCoinArc(launchX + 3.5, 6, this.coinBase * 2, 2.5);
           this.nextCoinX = launchX + 104 + r() * 48;
         }
         const gLen = 13 + r() * 7;
@@ -281,16 +296,36 @@ class OffroadGame {
           this._pushPoint(launchY - rH * 0.92 * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, u * 1.35))));
         }
       } else if (roll < 0.90) {
-        // Глубокая лужа или жёсткая «стиральная доска» из камней/кочек
-        if (r() < 0.50 && this.biome !== 'winter') {
-          const len = 12 + r() * (10 + 4 * diff);
-          const depth = 0.85 + r() * 0.45;
-          const n = Math.max(7, Math.round(len / this.STEP));
-          const zStart = this.genX + 1.0;
-          for (let i = 1; i <= n; i++) {
-            this._pushPoint(y0 - Math.sin((Math.PI * i) / n) * depth);
+        // Разнообразные лужи (от маленькой до ооочень большой затопленной низины!) или валуны
+        if (r() < 0.56 && this.biome !== 'winter') {
+          const pTier = r();
+          let len, depth;
+          if (pTier < 0.25) {
+            // Маленькая лужа
+            len = 5.5 + r() * 4.0;
+            depth = 0.40 + r() * 0.25;
+          } else if (pTier < 0.60) {
+            // Средняя лужа
+            len = 11.5 + r() * 7.5;
+            depth = 0.72 + r() * 0.36;
+          } else if (pTier < 0.84) {
+            // Большой брод
+            len = 22 + r() * (12 + 4 * diff);
+            depth = 1.02 + r() * 0.42;
+          } else {
+            // ОООЧЕНЬ большая лужа / затопленная низина (настоящее испытание для шноркеля!)
+            len = 42 + r() * (24 + 10 * diff);
+            depth = 1.28 + r() * 0.48;
           }
-          this.zones.push({ x1: zStart, x2: this.genX - 1.0, type: 'puddle', ySurf: y0 - depth * 0.16 });
+          const n = Math.max(6, Math.round(len / this.STEP));
+          const zStart = this.genX + 0.8;
+          for (let i = 1; i <= n; i++) {
+            const u = i / n;
+            // У очень больших луж плоское дно посередине (как настоящая затопленная дорога!)
+            const shape = len > 28 ? Math.sin(Math.PI * Math.min(1, Math.max(0, u))) ** 0.55 : Math.sin(Math.PI * u);
+            this._pushPoint(y0 - shape * depth);
+          }
+          this.zones.push({ x1: zStart, x2: this.genX - 0.8, type: 'puddle', ySurf: y0 - depth * 0.16 });
         } else {
           // Жёсткие ухабы + валуны
           const len = 14 + r() * 10;
@@ -316,18 +351,19 @@ class OffroadGame {
         this.zones.push({ x1: zStart, x2: this.genX - 0.8, type: 'bridge', ySurf: y0 });
       }
 
-      // Канистры с бензином: рассчитаны так, чтобы доезжать при чистом/почти идеальном прохождении без пробуксовок и тупняка
+      // Канистры с бензином: расстояние плавно растёт от ~160 м на старте до ~400 м к отметке 5 000 м (5 км)!
       while (this.genX >= this.nextFuelX + 4) {
         const fx = this.nextFuelX;
         const fy = this.surfaceY(fx) + 0.52;
         this.fuels.push({ x: fx, y: fy, taken: false });
-        const stretch = Math.min(48, Math.max(0, fx - 160) * 0.032);
-        this.nextFuelX += 164 + stretch + r() * 14;
+        const prog5k = Math.min(1.0, Math.max(0, fx - 160) / 4840);
+        const gap = 160 + 236 * Math.pow(prog5k, 0.92) + r() * 14;
+        this.nextFuelX += gap;
       }
 
-      // Обычные монетки на волнах рельефа (группы заметно реже, чтобы интереснее было ловить серии)
+      // Обычные монетки на волнах рельефа (номинал зависит от уровня игрока)
       if (this.genX >= this.nextCoinX + 10) {
-        this._spawnCoinArc(this.nextCoinX, 4, 50, 0.55);
+        this._spawnCoinArc(this.nextCoinX, 4, this.coinBase, 0.55);
         this.nextCoinX += 92 + r() * 52;
       }
     }

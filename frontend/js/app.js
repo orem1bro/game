@@ -991,6 +991,7 @@
         biome: sess.biome,
         tod: sess.tod,
         bestRecordM: sess.best_offroad_m || 0,
+        level: (state.user && state.user.level) || 1,
       }, onOffroadFinish);
       offroad.start();
       TG.haptic('impact', 'medium');

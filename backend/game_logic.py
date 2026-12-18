@@ -1191,6 +1191,13 @@ OFFROAD_BIOMES = ("forest", "mud_village", "winter")
 OFFROAD_CLASS_MULT = {"M": 1.05, "D": 1.15, "C": 1.35, "B": 1.60, "A": 1.85, "S": 2.05, "X": 2.35}
 
 
+def offroad_coin_base(level: int) -> int:
+    """Базовый номинал монеты в бездорожье в зависимости от уровня (от 25 ₽ на 1 ур. до 1 650 ₽ на 30 ур.)."""
+    lvl = max(1, min(30, int(level or 1)))
+    raw = 25.0 * (1.155 ** (lvl - 1))
+    return max(25, int(round(raw / 25.0) * 25))
+
+
 def offroad_payout(distance: int, coins_rub: int = 0, flips: int = 0,
                    car_class: str = "D", level: int = 1, coin_bonus: float = 0.0) -> dict:
     """Награда за Бездорожье (выше Драга, прогрессивно растёт от пройденной дистанции)."""
@@ -1205,7 +1212,8 @@ def offroad_payout(distance: int, coins_rub: int = 0, flips: int = 0,
     dist_rub = int((b1 + b2 + b3) * mult)
     cp_cnt = d // 250
     cp_rub = int(cp_cnt * 240 * mult)
-    safe_coins = min(max(0, int(coins_rub)), int(d * 3.6 + 150))
+    c_base = offroad_coin_base(level)
+    safe_coins = min(max(0, int(coins_rub)), int(d * (c_base * 0.16) + c_base * 10 + 250))
     safe_flips = min(max(0, int(flips)), max(1, d // 55))
     flips_rub = int(safe_flips * 450 * max(1.0, level_multiplier(level) * 0.75))
     coins_scaled = int(safe_coins * max(1.0, (1.0 + max(0.0, coin_bonus))))
