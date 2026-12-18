@@ -1280,7 +1280,7 @@ async def buy_coins(body: BuyCoinsIn, user: User = Depends(get_current_user), s:
         raise HTTPException(400, "Обмен кратен 10 💎")
     if (user.crystals or 0) < body.crystals:
         raise HTTPException(400, f"Не хватает {body.crystals - (user.crystals or 0)} 💎")
-    rub = body.crystals * 200  # 10 кристаллов = 2 000 ₽
+    rub = body.crystals * 1000  # 1 кристалл = 1 000 ₽
     user.crystals -= body.crystals
     user.balance += rub
     await s.commit()
