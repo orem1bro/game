@@ -859,11 +859,28 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_car)
     )).all()
     if real_users:
-        close = [u for u in real_users if abs((u.rating or 1000) - (user.rating or 1000)) <= 600]
-        far = [u for u in real_users if u not in close]
-        random.shuffle(close)
-        random.shuffle(far)
-        candidates = (close + far)[:12]
+        match_radius = 600
+        min_pool = 3
+        my_r = user.rating or 1000
+        close = [u for u in real_users if abs((u.rating or 1000) - my_r) <= match_radius]
+        far = [u for u in real_users if abs((u.rating or 1000) - my_r) > match_radius]
+        # Если в радиусе меньше 3 соперников — добираем ближайших по кубкам вне радиуса (при равенстве — выше рейтинг)
+        far.sort(key=lambda u: (abs((u.rating or 1000) - my_r), -(u.rating or 0)))
+        need = max(0, min_pool - len(close))
+        pool = list(close) + far[:need]
+        rest = far[need:]
+        random.shuffle(pool)
+        if len(pool) >= 2:
+            last_opp_id = await s.scalar(
+                select(RaceGhost.user_id)
+                .join(Match, Match.ghost_id == RaceGhost.id)
+                .where(Match.user_id == user.telegram_id, Match.boss_id.is_(None), Match.is_duel.is_(False))
+                .order_by(Match.id.desc())
+                .limit(1)
+            )
+            if last_opp_id:
+                pool.sort(key=lambda u: 1 if u.telegram_id == last_opp_id else 0)
+        candidates = (pool + rest)[:12]
         for cand in candidates:
             cand_ghost = None
             cand_car = None
