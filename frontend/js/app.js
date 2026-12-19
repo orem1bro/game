@@ -98,6 +98,7 @@
     }
     if (name === 'garage') { drawGarage(); ensurePreviewLoop(); syncGarage(); }
     else if (name === 'tuning') { renderTuning(); ensurePreviewLoop(); syncGarage(); }
+    else if (name === 'showroom') { renderShowroom(); ensurePreviewLoop(); }
     else {
       stopPreviewLoop();
       if (name === 'plates') { renderPlatesScreen(); syncGarage(); }
@@ -122,7 +123,14 @@
     const s = Math.min(w * padX / sp.length, h * padY / ht);
     CarArt.draw(ctx, code, (w - sp.length * s) / 2, h * groundK, s, opts);
   }
-  const curCar = () => state.cars[state.idx];
+  const ownedCars = () => {
+    const o = state.cars.filter((c) => c.owned);
+    return o.length ? o : state.cars;
+  };
+  const curCar = () => {
+    const o = ownedCars();
+    return o[state.idx] || o[0] || state.cars[0];
+  };
   const selectedCar = () => state.cars.find((c) => c.id === state.user.selected_car_id);
 
   function syncSetupUI() {
@@ -175,13 +183,15 @@
     energyAnchorMs = Date.now();
     state.cars = g.cars;
     if (g.tuning_catalog) state.catalog = g.tuning_catalog;
-    const sel = state.cars.findIndex((c) => c.id === state.user.selected_car_id);
-    if (state.idx >= state.cars.length || state.idx < 0) state.idx = 0;
+    const owned = ownedCars();
+    const sel = owned.findIndex((c) => c.id === state.user.selected_car_id);
+    if (state.idx >= owned.length || state.idx < 0) state.idx = Math.max(0, sel);
     if (!applyGarage.inited && sel >= 0) { state.idx = sel; applyGarage.inited = true; }
     renderUser();
     if ($('tune-balance')) $('tune-balance').textContent = money(state.user && state.user.balance);
     if ($('modal-crystals')) $('modal-crystals').textContent = `${money(state.user && state.user.crystals)} 💎`;
     renderCar();
+    if (state.screen === 'showroom') renderShowroom();
     const editingInput = document.activeElement && document.activeElement.tagName === 'INPUT';
     if (state.screen === 'tuning' && !(fromSync && editingInput)) renderTuning();
     if (state.screen === 'plates' && !slotTimer) renderPlatesScreen();
@@ -231,6 +241,9 @@
   }
 
   function renderCar() {
+    const owned = ownedCars();
+    if ($('prev-car')) $('prev-car').classList.toggle('hidden', owned.length <= 1);
+    if ($('next-car')) $('next-car').classList.toggle('hidden', owned.length <= 1);
     const car = curCar(); if (!car) return;
     $('car-name').textContent = car.name;
     const badge = $('car-class');
@@ -400,6 +413,7 @@
 
   function drawGarage() { drawStageCanvas($('garage-canvas'), curCar(), true); }
   function drawTunePreview() { drawStageCanvas($('tune-canvas'), curCar(), false); }
+  function drawShowroom() { drawStageCanvas($('showroom-canvas'), curShowroomCar(), true); }
 
   function stopPreviewLoop() {
     if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = null; }
@@ -407,8 +421,8 @@
   function ensurePreviewLoop() {
     stopPreviewLoop();
     const tick = () => {
-      if (state.screen !== 'garage' && state.screen !== 'tuning') { previewRaf = null; return; }
-      const car = curCar();
+      if (state.screen !== 'garage' && state.screen !== 'tuning' && state.screen !== 'showroom') { previewRaf = null; return; }
+      const car = state.screen === 'showroom' ? curShowroomCar() : curCar();
       const ct = car && car.tuning;
       const ANIM_CARS = new Set(['potato', 'chariot_bull', 'ufo', 'delorean', 'pyramid', 'unicorn', 'pazik', 'stels_pilot']);
       const hasAnim = (car && ANIM_CARS.has(car.code)) || (ct && (
@@ -420,6 +434,7 @@
       ));
       if (hasAnim) {
         if (state.screen === 'garage') drawGarage();
+        else if (state.screen === 'showroom') drawShowroom();
         else drawTunePreview();
       }
       previewRaf = requestAnimationFrame(tick);
@@ -750,9 +765,194 @@
   }
 
   function switchCar(d) {
-    state.idx = (state.idx + d + state.cars.length) % state.cars.length;
+    const owned = ownedCars();
+    if (owned.length <= 1) return;
+    state.idx = (state.idx + d + owned.length) % owned.length;
     TG.haptic('select');
     renderCar();
+  }
+
+  // ---------- Автосалон (покупка всех авто: ₽ / 🏆 / 💎) ----------
+  const showroomState = { cat: 'rub', idx: 0 };
+
+  function showroomCars(cat = showroomState.cat) {
+    return state.cars.filter((c) => {
+      if (c.admin_only) return false;
+      if (cat === 'crystals') return (c.price_crystals || 0) > 0;
+      if (cat === 'trophies') return (c.min_rating || 0) > 0 && (c.price_crystals || 0) === 0;
+      return (c.price_crystals || 0) === 0 && (c.min_rating || 0) === 0;
+    });
+  }
+
+  function curShowroomCar() {
+    const list = showroomCars();
+    return list[showroomState.idx] || list[0] || null;
+  }
+
+  function openShowroom(cat = null) {
+    if (cat) showroomState.cat = cat;
+    const list = showroomCars();
+    // Показываем первую ещё не купленную машину в выбранной категории
+    const firstUnowned = list.findIndex((c) => !c.owned);
+    showroomState.idx = firstUnowned >= 0 ? firstUnowned : 0;
+    TG.haptic('select');
+    show('showroom');
+    TG.backButton(closeShowroom);
+  }
+
+  function closeShowroom() {
+    TG.backButton(null);
+    show('garage');
+  }
+
+  function switchShowroom(d) {
+    const list = showroomCars();
+    if (list.length <= 1) return;
+    showroomState.idx = (showroomState.idx + d + list.length) % list.length;
+    TG.haptic('select');
+    renderShowroom();
+  }
+
+  function renderShowroom() {
+    const u = state.user;
+    if (u) {
+      if ($('sr-balance')) $('sr-balance').textContent = `${money(u.balance)} ₽`;
+      if ($('sr-crystals')) $('sr-crystals').textContent = `${money(u.crystals || 0)} 💎`;
+    }
+    document.querySelectorAll('#showroom-tabs .tune-tab').forEach((b) =>
+      b.classList.toggle('active', b.dataset.cat === showroomState.cat));
+
+    const list = showroomCars();
+    if (showroomState.idx >= list.length || showroomState.idx < 0) showroomState.idx = 0;
+    const car = list[showroomState.idx];
+    if ($('sr-counter')) $('sr-counter').textContent = list.length ? `${showroomState.idx + 1} / ${list.length}` : '0 / 0';
+    if ($('sr-prev')) $('sr-prev').classList.toggle('hidden', list.length <= 1);
+    if ($('sr-next')) $('sr-next').classList.toggle('hidden', list.length <= 1);
+    if (!car) return;
+
+    $('sr-name').textContent = car.name;
+    const badge = $('sr-class');
+    if ((car.price_crystals || 0) > 0) {
+      badge.textContent = `💎 КРИСТАЛЛ ${car.car_class}`;
+      badge.className = 'badge cryst';
+    } else {
+      badge.textContent = `Класс ${car.car_class}`;
+      badge.className = 'badge ' + car.car_class;
+    }
+    $('sr-desc').textContent = car.description || '';
+    const set = (k, pct, val) => { $('sr-st-' + k).style.width = Math.min(100, pct) + '%'; $('sr-sv-' + k).textContent = val; };
+    set('power', Math.sqrt(car.power / 1000) * 100, `${car.power} л.с.`);
+    set('weight', Math.sqrt(car.weight / 10000) * 100, `${money(car.weight)} кг`);
+    set('grip', car.grip * 100, car.drive_factor >= 1 ? '4×4' : car.grip.toFixed(2));
+    set('gears', car.gear_ratios.length / 6 * 100, `${car.gear_ratios.length} ст.`);
+
+    const [gLo, gHi, gDiff] = PHYS.greenZone(car);
+    const gPct = Math.round((gHi - gLo) * 100);
+    const gCls = gPct >= 15 ? 'easy' : gPct >= 11 ? 'mid' : gPct >= 7 ? 'hard' : 'pro';
+    const bestEl = $('sr-best');
+    bestEl.innerHTML = '';
+    const zSpan = document.createElement('span'); zSpan.textContent = 'КПП: ';
+    const zTag = document.createElement('span'); zTag.className = 'shift-tag ' + gCls; zTag.textContent = `${gDiff} (${gPct}%)`;
+    bestEl.append(zSpan, zTag);
+    if ((car.coin_bonus || 0) > 0) {
+      const cb = document.createElement('span'); cb.className = 'coin-bonus-tag'; cb.textContent = `💰 +${Math.round(car.coin_bonus * 100)}% ₽`;
+      bestEl.append(cb);
+    }
+    if (car.owned) bestEl.append(' · ✅ Уже в гараже');
+
+    const btn = $('btn-sr-buy');
+    if (car.owned) {
+      const sel = car.id === (u && u.selected_car_id);
+      btn.textContent = sel ? '✓ Выбрана · В гараж' : '✅ В гараже · Выбрать';
+      btn.className = 'btn secondary full';
+    } else if ((car.price_crystals || 0) > 0) {
+      const needLvl = car.min_level || 1;
+      const myLvl = (u && u.level) || 1;
+      btn.textContent = myLvl < needLvl
+        ? `🔒 Нужен ур. ${needLvl} · ${money(car.price_crystals)} 💎`
+        : `💎 Купить за ${money(car.price_crystals)} 💎`;
+      btn.className = 'btn primary full';
+    } else if ((car.min_rating || 0) > 0) {
+      const myR = (u && u.rating) || 0;
+      btn.textContent = myR >= car.min_rating
+        ? `🏆 Забрать (${money(car.min_rating)} 🏆)`
+        : `🔒 Нужно ${money(car.min_rating)} 🏆 (у тебя ${money(myR)})`;
+      btn.className = 'btn primary full';
+    } else {
+      const needLvl = car.min_level || 1;
+      const myLvl = (u && u.level) || 1;
+      btn.textContent = myLvl < needLvl
+        ? `🔒 Нужен ур. ${needLvl} · ${money(car.price)} ₽`
+        : `Купить · ${money(car.price)} ₽`;
+      btn.className = 'btn primary full';
+    }
+    drawShowroom();
+  }
+
+  async function onShowroomAction() {
+    const car = curShowroomCar(); if (!car || state.busy) return;
+    state.busy = true;
+    try {
+      if (car.owned) {
+        if (car.id !== state.user.selected_car_id) applyGarage(await API.selectCar(car.id));
+        const idx = ownedCars().findIndex((c) => c.id === car.id);
+        if (idx >= 0) state.idx = idx;
+        TG.haptic('select');
+        closeShowroom();
+        return;
+      }
+      if ((car.price_crystals || 0) > 0) {
+        const needLvl = car.min_level || 1;
+        if ((state.user.level || 1) < needLvl) {
+          TG.haptic('notify', 'error');
+          toast(`Нужен уровень ${needLvl} (сейчас ${state.user.level || 1}).`);
+          return;
+        }
+        if ((state.user.crystals || 0) < car.price_crystals) {
+          TG.haptic('notify', 'error');
+          toast(`Не хватает ${money(car.price_crystals - (state.user.crystals || 0))} 💎!`);
+          return;
+        }
+        applyGarage(await API.buyCar(car.id));
+        const idx = ownedCars().findIndex((c) => c.id === car.id);
+        if (idx >= 0) state.idx = idx;
+        TG.haptic('notify', 'success');
+        toast(`💎 ${car.name} теперь в твоём гараже!`);
+        closeShowroom();
+      } else if ((car.min_rating || 0) > 0) {
+        if ((state.user.rating || 0) < car.min_rating) {
+          TG.haptic('notify', 'error');
+          toast(`Нужно ${money(car.min_rating)} 🏆 кубков (у тебя ${money(state.user.rating || 0)}).`);
+          return;
+        }
+        if (!confirm(`Забрать эксклюзив ${car.name}?\nВаши кубки откатятся в начало (1 000 🏆)!`)) return;
+        applyGarage(await API.buyCar(car.id));
+        const idx = ownedCars().findIndex((c) => c.id === car.id);
+        if (idx >= 0) state.idx = idx;
+        TG.haptic('notify', 'success');
+        toast(`🏆 ${car.name} получена! Кубки откатились к 1 000 🏆.`, 3500);
+        closeShowroom();
+      } else {
+        const needLvl = car.min_level || 1;
+        if ((state.user.level || 1) < needLvl) {
+          TG.haptic('notify', 'error');
+          toast(`Нужен уровень ${needLvl} (сейчас ${state.user.level || 1}).`);
+          return;
+        }
+        if (state.user.balance < car.price) {
+          TG.haptic('notify', 'error');
+          toast(`Не хватает ${money(car.price - state.user.balance)} ₽.`);
+          return;
+        }
+        applyGarage(await API.buyCar(car.id));
+        const idx = ownedCars().findIndex((c) => c.id === car.id);
+        if (idx >= 0) state.idx = idx;
+        TG.haptic('notify', 'success');
+        toast(`🎉 ${car.name} теперь в твоём гараже!`);
+        closeShowroom();
+      }
+    } catch (e) { toast(e.message); }
+    finally { state.busy = false; }
   }
 
   // ---------- Ремонт авто (износ за 15 заездов) ----------
@@ -1817,8 +2017,8 @@
       const m = document.createElement('span'); m.className = 'muted-sm'; m.textContent = 'Номер не установлен';
       slot.append(m);
     }
-    const sellP = u.plate_sell_price || 400;
-    const boxP = u.plate_box_price || 5;
+    const sellP = u.plate_sell_price || 80;
+    const boxP = u.plate_box_price || 1;
     if ($('btn-plate-box')) $('btn-plate-box').textContent = `🎁 ${boxP} 💎`;
     if ($('btn-plate-sell')) $('btn-plate-sell').textContent = `💰 Продать (+${money(sellP)} ₽)`;
     if ($('btn-slot-sell')) $('btn-slot-sell').textContent = `💰 Продать (+${money(sellP)} ₽)`;
@@ -1929,8 +2129,8 @@
     if ($('pl-crystals')) $('pl-crystals').textContent = money(u.crystals || 0);
     const owned = u.owned_plates || [];
     const maxP = u.max_plates || 3;
-    const price = u.plate_box_price || 5;
-    const sellP = u.plate_sell_price || 400;
+    const price = u.plate_box_price || 1;
+    const sellP = u.plate_sell_price || 80;
     if ($('pl-owned-cnt')) $('pl-owned-cnt').textContent = owned.length;
     if ($('pl-max-cnt')) $('pl-max-cnt').textContent = maxP;
     renderPlateStorageUpgrades(maxP, u.plate_storage_upgrades);
@@ -2205,7 +2405,7 @@
         right.append(bt);
         el.append(left, right);
         el.onclick = () => {
-          const idx = state.cars.findIndex((x) => x.id === c.id);
+          const idx = ownedCars().findIndex((x) => x.id === c.id);
           if (idx >= 0) { state.idx = idx; renderCar(); }
           TG.haptic('select');
           show('garage');
@@ -2923,8 +3123,8 @@
     bindOffPedal($('btn-off-brake'), 'brake');
     window.addEventListener('keydown', (e) => {
       if (state.screen !== 'offroad' || !offroad) return;
-      if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Space') { offroad.gas = true; if ($('btn-off-gas')) $('btn-off-gas').classList.add('pressed'); }
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') { offroad.brake = true; if ($('btn-off-brake')) $('btn-off-brake').classList.add('pressed'); }
+      if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Space') { EngineAudio.ensure(); offroad.gas = true; if ($('btn-off-gas')) $('btn-off-gas').classList.add('pressed'); }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') { EngineAudio.ensure(); offroad.brake = true; if ($('btn-off-brake')) $('btn-off-brake').classList.add('pressed'); }
     });
     window.addEventListener('keyup', (e) => {
       if (!offroad) return;
@@ -2968,6 +3168,21 @@
     $('prev-car').onclick = () => switchCar(-1);
     $('next-car').onclick = () => switchCar(1);
     $('btn-car-action').onclick = onCarAction;
+    if ($('btn-showroom-open')) $('btn-showroom-open').onclick = () => openShowroom();
+    if ($('btn-showroom-back')) $('btn-showroom-back').onclick = closeShowroom;
+    if ($('sr-prev')) $('sr-prev').onclick = () => switchShowroom(-1);
+    if ($('sr-next')) $('sr-next').onclick = () => switchShowroom(1);
+    if ($('btn-sr-buy')) $('btn-sr-buy').onclick = onShowroomAction;
+    document.querySelectorAll('#showroom-tabs .tune-tab').forEach((btn) => {
+      btn.onclick = () => {
+        showroomState.cat = btn.dataset.cat;
+        const list = showroomCars();
+        const firstUnowned = list.findIndex((c) => !c.owned);
+        showroomState.idx = firstUnowned >= 0 ? firstUnowned : 0;
+        TG.haptic('select');
+        renderShowroom();
+      };
+    });
     $('btn-race').onclick = openRaceSetup;
     $('btn-match-back').onclick = cancelMatchAndBack;
     $('btn-start-race').onclick = startRace;

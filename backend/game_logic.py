@@ -809,7 +809,7 @@ def roll_plate(taken: set[str] | None = None) -> dict:
         plate = f"{l1}{num}{l2}{l3} {reg}"
         if plate not in taken_set:
             rarity = classify_plate(l1, num, l2, l3, reg)
-            bonus_rub = 10000 if rarity == "legendary" else (5000 if rarity == "epic" else 0)
+            bonus_rub = 2000 if rarity == "legendary" else (1000 if rarity == "epic" else 0)
             return {"plate": plate, "rarity": rarity, "bonus_rub": bonus_rub}
     return {"plate": None, "rarity": "common", "bonus_rub": 0}
 

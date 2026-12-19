@@ -45,3 +45,4 @@ const TG = {
     if (cb) { wa.BackButton.onClick(cb); wa.BackButton.show(); } else wa.BackButton.hide();
   },
 };
+window.TG = TG;

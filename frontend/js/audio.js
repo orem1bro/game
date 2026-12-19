@@ -292,3 +292,4 @@ const EngineAudio = {
     return this.enabled;
   },
 };
+window.EngineAudio = EngineAudio;

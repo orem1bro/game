@@ -47,8 +47,13 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .prating { color: var(--muted); font-size: 12px; white-space: nowrap; display: flex; align-items: center; gap: 4px; margin-top: 1px; }
 .top-right-mini { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .currencies-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-shrink: 0; }
-.currencies-row .balance { flex: 1; justify-content: flex-end; gap: 6px; }
-.currencies-row .crystals { flex: 0 0 auto; }
+.currencies-row .salon-pill { flex: 0 0 auto; border: 1px solid rgba(255, 140, 66, 0.5);
+  background: linear-gradient(135deg, rgba(255, 92, 53, 0.28), rgba(255, 180, 0, 0.16));
+  color: #ffe5b4; border-radius: 14px; padding: 6px 10px; font-size: 12px; font-weight: 800;
+  white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.currencies-row .salon-pill:active { transform: scale(.96); }
+.currencies-row .balance { flex: 1; min-width: 0; justify-content: flex-end; gap: 5px; padding: 6px 9px; font-size: 13px; }
+.currencies-row .crystals { flex: 0 0 auto; padding: 6px 9px; font-size: 12px; }
 .balance { background: var(--panel); padding: 6px 11px; border-radius: 14px; font-weight: 800; color: var(--accent2);
   border: 1px solid #3a3a52; white-space: nowrap; font-size: 13px; }
 .crystals { padding: 6px 11px; border-radius: 14px; font-weight: 800; color: #5ce1ff; white-space: nowrap; font-size: 13px; }
@@ -898,3 +903,15 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .dl-guest-info.hidden { display: none; }
 .spinner.sm { width: 28px; height: 28px; border-width: 3px; }
 .dl-note { text-align: center; font-size: 11px; color: var(--muted); }
+
+/* ---------- Автосалон ---------- */
+.showroom-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.showroom-head h2 { font-size: 16px; margin: 0; }
+.showroom-wallets { display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; font-weight: 800; line-height: 1.25; }
+.showroom-wallets .sr-rub { color: var(--accent2); }
+.showroom-wallets .sr-cryst { color: #5ce1ff; }
+.showroom-tabs { margin-top: 6px; margin-bottom: 6px; }
+.showroom-stage { position: relative; }
+.sr-counter { position: absolute; bottom: 8px; right: 10px; background: rgba(10, 12, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 99px; padding: 3px 9px;
+  font-size: 11px; font-weight: 800; color: #cbd5e1; pointer-events: none; }

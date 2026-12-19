@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=37">
+  <link rel="stylesheet" href="css/style.css?v=38">
 </head>
 <body>
 <div id="app">
@@ -27,6 +27,7 @@
     </header>
 
     <div class="currencies-row">
+      <button class="salon-pill clickable" id="btn-showroom-open">🏪 Автосалон</button>
       <button class="balance clickable" id="btn-buy-coins"><span id="player-balance">0</span> ₽ <i class="plus">+</i></button>
       <button class="crystals clickable" id="btn-buy-stars">💎 <span id="player-crystals">0</span> <i class="plus blue">+</i></button>
     </div>
@@ -62,6 +63,46 @@
     <div class="actions">
       <button class="btn secondary" id="btn-car-action">Выбрать</button>
       <button class="btn primary" id="btn-race">В ЗАЕЗД 🏁</button>
+    </div>
+  </section>
+
+  <!-- ===== АВТОСАЛОН ===== -->
+  <section id="screen-showroom" class="screen">
+    <header class="sub-header showroom-head">
+      <button class="qbar-btn" id="btn-showroom-back">‹ В гараж</button>
+      <h2>🏪 Автосалон</h2>
+      <div class="showroom-wallets">
+        <span class="sr-rub" id="sr-balance">0 ₽</span>
+        <span class="sr-cryst" id="sr-crystals">0 💎</span>
+      </div>
+    </header>
+    <div class="tune-tabs three showroom-tabs" id="showroom-tabs">
+      <button class="tune-tab active" data-cat="rub">₽ За рубли</button>
+      <button class="tune-tab" data-cat="trophies">🏆 За кубки</button>
+      <button class="tune-tab" data-cat="crystals">💎 За кристаллы</button>
+    </div>
+    <div class="garage-stage showroom-stage">
+      <canvas id="showroom-canvas"></canvas>
+      <button class="arrow left" id="sr-prev">‹</button>
+      <button class="arrow right" id="sr-next">›</button>
+      <div class="sr-counter" id="sr-counter">1 / 1</div>
+    </div>
+    <div class="car-card">
+      <div class="car-title">
+        <h2 id="sr-name">—</h2>
+        <span class="badge" id="sr-class">D</span>
+      </div>
+      <p class="car-desc" id="sr-desc"></p>
+      <div class="stats">
+        <div class="stat"><span>Мощность</span><div class="bar"><i id="sr-st-power"></i></div><b id="sr-sv-power"></b></div>
+        <div class="stat"><span>Вес</span><div class="bar"><i id="sr-st-weight"></i></div><b id="sr-sv-weight"></b></div>
+        <div class="stat"><span>Зацеп</span><div class="bar"><i id="sr-st-grip"></i></div><b id="sr-sv-grip"></b></div>
+        <div class="stat"><span>Передачи</span><div class="bar"><i id="sr-st-gears"></i></div><b id="sr-sv-gears"></b></div>
+      </div>
+      <div class="best" id="sr-best"></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary full" id="btn-sr-buy">Купить</button>
     </div>
   </section>
 
@@ -129,7 +170,7 @@
         </div>
 
         <div class="cab-controls" id="pl-spin-controls">
-          <button class="btn primary cab-spin-btn" id="btn-pl-spin">🎰 КРУТИТЬ БОКС · 10 💎</button>
+          <button class="btn primary cab-spin-btn" id="btn-pl-spin">🎰 КРУТИТЬ БОКС · 1 💎</button>
           <button class="cab-turbo-btn" id="btn-pl-turbo" title="Быстрая анимация">⚡ Турбо</button>
         </div>
 
@@ -172,7 +213,7 @@
         </div>
         <div class="odds-grid">
           <div class="odds-tile rar-common">
-            <div class="odds-top"><b>⚪ Обычный</b><span>200 ₽</span></div>
+            <div class="odds-top"><b>⚪ Обычный</b><span>1% цены</span></div>
             <div class="odds-ex">К418МТ 50</div>
             <p>Любая случайная комбинация букв и цифр</p>
           </div>
@@ -182,12 +223,12 @@
             <p>Зеркальные цифры (303) или парные буквы (АА)</p>
           </div>
           <div class="odds-tile rar-epic">
-            <div class="odds-top"><b>🟣 Эпик</b><span class="odds-bonus">+5 000 ₽</span></div>
+            <div class="odds-top"><b>🟣 Эпик</b><span class="odds-bonus">+1 000 ₽</span></div>
             <div class="odds-ex">М777КН 99</div>
             <p>Три одинаковые цифры, три буквы или круглый (001, 500)</p>
           </div>
           <div class="odds-tile rar-legendary">
-            <div class="odds-top"><b>🔥 Легенда</b><span class="odds-bonus">+10 000 ₽</span></div>
+            <div class="odds-top"><b>🔥 Легенда</b><span class="odds-bonus">+2 000 ₽</span></div>
             <div class="odds-ex">А777АА 777</div>
             <p>А777АА или блатные серии (АМР, ЕКХ, ВОР, ХАМ, ООО…) с топ-цифрами</p>
           </div>
@@ -252,11 +293,11 @@
         <div class="prof-box-head">
           <div>
             <h3>🔢 Номера РФ (<span id="prof-plates-cnt">0</span>/<span id="prof-plates-max">3</span>)</h3>
-            <p class="muted-sm">Полный рандом · Эпик +5к ₽ · Легенда +10к ₽</p>
+            <p class="muted-sm">Полный рандом · Эпик +1к ₽ · Легенда +2к ₽</p>
           </div>
           <div class="btn-row-tight">
             <button class="tune-buy market-btn" id="btn-prof-market">🏪</button>
-            <button class="tune-buy cryst-btn" id="btn-plate-box">🎁 5 💎</button>
+            <button class="tune-buy cryst-btn" id="btn-plate-box">🎁 1 💎</button>
           </div>
         </div>
         <div id="prof-pending-box" class="pending-plate-box hidden">
@@ -840,14 +881,14 @@
 
 <div id="toast"></div>
 
-<script src="js/telegram.js?v=22"></script>
+<script src="js/telegram.js?v=23"></script>
 <script src="js/api.js?v=38"></script>
 <script src="js/physics.js?v=41"></script>
 <script src="js/cars.js?v=37"></script>
-<script src="js/audio.js?v=33"></script>
+<script src="js/audio.js?v=34"></script>
 <script src="js/race.js?v=37"></script>
 <script src="js/chase.js?v=23"></script>
-<script src="js/offroad.js?v=41"></script>
-<script src="js/app.js?v=43"></script>
+<script src="js/offroad.js?v=42"></script>
+<script src="js/app.js?v=44"></script>
 </body>
 </html>
