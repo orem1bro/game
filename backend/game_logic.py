@@ -947,7 +947,20 @@ def elo_delta(my_rating: int, opp_rating: int, win: bool, k: int = 32, win_strea
     if win:
         # Даже против более слабого по рейтингу соперника минимум +8 🏆, плюс бонус за серию до +20
         return max(8, raw) + streak_trophy_bonus(win_streak)
-    # Поражение снимает от -6 до -22 🏆 (чтобы один проигрыш не сносил прогресс за 10 побед)
+    # Прогрессивный штраф за поражение на высоких кубках
+    if my_rating >= 7000:
+        return -250
+    if my_rating >= 6000:
+        return -200
+    if my_rating >= 5000:
+        return -100
+    if my_rating >= 4000:
+        return -80
+    if my_rating >= 3000:
+        return -60
+    if my_rating >= 2000:
+        return -50
+    # До 2 000 🏆 поражение снимает от -6 до -22 🏆
     return max(-22, min(-6, raw))
 
 
