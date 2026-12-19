@@ -860,11 +860,11 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     )).all()
     if real_users:
         match_radius = 600
-        min_pool = 3
+        min_pool = 4
         my_r = user.rating or 1000
         close = [u for u in real_users if abs((u.rating or 1000) - my_r) <= match_radius]
         far = [u for u in real_users if abs((u.rating or 1000) - my_r) > match_radius]
-        # Если в радиусе меньше 3 соперников — добираем ближайших по кубкам вне радиуса (при равенстве — выше рейтинг)
+        # Если в радиусе меньше 4 соперников — добираем ближайших по кубкам вне радиуса (при равенстве — выше рейтинг)
         far.sort(key=lambda u: (abs((u.rating or 1000) - my_r), -(u.rating or 0)))
         need = max(0, min_pool - len(close))
         pool = list(close) + far[:need]
