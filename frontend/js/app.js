@@ -38,7 +38,18 @@
   let offroadSession = null;
   let offroadBiome = localStorage.getItem('drag_off_biome') || 'forest';
   let energyAnchorMs = Date.now();
+  let rubX2AnchorMs = Date.now();
+  let adsgramCtrl = null;
+  let adsgramCtrlBlock = null;
   let previewRaf = null;
+
+  function getLiveRubX2Sec() {
+    const u = state.user;
+    const base = (u && u.rub_x2_sec) || 0;
+    if (base <= 0) return 0;
+    const elapsed = Math.floor((Date.now() - rubX2AnchorMs) / 1000);
+    return Math.max(0, base - elapsed);
+  }
 
   function getLiveEnergy() {
     const u = state.user;
@@ -142,6 +153,7 @@
 
   function openCoinsModal() {
     if ($('modal-crystals')) $('modal-crystals').textContent = `${money(state.user && state.user.crystals)} 💎`;
+    refreshAdsUI();
     $('coins-modal').classList.remove('hidden');
     TG.haptic('select');
   }
@@ -171,6 +183,7 @@
     const sig = JSON.stringify([
       g.user && g.user.balance, g.user && g.user.crystals, g.user && g.user.rating,
       g.user && g.user.energy, g.user && g.user.best_offroad_m, g.user && g.user.xp_boost_x2,
+      g.user && g.user.rub_x2_sec, g.user && g.user.ads && g.user.ads.counts,
       g.user && g.user.wheel_ready, g.user && g.user.plate_sell_price,
       g.user && g.user.level, g.user && g.user.selected_car_id, g.user && g.user.plate,
       g.user && g.user.owned_plates, g.user && g.user.max_plates, g.user && g.user.bosses_count,
@@ -181,6 +194,7 @@
     lastSyncSig = sig;
     state.user = g.user;
     energyAnchorMs = Date.now();
+    rubX2AnchorMs = Date.now();
     state.cars = g.cars;
     if (g.tuning_catalog) state.catalog = g.tuning_catalog;
     const owned = ownedCars();
@@ -238,6 +252,7 @@
     const bp = $('boss-prog');
     if (bp) bp.textContent = `${u.bosses_count || 0}/${u.bosses_total || 10}`;
     setAvatar($('player-avatar'), u.photo_url || (tgu && tgu.photo_url), u.first_name);
+    refreshAdsUI();
   }
 
   function renderCar() {
@@ -973,6 +988,7 @@
     const costC = car.repair_cost_crystals || 1;
     if ($('btn-repair-rub')) $('btn-repair-rub').textContent = `🔧 ${money(costR)} ₽`;
     if ($('btn-repair-cryst')) $('btn-repair-cryst').textContent = `💎 ${costC} 💎`;
+    refreshAdsUI();
     $('repair-modal').classList.remove('hidden');
     TG.haptic('select');
   }
@@ -1134,6 +1150,131 @@
     if (rBtn) {
       rBtn.disabled = e.cur >= e.max;
       rBtn.textContent = e.cur >= e.max ? '⚡ Энергия полная (100/100)' : `⚡ Пополнить до ${e.max} ⚡ · ${costC} 💎`;
+    }
+    refreshAdsUI();
+  }
+
+  function refreshAdsUI() {
+    const u = state.user;
+    if (!u) return;
+    const ads = u.ads || { counts: {}, limits: { energy: 3, repair: 15, crystals: 10, coins: 3, rub_x2: 3 } };
+    const cnt = ads.counts || {};
+    const lim = ads.limits || { energy: 3, repair: 15, crystals: 10, coins: 3, rub_x2: 3 };
+    const rem = (k) => Math.max(0, (lim[k] || 0) - (cnt[k] || 0));
+
+    const x2Sec = getLiveRubX2Sec();
+    const x2Pill = $('rub-x2-pill');
+    if (x2Pill) {
+      x2Pill.classList.toggle('hidden', x2Sec <= 0);
+      if (x2Sec > 0) x2Pill.textContent = `🔥×2₽ ${fmtSec(x2Sec)}`;
+    }
+    const x2Note = $('ad-rubx2-timer');
+    if (x2Note) {
+      x2Note.classList.toggle('hidden', x2Sec <= 0);
+      if (x2Sec > 0) x2Note.textContent = `🔥 Бустер ×2 ₽ активен: ${fmtSec(x2Sec)}`;
+    }
+
+    const e = getLiveEnergy();
+    const bEn = $('btn-ad-energy');
+    if (bEn) {
+      const r = rem('energy');
+      bEn.disabled = r <= 0 || e.cur >= e.max;
+      bEn.textContent = r <= 0
+        ? `📺 Лимит энергии на сегодня (0/${lim.energy || 3})`
+        : (e.cur >= e.max ? `⚡ Энергия полная (${r}/${lim.energy || 3})` : `📺 Восстановить 100 ⚡ за рекламу (${r}/${lim.energy || 3})`);
+    }
+    const bCo = $('btn-ad-coins');
+    if (bCo) {
+      const r = rem('coins');
+      bCo.disabled = r <= 0;
+      bCo.textContent = r <= 0
+        ? `📺 Лимит 5 000 ₽ на сегодня (0/${lim.coins || 3})`
+        : `📺 +5 000 ₽ за рекламу (${r}/${lim.coins || 3})`;
+    }
+    const bX2 = $('btn-ad-rubx2');
+    if (bX2) {
+      const r = rem('rub_x2');
+      bX2.disabled = r <= 0;
+      bX2.textContent = r <= 0
+        ? `🔥 Лимит ×2 ₽ на сегодня (0/${lim.rub_x2 || 3})`
+        : (x2Sec > 0 ? `🔥 Продлить ×2 ₽ (+5 мин) (${r}/${lim.rub_x2 || 3})` : `🔥 ×2 ₽ за заезды на 5 мин (${r}/${lim.rub_x2 || 3})`);
+    }
+    const bCr = $('btn-ad-crystals');
+    if (bCr) {
+      const r = rem('crystals');
+      bCr.disabled = r <= 0;
+      bCr.textContent = r <= 0
+        ? `📺 Лимит кристаллов на сегодня (0/${lim.crystals || 10})`
+        : `📺 +2 💎 за рекламу (${r}/${lim.crystals || 10})`;
+    }
+    const bRp = $('btn-ad-repair');
+    if (bRp) {
+      const r = rem('repair');
+      bRp.disabled = r <= 0;
+      bRp.textContent = r <= 0 ? '📺 Лимит ремонтов на сегодня исчерпан' : '📺 Починить бесплатно за рекламу';
+    }
+  }
+
+  async function watchRewardedAd(rewardType, carId = null) {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const prep = await API.adsPrepare(rewardType, carId);
+      const blockId = String(prep.block_id || (state.user && state.user.adsgram_block_id) || '66500');
+      if (window.Adsgram && typeof window.Adsgram.init === 'function') {
+        if (!adsgramCtrl || adsgramCtrlBlock !== blockId) {
+          adsgramCtrl = window.Adsgram.init({ blockId });
+          adsgramCtrlBlock = blockId;
+        }
+        try {
+          await adsgramCtrl.show();
+        } catch (adErr) {
+          const d = (adErr && (adErr.description || adErr.message)) || '';
+          toast(d ? `Реклама не завершена: ${d}` : 'Реклама пока недоступна или не досмотрена', 3500);
+          return;
+        }
+      } else {
+        toast('Рекламный модуль Adsgram ещё загружается, попробуй через пару секунд', 3200);
+        return;
+      }
+
+      let res = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        try {
+          res = await API.adsClaim(rewardType, carId);
+          break;
+        } catch (ce) {
+          lastErr = ce;
+          if (/Ожидаем подтверждение|409/.test(ce.message || '') && attempt < 5) {
+            await sleep(750);
+            continue;
+          }
+          throw ce;
+        }
+      }
+      if (!res) throw lastErr || new Error('Не удалось подтвердить просмотр рекламы');
+
+      if (res.garage) {
+        applyGarage(res.garage);
+        if ($('repair-modal')) $('repair-modal').classList.add('hidden');
+      } else if (res.user) {
+        state.user = res.user;
+        energyAnchorMs = Date.now();
+        rubX2AnchorMs = Date.now();
+        renderUser();
+        if ($('modal-crystals')) $('modal-crystals').textContent = `${money(state.user.crystals)} 💎`;
+        refreshEnergyUI();
+      }
+      EngineAudio.flipFanfare();
+      TG.haptic('notify', 'success');
+      toast(res.message || 'Награда получена!', 3600);
+    } catch (e) {
+      TG.haptic('notify', 'error');
+      toast(e.message || 'Не удалось получить награду', 3500);
+    } finally {
+      state.busy = false;
+      refreshAdsUI();
     }
   }
 
@@ -1459,7 +1600,7 @@
     const ws = r.win_streak || 0, sm = r.streak_mult || 1;
     $('res-streak').textContent = ws > 0 ? `🔥 ${ws}${sm > 1 ? ` (×${sm})` : ''}` : '0';
     if ($('res-xp')) $('res-xp').textContent = r.xp_gain == null ? '…' : `+${r.xp_gain} XP`;
-    $('res-money').textContent = r.reward == null ? '… ₽' : `+${money(r.reward)} ₽`;
+    $('res-money').textContent = r.reward == null ? '… ₽' : `+${money(r.reward)} ₽${r.rub_x2_active ? ' (🔥×2)' : ''}`;
     const rc = $('res-crystals');
     if (rc) {
       const cg = r.crystals_gain || 0;
@@ -2697,6 +2838,7 @@
       btn.onclick = () => buyStarsPack(p.id);
       list.append(btn);
     });
+    refreshAdsUI();
     $('stars-modal').classList.remove('hidden');
     TG.haptic('select');
   }
@@ -3157,6 +3299,11 @@
     if ($('repair-close')) $('repair-close').onclick = () => $('repair-modal').classList.add('hidden');
     if ($('btn-repair-rub')) $('btn-repair-rub').onclick = () => doRepairCar('rub');
     if ($('btn-repair-cryst')) $('btn-repair-cryst').onclick = () => doRepairCar('crystals');
+    if ($('btn-ad-repair')) $('btn-ad-repair').onclick = () => watchRewardedAd('repair', repairCarObj ? repairCarObj.id : null);
+    if ($('btn-ad-energy')) $('btn-ad-energy').onclick = () => watchRewardedAd('energy');
+    if ($('btn-ad-coins')) $('btn-ad-coins').onclick = () => watchRewardedAd('coins');
+    if ($('btn-ad-rubx2')) $('btn-ad-rubx2').onclick = () => watchRewardedAd('rub_x2');
+    if ($('btn-ad-crystals')) $('btn-ad-crystals').onclick = () => watchRewardedAd('crystals');
     if ($('btn-wheel-open')) $('btn-wheel-open').onclick = openWheelModal;
     if ($('wheel-close')) $('wheel-close').onclick = () => { if (!wheelSpinning) $('wheel-modal').classList.add('hidden'); };
     if ($('btn-wheel-spin')) $('btn-wheel-spin').onclick = spinDailyWheel;

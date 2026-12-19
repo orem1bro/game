@@ -36,3 +36,5 @@ DEV_USER_ID = 1  # пользователь для теста в обычном 
 MATCH_TTL_SEC = 900
 DUEL_ROOM_CRYSTALS = 10
 DUEL_ROOM_TTL_SEC = 600
+ADSGRAM_BLOCK_ID: str = os.getenv("ADSGRAM_BLOCK_ID", "66500").strip()
+ADSGRAM_SECRET: str = os.getenv("ADSGRAM_SECRET", "cp9f4k2m8x").strip()

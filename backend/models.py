@@ -63,6 +63,8 @@ class User(Base):
     best_offroad_m: Mapped[int] = mapped_column(Integer, default=0)
     xp_boost_x2: Mapped[bool] = mapped_column(Boolean, default=False)
     last_wheel_day: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    ads_state: Mapped[dict] = mapped_column(JSON, default=dict)
+    rub_x2_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 

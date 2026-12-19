@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Драг на районе</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=39">
+  <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+  <link rel="stylesheet" href="css/style.css?v=40">
 </head>
 <body>
 <div id="app">
@@ -17,7 +18,7 @@
         <div class="avatar sm" id="player-avatar"></div>
         <div class="prof-meta">
           <div class="pname" id="player-name">...</div>
-          <div class="prating"><span class="lvl-pill clickable-lvl" id="player-level" title="Бустер ×2 XP">Ур. 1</span> 🏆 <span id="player-rating">0</span> <span id="player-streak" class="streak-pill hidden">🔥 0</span></div>
+          <div class="prating"><span class="lvl-pill clickable-lvl" id="player-level" title="Бустер ×2 XP">Ур. 1</span> 🏆 <span id="player-rating">0</span> <span id="player-streak" class="streak-pill hidden">🔥 0</span> <span id="rub-x2-pill" class="rub-x2-pill hidden">×2₽</span></div>
         </div>
       </div>
       <div class="top-right-mini">
@@ -545,6 +546,12 @@
       <button class="coin-pack" data-c="50"><b>+50 000 ₽</b><span>50 💎</span></button>
       <button class="coin-pack" data-c="100"><b>+100 000 ₽</b><span>100 💎</span></button>
     </div>
+    <div class="ad-sec-title">📺 Бесплатно за рекламу</div>
+    <div class="ad-btns-col">
+      <button class="btn ad-btn sm full" id="btn-ad-coins">📺 +5 000 ₽ за рекламу (3/3)</button>
+      <button class="btn ad-btn gold sm full" id="btn-ad-rubx2">🔥 ×2 ₽ за заезды на 5 мин (3/3)</button>
+      <div class="ad-timer-note hidden" id="ad-rubx2-timer">🔥 Бустер ×2 ₽ активен: 05:00</div>
+    </div>
   </div>
 </div>
 
@@ -556,6 +563,8 @@
     </div>
     <p class="muted-sm">Оплата через Telegram Stars · 10 ⭐ = 20 💎 + скидки на пакеты</p>
     <div class="stars-list" id="stars-list"></div>
+    <div class="ad-sec-title">📺 Бесплатно за рекламу</div>
+    <button class="btn ad-btn cryst sm full" id="btn-ad-crystals">📺 +2 💎 за рекламу (10/10)</button>
   </div>
 </div>
 
@@ -721,6 +730,7 @@
     <div class="bar"><i id="en-bar" style="width:100%"></i></div>
     <p class="muted-sm"><b>🏔️ Бездорожье</b> стоит <b>20 ⚡</b>, <b>🚓 Погоня от ДПС</b> — <b>30 ⚡</b>. Восстанавливается сама: <b>+1 ⚡ каждые 1.5 мин</b> (обычный Драг энергию не тратит).</p>
     <button class="btn primary sm full" id="btn-energy-refill">⚡ Пополнить до 100 ⚡ · 30 💎</button>
+    <button class="btn ad-btn sm full" id="btn-ad-energy">📺 Восстановить 100 ⚡ за рекламу (3/3)</button>
   </div>
 </div>
 
@@ -757,6 +767,7 @@
       <button class="btn primary sm" id="btn-repair-rub">🔧 Починить · 500 ₽</button>
       <button class="btn secondary sm cryst-repair" id="btn-repair-cryst">💎 Починить · 1 💎</button>
     </div>
+    <button class="btn ad-btn sm full" id="btn-ad-repair">📺 Починить бесплатно за рекламу</button>
   </div>
 </div>
 
@@ -882,13 +893,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=23"></script>
-<script src="js/api.js?v=38"></script>
+<script src="js/api.js?v=39"></script>
 <script src="js/physics.js?v=41"></script>
 <script src="js/cars.js?v=37"></script>
 <script src="js/audio.js?v=34"></script>
 <script src="js/race.js?v=37"></script>
 <script src="js/chase.js?v=23"></script>
 <script src="js/offroad.js?v=42"></script>
-<script src="js/app.js?v=45"></script>
+<script src="js/app.js?v=46"></script>
 </body>
 </html>

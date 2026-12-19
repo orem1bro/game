@@ -1,6 +1,7 @@
 """REST API игры."""
 import hmac
 import random
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,9 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import apply_referral, get_current_user
-from .config import (BOT_TOKEN, BOT_USERNAME, DEV_SECRET_CODE, MATCH_TTL_SEC, MAX_LEVEL,
-                     MAX_OWNED_PLATES, PLATE_BOX_PRICE, PLATE_SELL_PRICE, REF_BONUS_CRYSTALS,
-                     START_RATING)
+from .config import (ADSGRAM_BLOCK_ID, ADSGRAM_SECRET, BOT_TOKEN, BOT_USERNAME, DEV_MODE,
+                     DEV_SECRET_CODE, MATCH_TTL_SEC, MAX_LEVEL, MAX_OWNED_PLATES, PLATE_BOX_PRICE,
+                     PLATE_SELL_PRICE, REF_BONUS_CRYSTALS, START_RATING)
 from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
                          BOSSES_BY_ID, CHASE_BET_PCT, CHASE_ENERGY_COST, CHASE_MAX_BET,
@@ -135,10 +136,50 @@ class OffroadFinishIn(BaseModel):
     reason: str = "fuel"
 
 
+class AdActionIn(BaseModel):
+    reward_type: str  # energy | repair | crystals | coins | rub_x2
+    car_id: int | None = None
+
+
+AD_REWARDS = {
+    "energy": {"limit": 3, "label": "⚡ 100 энергии"},
+    "repair": {"limit": 15, "label": "🔧 Ремонт авто"},
+    "crystals": {"limit": 10, "label": "💎 +2 кристалла"},
+    "coins": {"limit": 3, "label": "💰 +5 000 ₽"},
+    "rub_x2": {"limit": 3, "label": "🔥 ×2 ₽ за заезды (5 мин)"},
+}
+AD_RUB_X2_SEC = 300
+
+
+def _norm_ads_state(u: User) -> dict:
+    today = _today_str()
+    raw = getattr(u, "ads_state", None)
+    st = dict(raw) if isinstance(raw, dict) else {}
+    if st.get("day") != today:
+        counts = {k: 0 for k in AD_REWARDS}
+    else:
+        raw_c = st.get("counts") if isinstance(st.get("counts"), dict) else {}
+        counts = {k: max(0, int(raw_c.get(k, 0) or 0)) for k in AD_REWARDS}
+    credits = max(0, int(st.get("credits", 0) or 0))
+    last_cb = float(st.get("last_cb_ts", 0) or 0)
+    if credits > 0 and last_cb > 0 and (time.time() - last_cb) > 900:
+        credits = 0
+    return {"day": today, "counts": counts, "credits": credits, "last_cb_ts": last_cb}
+
+
+def _rub_x2_remaining_sec(u: User) -> int:
+    until = getattr(u, "rub_x2_until", None)
+    if not until:
+        return 0
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rem = int((until - now).total_seconds())
+    return max(0, rem)
+
+
 class SaveRaceIn(BaseModel):
     match_id: int
     finished: bool = True
-    finish_time: float | None = Field(default=None, gt=0, lt=180)
+    finish_time: float | None = Field(default=None, gt=0, lt=700)
     telemetry: list[list[float]] | None = None
     perfect_shifts: int = Field(default=0, ge=0, le=30)
     perfect_launch: bool = False
@@ -283,6 +324,8 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
     ready_a = sum(1 for aid in ach["unlocked"] if aid not in ach["claimed"])
     sell_price = await _plate_sell_price_for_user(s, u.telegram_id)
     wheel_ready = getattr(u, "last_wheel_day", None) != _today_str()
+    ads_st = _norm_ads_state(u)
+    rub_x2_sec = _rub_x2_remaining_sec(u)
     return {
         "telegram_id": u.telegram_id, "username": u.username, "first_name": u.first_name,
         "photo_url": u.photo_url, "balance": u.balance, "crystals": u.crystals or 0,
@@ -309,6 +352,12 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
         "quests_ready": ready_q,
         "achievements_ready": ready_a,
         "star_packs": STAR_PACKS,
+        "adsgram_block_id": ADSGRAM_BLOCK_ID,
+        "ads": {
+            "counts": ads_st["counts"],
+            "limits": {k: v["limit"] for k, v in AD_REWARDS.items()},
+        },
+        "rub_x2_sec": rub_x2_sec,
         "bot_username": BOT_USERNAME,
         "plate_box_price": PLATE_BOX_PRICE,
         "ref_bonus": REF_BONUS_CRYSTALS,
@@ -1013,6 +1062,9 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     reward = race_reward(win, car.car_class, my_time or 999, opp_time_target,
                          win_streak=user.win_streak, distance=dist, level=new_lvl,
                          coin_bonus=cd.get("coin_bonus", 0.0)) if valid else 0
+    rub_x2_active = bool(reward > 0 and _rub_x2_remaining_sec(user) > 0)
+    if rub_x2_active:
+        reward *= 2
 
     crystals_gain = 0
     boss_first_clear = False
@@ -1106,6 +1158,7 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
         "ghost_id": new_ghost.id if new_ghost else None,
         "personal_best": bool(valid and (prev_best is None or my_time < prev_best)),
         "car_wear": car_wear, "car_broken": car_broken,
+        "rub_x2_active": rub_x2_active,
         "user": await user_payload(s, user),
     }
 
@@ -1663,9 +1716,13 @@ async def chase_finish(body: ChaseFinishIn, user: User = Depends(get_current_use
     c_bonus = cd.get("coin_bonus", 0.0)
 
     payout = 0
+    rub_x2_active = False
     new_achievements = []
     if body.escaped:
         payout = chase_payout(sess.bet, stars, dist, coin_bonus=c_bonus)
+        if payout > sess.bet and _rub_x2_remaining_sec(user) > 0:
+            payout = sess.bet + (payout - sess.bet) * 2
+            rub_x2_active = True
         user.balance += payout
         ach_hits = []
         if stars >= 3:
@@ -1692,6 +1749,7 @@ async def chase_finish(body: ChaseFinishIn, user: User = Depends(get_current_use
         "distance": dist,
         "payout": payout,
         "profit": payout - sess.bet,
+        "rub_x2_active": rub_x2_active,
         "car_wear": car_wear,
         "car_broken": car_broken,
         "new_achievements": new_achievements,
@@ -1772,6 +1830,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
     old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
     with_reward = bool(getattr(sess, "with_reward", True))
 
+    rub_x2_active = False
     if with_reward:
         rew = offroad_payout(
             dist,
@@ -1781,6 +1840,10 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
             level=old_lvl,
             coin_bonus=cd.get("coin_bonus", 0.0),
         )
+        if rew["total"] > 0 and _rub_x2_remaining_sec(user) > 0:
+            for rk in ("total", "dist_rub", "cp_rub", "coins_rub", "flips_rub"):
+                rew[rk] = int(rew[rk]) * 2
+            rub_x2_active = True
         if rew["xp"] > 0 and getattr(user, "xp_boost_x2", False):
             rew["xp"] *= 2
         user.balance += rew["total"]
@@ -1836,8 +1899,115 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         "reason": sess.reason,
         "car_wear": car_wear,
         "car_broken": car_broken,
+        "rub_x2_active": rub_x2_active,
         "new_achievements": new_achievements,
         "user": await user_payload(s, user),
+    }
+
+
+# ---------- Adsgram Rewarded Video (только добровольный просмотр, серверная проверка SSV) ----------
+@router.get("/ads/adsgram_cb")
+async def adsgram_callback(userid: int | None = None, s: str = "", sess: AsyncSession = Depends(get_session)):
+    """Серверный Reward URL от Adsgram: https://.../api/ads/adsgram_cb?userid=[userId]&s=..."""
+    if ADSGRAM_SECRET and not hmac.compare_digest(s or "", ADSGRAM_SECRET):
+        raise HTTPException(403, "Invalid signature")
+    if not userid:
+        raise HTTPException(400, "Missing userid")
+    user = await sess.get(User, int(userid))
+    if not user:
+        return {"ok": True, "ignored": True}
+    st = _norm_ads_state(user)
+    st["credits"] = min(10, int(st["credits"]) + 1)
+    st["last_cb_ts"] = time.time()
+    user.ads_state = dict(st)
+    await sess.commit()
+    return {"ok": True}
+
+
+async def _validate_ad_preconditions(
+    sess: AsyncSession, user: User, reward_type: str, car_id: int | None
+) -> tuple[dict, UserCar | None]:
+    meta = AD_REWARDS.get(reward_type)
+    if not meta:
+        raise HTTPException(400, "Неизвестный тип награды за рекламу")
+    st = _norm_ads_state(user)
+    used = int(st["counts"].get(reward_type, 0))
+    if used >= meta["limit"]:
+        raise HTTPException(400, f"Лимит на сегодня исчерпан ({used}/{meta['limit']})! Возвращайся завтра.")
+    uc_repair = None
+    if reward_type == "energy":
+        cur_e, _ = _sync_user_energy(user)
+        if cur_e >= MAX_ENERGY:
+            raise HTTPException(400, "Энергия уже полная (100/100)!")
+    elif reward_type == "repair":
+        cid = car_id or user.selected_car_id
+        if not cid:
+            raise HTTPException(400, "Не выбрана машина для ремонта")
+        uc_repair = await sess.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == cid))
+        if not uc_repair:
+            raise HTTPException(404, "Машина не найдена в гараже")
+        t = normalize_tuning(uc_repair.tuning)
+        if int(t.get("wear", 0)) <= 0:
+            raise HTTPException(400, "Машина полностью исправна!")
+    return st, uc_repair
+
+
+@router.post("/ads/prepare")
+async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    st, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id)
+    meta = AD_REWARDS[body.reward_type]
+    used = int(st["counts"].get(body.reward_type, 0))
+    return {
+        "ok": True,
+        "block_id": ADSGRAM_BLOCK_ID,
+        "used": used,
+        "limit": meta["limit"],
+        "remaining": max(0, meta["limit"] - used),
+    }
+
+
+@router.post("/ads/claim")
+async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    st, uc_repair = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id)
+    allow_dev_bypass = bool(DEV_MODE and not BOT_TOKEN)
+    if st["credits"] < 1 and not allow_dev_bypass:
+        raise HTTPException(409, "Ожидаем подтверждение просмотра от Adsgram…")
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if st["credits"] >= 1:
+        st["credits"] = max(0, st["credits"] - 1)
+    st["counts"][body.reward_type] = int(st["counts"].get(body.reward_type, 0)) + 1
+    user.ads_state = dict(st)
+
+    msg = "Награда начислена!"
+    if body.reward_type == "energy":
+        user.energy = MAX_ENERGY
+        user.energy_updated_at = now
+        msg = "⚡ Энергия полностью восстановлена (100/100)!"
+    elif body.reward_type == "repair" and uc_repair is not None:
+        t = normalize_tuning(uc_repair.tuning)
+        t["wear"] = 0
+        uc_repair.tuning = dict(t)
+        msg = "🔧 Автомобиль полностью отремонтирован (15/15)!"
+    elif body.reward_type == "crystals":
+        user.crystals = (user.crystals or 0) + 2
+        msg = "💎 Начислено +2 кристалла за просмотр!"
+    elif body.reward_type == "coins":
+        user.balance += 5000
+        msg = "💰 Начислено +5 000 ₽ за просмотр!"
+    elif body.reward_type == "rub_x2":
+        cur_until = getattr(user, "rub_x2_until", None)
+        base_t = cur_until if (cur_until and cur_until > now) else now
+        user.rub_x2_until = base_t + timedelta(seconds=AD_RUB_X2_SEC)
+        msg = "🔥 Бустер ×2 ₽ на все заезды активирован на 5 минут!"
+
+    await s.commit()
+    return {
+        "ok": True,
+        "reward_type": body.reward_type,
+        "message": msg,
+        "user": await user_payload(s, user),
+        "garage": (await garage_payload(s, user)) if body.reward_type == "repair" else None,
     }
 
 

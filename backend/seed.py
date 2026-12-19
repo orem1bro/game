@@ -275,6 +275,8 @@ async def init_db(reset: bool = False) -> None:
                 ("best_offroad_m", "INTEGER DEFAULT 0"),
                 ("xp_boost_x2", "BOOLEAN DEFAULT FALSE"),
                 ("last_wheel_day", "VARCHAR(10)"),
+                ("ads_state", "JSON DEFAULT '{}'"),
+                ("rub_x2_until", "TIMESTAMP"),
             ],
             "offroad_sessions": [
                 ("with_reward", "BOOLEAN DEFAULT TRUE"),

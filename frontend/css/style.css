@@ -918,3 +918,22 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .sr-counter { position: absolute; bottom: 8px; right: 10px; background: rgba(10, 12, 22, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 99px; padding: 3px 9px;
   font-size: 11px; font-weight: 800; color: #cbd5e1; pointer-events: none; }
+
+/* ---------- Adsgram Rewarded кнопки ---------- */
+.ad-sec-title { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.4px; margin: 12px 0 6px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.09); }
+.ad-btns-col { display: flex; flex-direction: column; gap: 7px; }
+.btn.ad-btn { background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(5, 150, 105, 0.18));
+  border: 1px solid rgba(52, 211, 153, 0.55); color: #a7f3d0; margin-top: 6px; }
+.ad-btns-col .btn.ad-btn { margin-top: 0; }
+.btn.ad-btn.gold { background: linear-gradient(135deg, rgba(245, 158, 11, 0.30), rgba(234, 88, 12, 0.20));
+  border-color: rgba(251, 191, 36, 0.6); color: #fef08a; }
+.btn.ad-btn.cryst { background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(37, 99, 235, 0.20));
+  border-color: rgba(56, 189, 248, 0.55); color: #bae6fd; }
+.btn.ad-btn:disabled { opacity: 0.45; cursor: default; }
+.ad-timer-note { text-align: center; font-size: 12px; font-weight: 800; color: #fde047;
+  background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 10px; padding: 6px 10px; }
+.rub-x2-pill { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 99px;
+  font-size: 10px; font-weight: 900; background: rgba(245, 158, 11, 0.24); color: #fde047;
+  border: 1px solid rgba(251, 191, 36, 0.5); }

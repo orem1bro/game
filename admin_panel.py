@@ -159,6 +159,8 @@ def _ensure_schema_once(conn: DBConn):
         ("users", "xp_boost_x2", "BOOLEAN DEFAULT FALSE"),
         ("users", "max_plates", "INTEGER DEFAULT 3"),
         ("users", "last_wheel_day", "VARCHAR(10)"),
+        ("users", "ads_state", "TEXT DEFAULT '{}'"),
+        ("users", "rub_x2_until", "TIMESTAMP"),
         ("cars", "price_crystals", "INTEGER DEFAULT 0"),
     ):
         try:
