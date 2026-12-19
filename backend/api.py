@@ -137,8 +137,9 @@ class OffroadFinishIn(BaseModel):
 
 
 class AdActionIn(BaseModel):
-    reward_type: str  # energy | repair | crystals | coins | rub_x2
+    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive
     car_id: int | None = None
+    session_id: int | None = None
 
 
 AD_REWARDS = {
@@ -147,6 +148,7 @@ AD_REWARDS = {
     "crystals": {"limit": 10, "label": "💎 +2 кристалла"},
     "coins": {"limit": 3, "label": "💰 +5 000 ₽"},
     "rub_x2": {"limit": 3, "label": "🔥 ×2 ₽ за заезды (5 мин)"},
+    "offroad_revive": {"limit": 50, "label": "🏔️ Продолжить бездорожье"},
 }
 AD_RUB_X2_SEC = 300
 
@@ -1925,8 +1927,8 @@ async def adsgram_callback(userid: int | None = None, s: str = "", sess: AsyncSe
 
 
 async def _validate_ad_preconditions(
-    sess: AsyncSession, user: User, reward_type: str, car_id: int | None
-) -> tuple[dict, UserCar | None]:
+    sess: AsyncSession, user: User, reward_type: str, car_id: int | None, session_id: int | None = None
+) -> tuple[dict, UserCar | None, OffroadSession | None]:
     meta = AD_REWARDS.get(reward_type)
     if not meta:
         raise HTTPException(400, "Неизвестный тип награды за рекламу")
@@ -1935,6 +1937,7 @@ async def _validate_ad_preconditions(
     if used >= meta["limit"]:
         raise HTTPException(400, f"Лимит на сегодня исчерпан ({used}/{meta['limit']})! Возвращайся завтра.")
     uc_repair = None
+    off_sess = None
     if reward_type == "energy":
         cur_e, _ = _sync_user_energy(user)
         if cur_e >= MAX_ENERGY:
@@ -1949,12 +1952,22 @@ async def _validate_ad_preconditions(
         t = normalize_tuning(uc_repair.tuning)
         if int(t.get("wear", 0)) <= 0:
             raise HTTPException(400, "Машина полностью исправна!")
-    return st, uc_repair
+    elif reward_type == "offroad_revive":
+        if not session_id:
+            raise HTTPException(400, "Не указана сессия бездорожья")
+        off_sess = await sess.get(OffroadSession, int(session_id))
+        if not off_sess or off_sess.user_id != user.telegram_id:
+            raise HTTPException(404, "Сессия бездорожья не найдена")
+        if off_sess.finished:
+            raise HTTPException(400, "Этот заезд уже завершён")
+        if getattr(off_sess, "revived", False):
+            raise HTTPException(400, "Продолжение за рекламу уже использовано (1 раз за попытку)!")
+    return st, uc_repair, off_sess
 
 
 @router.post("/ads/prepare")
 async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
-    st, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id)
+    st, _, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
     meta = AD_REWARDS[body.reward_type]
     used = int(st["counts"].get(body.reward_type, 0))
     return {
@@ -1968,7 +1981,7 @@ async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), 
 
 @router.post("/ads/claim")
 async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
-    st, uc_repair = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id)
+    st, uc_repair, off_sess = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
     allow_dev_bypass = bool(DEV_MODE and not BOT_TOKEN)
     if st["credits"] < 1 and not allow_dev_bypass:
         raise HTTPException(409, "Ожидаем подтверждение просмотра от Adsgram…")
@@ -2000,6 +2013,9 @@ async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s:
         base_t = cur_until if (cur_until and cur_until > now) else now
         user.rub_x2_until = base_t + timedelta(seconds=AD_RUB_X2_SEC)
         msg = "🔥 Бустер ×2 ₽ на все заезды активирован на 5 минут!"
+    elif body.reward_type == "offroad_revive" and off_sess is not None:
+        off_sess.revived = True
+        msg = "⛽ Полный бак! Продолжаем заезд!"
 
     await s.commit()
     return {

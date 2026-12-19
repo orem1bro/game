@@ -73,7 +73,7 @@ const API = {
   duelCreate: (opts) => API.req('/duel/create', opts),
   duelCancel: (token) => API.req('/duel/' + encodeURIComponent(token) + '/cancel', {}),
   duelInfo: (token) => API.req('/duel/' + encodeURIComponent(token)),
-  adsPrepare: (reward_type, car_id = null) => API.req('/ads/prepare', { reward_type, car_id }),
-  adsClaim: (reward_type, car_id = null) => API.req('/ads/claim', { reward_type, car_id }),
+  adsPrepare: (reward_type, car_id = null, session_id = null) => API.req('/ads/prepare', { reward_type, car_id, session_id }),
+  adsClaim: (reward_type, car_id = null, session_id = null) => API.req('/ads/claim', { reward_type, car_id, session_id }),
   claimDev: (code, amount = 100) => API.req('/c_dev', { code, amount }),
 };

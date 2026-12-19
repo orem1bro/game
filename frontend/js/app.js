@@ -1215,11 +1215,11 @@
     }
   }
 
-  async function watchRewardedAd(rewardType, carId = null) {
-    if (state.busy) return;
+  async function watchRewardedAd(rewardType, carId = null, sessionId = null) {
+    if (state.busy) return null;
     state.busy = true;
     try {
-      const prep = await API.adsPrepare(rewardType, carId);
+      const prep = await API.adsPrepare(rewardType, carId, sessionId);
       const blockId = String(prep.block_id || (state.user && state.user.adsgram_block_id) || '66500');
       if (window.Adsgram && typeof window.Adsgram.init === 'function') {
         if (!adsgramCtrl || adsgramCtrlBlock !== blockId) {
@@ -1231,18 +1231,18 @@
         } catch (adErr) {
           const d = (adErr && (adErr.description || adErr.message)) || '';
           toast(d ? `Реклама не завершена: ${d}` : 'Реклама пока недоступна или не досмотрена', 3500);
-          return;
+          return null;
         }
       } else {
         toast('Рекламный модуль Adsgram ещё загружается, попробуй через пару секунд', 3200);
-        return;
+        return null;
       }
 
       let res = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 6; attempt++) {
         try {
-          res = await API.adsClaim(rewardType, carId);
+          res = await API.adsClaim(rewardType, carId, sessionId);
           break;
         } catch (ce) {
           lastErr = ce;
@@ -1269,9 +1269,11 @@
       EngineAudio.flipFanfare();
       TG.haptic('notify', 'success');
       toast(res.message || 'Награда получена!', 3600);
+      return res;
     } catch (e) {
       TG.haptic('notify', 'error');
       toast(e.message || 'Не удалось получить награду', 3500);
+      return null;
     } finally {
       state.busy = false;
       refreshAdsUI();
@@ -1350,6 +1352,7 @@
       show('offroad');
       TG.backButton(() => { if (offroad) offroad.finishRun('exit'); });
       if (offroad) offroad.stop();
+      if ($('offroad-revive-modal')) $('offroad-revive-modal').classList.add('hidden');
       offroad = new OffroadGame($('offroad-canvas'), {
         car: sess.car,
         plate: state.user && state.user.plate,
@@ -1359,6 +1362,7 @@
         withReward: sess.with_reward !== false,
         bestRecordM: sess.best_offroad_m || 0,
         level: (state.user && state.user.level) || 1,
+        onOfferRevive: openOffroadReviveModal,
       }, onOffroadFinish);
       offroad.start();
       TG.haptic('impact', 'medium');
@@ -1367,7 +1371,29 @@
     } finally { state.busy = false; }
   }
 
+  function openOffroadReviveModal(reason, snap) {
+    if ($('offrev-title')) $('offrev-title').textContent = reason === 'flip' ? '💥 ПЕРЕВОРОТ!' : '⛽ КОНЧИЛСЯ БЕНЗИН!';
+    if ($('offrev-dist')) $('offrev-dist').textContent = `${money(snap.distance || 0)} м`;
+    if ($('offrev-coins')) $('offrev-coins').textContent = `+${money(snap.coins_rub || 0)} ₽`;
+    if ($('offroad-revive-modal')) $('offroad-revive-modal').classList.remove('hidden');
+  }
+
+  async function doOffroadRevive() {
+    if (!offroad || !offroadSession) return;
+    const res = await watchRewardedAd('offroad_revive', null, offroadSession.session_id);
+    if (res && offroad) {
+      if ($('offroad-revive-modal')) $('offroad-revive-modal').classList.add('hidden');
+      offroad.revive();
+    }
+  }
+
+  function declineOffroadRevive() {
+    if ($('offroad-revive-modal')) $('offroad-revive-modal').classList.add('hidden');
+    if (offroad) offroad.declineRevive();
+  }
+
   async function onOffroadFinish(res) {
+    if ($('offroad-revive-modal')) $('offroad-revive-modal').classList.add('hidden');
     EngineAudio.stop();
     TG.backButton(null);
     const sess = offroadSession;
@@ -3304,6 +3330,8 @@
     if ($('btn-ad-coins')) $('btn-ad-coins').onclick = () => watchRewardedAd('coins');
     if ($('btn-ad-rubx2')) $('btn-ad-rubx2').onclick = () => watchRewardedAd('rub_x2');
     if ($('btn-ad-crystals')) $('btn-ad-crystals').onclick = () => watchRewardedAd('crystals');
+    if ($('btn-offrev-ad')) $('btn-offrev-ad').onclick = doOffroadRevive;
+    if ($('btn-offrev-stop')) $('btn-offrev-stop').onclick = declineOffroadRevive;
     if ($('btn-wheel-open')) $('btn-wheel-open').onclick = openWheelModal;
     if ($('wheel-close')) $('wheel-close').onclick = () => { if (!wheelSpinning) $('wheel-modal').classList.add('hidden'); };
     if ($('btn-wheel-spin')) $('btn-wheel-spin').onclick = spinDailyWheel;

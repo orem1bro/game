@@ -177,6 +177,7 @@ class OffroadSession(Base):
     biome: Mapped[str] = mapped_column(String(24), default="forest")
     tuning: Mapped[dict] = mapped_column(JSON, default=dict)
     with_reward: Mapped[bool] = mapped_column(Boolean, default=True)
+    revived: Mapped[bool] = mapped_column(Boolean, default=False)
     finished: Mapped[bool] = mapped_column(Boolean, default=False)
     distance: Mapped[int] = mapped_column(Integer, default=0)
     payout: Mapped[int] = mapped_column(Integer, default=0)

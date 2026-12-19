@@ -18,6 +18,10 @@ class OffroadGame {
       ? Math.max(2, Math.round(rawCoin))
       : (rawCoin < 100 ? Math.round(rawCoin / 5) * 5 : Math.round(rawCoin / 10) * 10);
     this.onFinish = onFinish;
+    this.onOfferRevive = opts.onOfferRevive || null;
+    this.reviveUsed = false;
+    this.paused = false;
+    this.pendingReason = null;
 
     const sp = CarArt.spec(this.car.code);
     this.sp = sp;
@@ -159,6 +163,21 @@ class OffroadGame {
 
   finishRun(reason) {
     if (this.ended) return;
+    if ((reason === 'fuel' || reason === 'flip') && !this.reviveUsed && typeof this.onOfferRevive === 'function') {
+      this.paused = true;
+      this.pendingReason = reason;
+      this.gas = false;
+      this.brake = false;
+      this.running = false;
+      if (this.raf) { cancelAnimationFrame(this.raf); this.raf = null; }
+      if (typeof EngineAudio !== 'undefined') EngineAudio.stop();
+      this.onOfferRevive(reason, {
+        distance: Math.max(0, Math.floor(this.maxDist)),
+        coins_rub: Math.round(this.coinsRub),
+        flips: this.flips,
+      });
+      return;
+    }
     this.ended = true;
     this.stop();
     if (this.onFinish) {
@@ -169,6 +188,41 @@ class OffroadGame {
         reason,
       });
     }
+  }
+
+  revive() {
+    if (this.ended || !this.paused) return;
+    this.reviveUsed = true;
+    this.paused = false;
+    this.pendingReason = null;
+    this.fuel = 100;
+    this.emptyTimer = 0;
+    this.roofTimer = 0;
+    this.vx = 0;
+    this.vy = 0;
+    this.theta = 0;
+    this.omega = 0;
+    this.gas = false;
+    this.brake = false;
+    this.cy = this.surfaceY(this.cx) + this.wheelR + 0.65;
+    this._popup(this.cx, this.cy + 1.5, '⛽ ПОЛНЫЙ БАК! ЕДЕМ!', '#2ee07a');
+    if (typeof EngineAudio !== 'undefined' && EngineAudio.enabled) {
+      EngineAudio.ensure();
+      const cyl = (this.car.power || 80) > 450 ? 8 : ((this.car.weight || 1100) > 2200 ? 6 : 4);
+      EngineAudio.start(cyl);
+    }
+    this.running = true;
+    this.lastT = performance.now();
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  declineRevive() {
+    if (this.ended) return;
+    const r = this.pendingReason || 'fuel';
+    this.reviveUsed = true;
+    this.paused = false;
+    this.pendingReason = null;
+    this.finishRun(r);
   }
 
   resize() {

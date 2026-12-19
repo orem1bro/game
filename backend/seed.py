@@ -280,6 +280,7 @@ async def init_db(reset: bool = False) -> None:
             ],
             "offroad_sessions": [
                 ("with_reward", "BOOLEAN DEFAULT TRUE"),
+                ("revived", "BOOLEAN DEFAULT FALSE"),
             ],
         }
         is_pg = conn.dialect.name == "postgresql"
