@@ -1157,10 +1157,10 @@
   function refreshAdsUI() {
     const u = state.user;
     if (!u) return;
-    const ads = u.ads || { counts: {}, limits: { energy: 3, repair: 15, crystals: 10, coins: 3, rub_x2: 3 } };
+    const ads = u.ads || { counts: {}, limits: { energy: null, repair: 15, crystals: 10, coins: 3, rub_x2: 3 } };
     const cnt = ads.counts || {};
-    const lim = ads.limits || { energy: 3, repair: 15, crystals: 10, coins: 3, rub_x2: 3 };
-    const rem = (k) => Math.max(0, (lim[k] || 0) - (cnt[k] || 0));
+    const lim = ads.limits || { energy: null, repair: 15, crystals: 10, coins: 3, rub_x2: 3 };
+    const rem = (k) => (lim[k] == null ? Infinity : Math.max(0, (lim[k] || 0) - (cnt[k] || 0)));
 
     const x2Sec = getLiveRubX2Sec();
     const x2Pill = $('rub-x2-pill');
@@ -1177,11 +1177,14 @@
     const e = getLiveEnergy();
     const bEn = $('btn-ad-energy');
     if (bEn) {
+      const enLim = lim.energy;
       const r = rem('energy');
       bEn.disabled = r <= 0 || e.cur >= e.max;
       bEn.textContent = r <= 0
-        ? `📺 Лимит энергии на сегодня (0/${lim.energy || 3})`
-        : (e.cur >= e.max ? `⚡ Энергия полная (${r}/${lim.energy || 3})` : `📺 Восстановить 100 ⚡ за рекламу (${r}/${lim.energy || 3})`);
+        ? `📺 Лимит энергии на сегодня (0/${enLim})`
+        : (e.cur >= e.max
+          ? '⚡ Энергия полная (100/100)'
+          : (enLim == null ? '📺 Восстановить 100 ⚡ за рекламу' : `📺 Восстановить 100 ⚡ за рекламу (${r}/${enLim})`));
     }
     const bCo = $('btn-ad-coins');
     if (bCo) {
@@ -1711,15 +1714,57 @@
     TG.haptic('select');
   }
 
-  async function createDuelRoom() {
+  async function createDuelRoom(payWith = 'crystals') {
     if (state.busy) return;
+    const mode = payWith === 'ad' ? 'ad' : 'crystals';
     const car = curCar();
     state.busy = true;
     try {
       if (car && car.owned && car.id !== state.user.selected_car_id) {
         applyGarage(await API.selectCar(car.id));
       }
-      const r = await API.duelCreate(duelSetup);
+      if (mode === 'ad') {
+        const prep = await API.adsPrepare('duel_create');
+        const blockId = String(prep.block_id || (state.user && state.user.adsgram_block_id) || '66500');
+        if (window.Adsgram && typeof window.Adsgram.init === 'function') {
+          if (!adsgramCtrl || adsgramCtrlBlock !== blockId) {
+            adsgramCtrl = window.Adsgram.init({ blockId });
+            adsgramCtrlBlock = blockId;
+          }
+          try {
+            await adsgramCtrl.show();
+          } catch (adErr) {
+            const d = (adErr && (adErr.description || adErr.message)) || '';
+            toast(d ? `Реклама не завершена: ${d}` : 'Реклама пока недоступна или не досмотрена', 3500);
+            return;
+          }
+        } else {
+          toast('Рекламный модуль Adsgram ещё загружается, попробуй через пару секунд', 3200);
+          return;
+        }
+        let r = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          try {
+            r = await API.duelCreate({ ...duelSetup, pay_with: 'ad' });
+            break;
+          } catch (ce) {
+            lastErr = ce;
+            if (/Ожидаем подтверждение|409/.test(ce.message || '') && attempt < 5) {
+              await sleep(750);
+              continue;
+            }
+            throw ce;
+          }
+        }
+        if (!r) throw lastErr || new Error('Не удалось подтвердить просмотр рекламы');
+        if (r.user) { state.user = r.user; renderUser(); }
+        $('duel-setup-modal').classList.add('hidden');
+        TG.haptic('notify', 'success');
+        enterDuelRoom(r.token, r.room, 'host');
+        return;
+      }
+      const r = await API.duelCreate({ ...duelSetup, pay_with: 'crystals' });
       if (r.user) { state.user = r.user; renderUser(); }
       $('duel-setup-modal').classList.add('hidden');
       TG.haptic('notify', 'success');
@@ -1728,6 +1773,7 @@
       toast(e.message, 3500);
     } finally {
       state.busy = false;
+      refreshAdsUI();
     }
   }
 
@@ -1862,7 +1908,8 @@
 
     const isHost = duelState.role === 'host';
     $('dl-share-row').classList.toggle('hidden', !isHost || Boolean(g));
-    $('btn-dl-leave').textContent = isHost ? 'Выйти (+10 💎)' : 'Выйти';
+    const refundCost = Number(r.cost_crystals || 0);
+    $('btn-dl-leave').textContent = (isHost && refundCost > 0) ? `Выйти (+${refundCost} 💎)` : 'Выйти';
     const rBtn = $('btn-dl-ready');
     rBtn.disabled = !g;
     rBtn.textContent = !g ? 'Ждём соперника…' : (duelState.myReady ? '⏳ Отменить готовность' : '✅ ГОТОВ!');
@@ -3416,7 +3463,8 @@
     if ($('btn-res-duel')) $('btn-res-duel').onclick = openDuelSetupModal;
     if ($('btn-duel-profile')) $('btn-duel-profile').onclick = openDuelSetupModal;
     if ($('duel-setup-close')) $('duel-setup-close').onclick = () => $('duel-setup-modal').classList.add('hidden');
-    if ($('btn-dl-create')) $('btn-dl-create').onclick = createDuelRoom;
+    if ($('btn-dl-create')) $('btn-dl-create').onclick = () => createDuelRoom('crystals');
+    if ($('btn-dl-create-ad')) $('btn-dl-create-ad').onclick = () => createDuelRoom('ad');
     if ($('btn-dl-ready')) $('btn-dl-ready').onclick = toggleDuelReady;
     if ($('btn-dl-leave')) $('btn-dl-leave').onclick = leaveDuelRoom;
     if ($('btn-dl-share')) $('btn-dl-share').onclick = () => {

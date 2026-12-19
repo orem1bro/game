@@ -44,6 +44,7 @@ class CreateDuelRoomIn(BaseModel):
     env: str = "city"
     weather: str = "random"   # random | clear | rain | snow
     tod: str = "random"       # random | day | sunset | night
+    pay_with: str = "crystals"  # crystals | ad
 
 
 @dataclass
@@ -243,17 +244,40 @@ class DuelHub:
         return total
 
     async def create_room(
-        self, s: AsyncSession, user: User, distance: int, env: str, weather: str, tod: str
+        self, s: AsyncSession, user: User, distance: int, env: str, weather: str, tod: str, pay_with: str = "crystals"
     ) -> LiveRoom:
+        mode = "ad" if pay_with == "ad" else "crystals"
+        allow_dev_bypass = bool(DEV_MODE and not BOT_TOKEN)
+
+        if mode == "ad":
+            from .api import _norm_ads_state
+            await s.refresh(user)
+            st_check = _norm_ads_state(user)
+            if st_check["credits"] < 1 and not allow_dev_bypass:
+                raise HTTPException(409, "Ожидаем подтверждение просмотра от Adsgram…")
+
         # Авто-возврат за предыдущую незапущенную комнату этого создателя (если была)
         await self.cancel_host_waiting_rooms(user.telegram_id)
         await s.refresh(user)
 
-        if (user.crystals or 0) < DUEL_ROOM_CRYSTALS:
-            raise HTTPException(
-                400,
-                f"Не хватает {DUEL_ROOM_CRYSTALS - (user.crystals or 0)} 💎 (создание дуэли стоит {DUEL_ROOM_CRYSTALS} 💎)",
-            )
+        if mode == "ad":
+            from .api import _norm_ads_state
+            st = _norm_ads_state(user)
+            if st["credits"] < 1 and not allow_dev_bypass:
+                raise HTTPException(409, "Ожидаем подтверждение просмотра от Adsgram…")
+            if st["credits"] >= 1:
+                st["credits"] = max(0, st["credits"] - 1)
+            st["counts"]["duel_create"] = int(st["counts"].get("duel_create", 0)) + 1
+            user.ads_state = dict(st)
+            room_cost = 0
+        else:
+            if (user.crystals or 0) < DUEL_ROOM_CRYSTALS:
+                raise HTTPException(
+                    400,
+                    f"Не хватает {DUEL_ROOM_CRYSTALS - (user.crystals or 0)} 💎 (создание дуэли стоит {DUEL_ROOM_CRYSTALS} 💎)",
+                )
+            user.crystals = (user.crystals or 0) - DUEL_ROOM_CRYSTALS
+            room_cost = DUEL_ROOM_CRYSTALS
 
         host_slot = await _make_slot(s, user)
         dist = distance if distance in VALID_DISTANCES else 402
@@ -264,7 +288,6 @@ class DuelHub:
         t_clean = tod if tod in VALID_TODS else random.choice(VALID_TODS)
 
         token = secrets.token_urlsafe(9).replace("-", "a").replace("_", "b")[:12]
-        user.crystals = (user.crystals or 0) - DUEL_ROOM_CRYSTALS
         db_room = DuelRoom(
             token=token,
             host_id=user.telegram_id,
@@ -272,8 +295,8 @@ class DuelHub:
             env=env_clean,
             weather=w_clean,
             tod=t_clean,
-            cost_crystals=DUEL_ROOM_CRYSTALS,
-            refunded=False,
+            cost_crystals=room_cost,
+            refunded=(room_cost == 0),
             status="waiting",
         )
         s.add(db_room)
@@ -286,7 +309,7 @@ class DuelHub:
             env=env_clean,
             weather=w_clean,
             tod=t_clean,
-            cost_crystals=DUEL_ROOM_CRYSTALS,
+            cost_crystals=room_cost,
             host=host_slot,
         )
         self.rooms[token] = live
@@ -589,7 +612,7 @@ async def api_duel_create(
     s: AsyncSession = Depends(get_session),
 ):
     from .api import user_payload
-    live = await hub.create_room(s, user, body.distance, body.env, body.weather, body.tod)
+    live = await hub.create_room(s, user, body.distance, body.env, body.weather, body.tod, body.pay_with)
     return {
         "ok": True,
         "token": live.token,

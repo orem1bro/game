@@ -137,18 +137,19 @@ class OffroadFinishIn(BaseModel):
 
 
 class AdActionIn(BaseModel):
-    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive
+    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive | duel_create
     car_id: int | None = None
     session_id: int | None = None
 
 
 AD_REWARDS = {
-    "energy": {"limit": 3, "label": "⚡ 100 энергии"},
+    "energy": {"limit": None, "label": "⚡ 100 энергии"},
     "repair": {"limit": 15, "label": "🔧 Ремонт авто"},
     "crystals": {"limit": 10, "label": "💎 +2 кристалла"},
     "coins": {"limit": 3, "label": "💰 +5 000 ₽"},
     "rub_x2": {"limit": 3, "label": "🔥 ×2 ₽ за заезды (5 мин)"},
     "offroad_revive": {"limit": 50, "label": "🏔️ Продолжить бездорожье"},
+    "duel_create": {"limit": None, "label": "⚔️ Онлайн-дуэль 1×1"},
 }
 AD_RUB_X2_SEC = 300
 
@@ -1934,7 +1935,7 @@ async def _validate_ad_preconditions(
         raise HTTPException(400, "Неизвестный тип награды за рекламу")
     st = _norm_ads_state(user)
     used = int(st["counts"].get(reward_type, 0))
-    if used >= meta["limit"]:
+    if meta["limit"] is not None and used >= meta["limit"]:
         raise HTTPException(400, f"Лимит на сегодня исчерпан ({used}/{meta['limit']})! Возвращайся завтра.")
     uc_repair = None
     off_sess = None
@@ -1975,12 +1976,14 @@ async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), 
         "block_id": ADSGRAM_BLOCK_ID,
         "used": used,
         "limit": meta["limit"],
-        "remaining": max(0, meta["limit"] - used),
+        "remaining": None if meta["limit"] is None else max(0, meta["limit"] - used),
     }
 
 
 @router.post("/ads/claim")
 async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    if body.reward_type == "duel_create":
+        raise HTTPException(400, "Создание дуэли за рекламу выполняется через /api/duel/create")
     st, uc_repair, off_sess = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
     allow_dev_bypass = bool(DEV_MODE and not BOT_TOKEN)
     if st["credits"] < 1 and not allow_dev_bypass:

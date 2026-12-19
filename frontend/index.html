@@ -325,7 +325,7 @@
           <button class="btn secondary sm" id="btn-ref-share">📨 Пригласить (+20 💎)</button>
           <button class="btn secondary sm" id="btn-ref-copy">📋 Ссылка</button>
         </div>
-        <button class="btn primary sm full" id="btn-duel-profile">⚔️ Онлайн-дуэль с другом · 10 💎</button>
+        <button class="btn primary sm full" id="btn-duel-profile">⚔️ Вызвать на дуэль</button>
       </div>
 
       <h3 class="section-title">Мои машины</h3>
@@ -516,7 +516,7 @@
       </div>
       <div class="res-pb hidden" id="res-lvlup">⭐ НОВЫЙ УРОВЕНЬ!</div>
       <div class="res-pb hidden" id="res-pb">🔥 Личный рекорд!</div>
-      <button class="btn secondary sm full hidden" id="btn-res-duel">⚔️ Онлайн-дуэль с другом · 10 💎</button>
+      <button class="btn secondary sm full hidden" id="btn-res-duel">⚔️ Вызвать на дуэль</button>
       <div class="actions">
         <button class="btn secondary" id="btn-to-garage">В гараж</button>
         <button class="btn primary" id="btn-again">Ещё заезд</button>
@@ -730,7 +730,7 @@
     <div class="bar"><i id="en-bar" style="width:100%"></i></div>
     <p class="muted-sm"><b>🏔️ Бездорожье</b> стоит <b>20 ⚡</b>, <b>🚓 Погоня от ДПС</b> — <b>30 ⚡</b>. Восстанавливается сама: <b>+1 ⚡ каждые 1.5 мин</b> (обычный Драг энергию не тратит).</p>
     <button class="btn primary sm full" id="btn-energy-refill">⚡ Пополнить до 100 ⚡ · 30 💎</button>
-    <button class="btn ad-btn sm full" id="btn-ad-energy">📺 Восстановить 100 ⚡ за рекламу (3/3)</button>
+    <button class="btn ad-btn sm full" id="btn-ad-energy">📺 Восстановить 100 ⚡ за рекламу</button>
   </div>
 </div>
 
@@ -852,7 +852,7 @@
       <h3>⚔️ Онлайн-дуэль 1×1</h3>
       <button class="modal-close" id="duel-setup-close">✕</button>
     </div>
-    <p class="muted-sm">Заезд в реальном времени по одноразовой ссылке · на интерес (без ставок, износа и кубков). При выходе до старта 10 💎 вернутся.</p>
+    <p class="muted-sm">Заезд в реальном времени по одноразовой ссылке · на интерес (без ставок, износа и кубков). Выбери оплату: за 10 💎 (вернутся при выходе до старта) или бесплатно за рекламу.</p>
     <div class="setup-group">
       <div class="setup-label">Дистанция</div>
       <div class="setup-opts three" id="dl-setup-dist">
@@ -891,7 +891,10 @@
         <button class="setup-opt" data-tod="night"><b>🌙</b><span>Ночь</span></button>
       </div>
     </div>
-    <button class="btn primary full" id="btn-dl-create">⚔️ Создать комнату · 10 💎</button>
+    <div class="ad-btns-col">
+      <button class="btn primary full" id="btn-dl-create">💎 За 10 кристаллов</button>
+      <button class="btn ad-btn full" id="btn-dl-create-ad">📺 За рекламу (бесплатно)</button>
+    </div>
   </div>
 </div>
 
@@ -913,6 +916,6 @@
 <script src="js/race.js?v=37"></script>
 <script src="js/chase.js?v=23"></script>
 <script src="js/offroad.js?v=43"></script>
-<script src="js/app.js?v=47"></script>
+<script src="js/app.js?v=48"></script>
 </body>
 </html>
