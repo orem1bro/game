@@ -67,8 +67,8 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .avatar.sm { width: 36px; height: 36px; font-size: 15px; }
 .avatar.big { width: 64px; height: 64px; font-size: 26px; }
 
-.garage-stage { position: relative; flex: 1 1 0; min-height: 112px; margin: 6px -14px 0; }
-#garage-canvas { width: 100%; height: 100%; display: block; }
+.garage-stage { position: relative; flex: 1 1 0; min-height: 112px; margin: 6px -14px 0; overflow: hidden; }
+#garage-canvas, #showroom-canvas { width: 100%; height: 100%; display: block; }
 .arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 54px; border: none;
   border-radius: 12px; background: #00000066; color: #fff; font-size: 32px; line-height: 1; }
 .arrow.left { left: 8px; } .arrow.right { right: 8px; }
@@ -905,12 +905,15 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .dl-note { text-align: center; font-size: 11px; color: var(--muted); }
 
 /* ---------- Автосалон ---------- */
-.showroom-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#screen-showroom { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+.showroom-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; }
 .showroom-head h2 { font-size: 16px; margin: 0; }
-.showroom-wallets { display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; font-weight: 800; line-height: 1.25; }
+#btn-showroom-back { flex: 0 0 auto; padding: 6px 10px; font-size: 12px; }
+.showroom-wallets { display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; font-weight: 800; line-height: 1.25; flex-shrink: 0; }
 .showroom-wallets .sr-rub { color: var(--accent2); }
 .showroom-wallets .sr-cryst { color: #5ce1ff; }
-.showroom-tabs { margin-top: 6px; margin-bottom: 6px; }
+.showroom-tabs { margin-top: 6px; margin-bottom: 4px; flex-shrink: 0; }
+.showroom-tabs .tune-tab { padding: 8px 4px; font-size: 11.5px; white-space: nowrap; }
 .showroom-stage { position: relative; }
 .sr-counter { position: absolute; bottom: 8px; right: 10px; background: rgba(10, 12, 22, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 99px; padding: 3px 9px;

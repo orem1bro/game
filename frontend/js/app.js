@@ -3367,7 +3367,10 @@
         finishTabSwipe(e.clientX, e.clientY);
       });
     }
-    window.addEventListener('resize', () => requestAnimationFrame(drawGarage));
+    window.addEventListener('resize', () => requestAnimationFrame(() => {
+      if (state.screen === 'showroom') drawShowroom();
+      else drawGarage();
+    }));
 
     const qs = new URLSearchParams(window.location.search);
     const tgStart = (TG.wa && TG.wa.initDataUnsafe && TG.wa.initDataUnsafe.start_param) || '';
