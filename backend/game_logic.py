@@ -265,23 +265,24 @@ def adaptive_bot_run(opp_car: dict, my_car: dict, distance: int = 402, weather: 
             ft, tel = _scale_tel(tel, target / ft)
         return ft, tel
 
-    # 3) Равные машины (0.95..1.03) — крепкий, быстрый призрак
-    if ratio >= 0.95:
-        ft, tel = bot_run(opp_car, rng.uniform(0.58, 0.85), rng, distance=distance,
-                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.85)
+    # 3) Равные или соперник слегка быстрее (0.94..1.03) — честное окно для скилла:
+    # при идеальном старте + зелёных переключениях + нитро игрок может обогнать машину на 3–5% быстрее!
+    if ratio >= 0.94:
+        ft, tel = bot_run(opp_car, rng.uniform(0.54, 0.80), rng, distance=distance,
+                          weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.82)
         if not ft or not tel:
             return ft, tel
-        min_human = opp_bt * rng.uniform(1.004, 1.020)
+        min_human = opp_bt * rng.uniform(1.018, 1.055)
         if ft < min_human:
             ft, tel = _scale_tel(tel, min_human / ft)
         return ft, tel
 
-    # 4) Соперник мощнее (ratio < 0.95) — держит реальный темп своей машины без поддавков!
-    ft, tel = bot_run(opp_car, rng.uniform(0.68, 0.92), rng, distance=distance,
-                      weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.90)
+    # 4) Соперник заметно мощнее (ratio < 0.94 — например, слабая машина в высокой лиге) — едет уверенно без поддавков
+    ft, tel = bot_run(opp_car, rng.uniform(0.65, 0.88), rng, distance=distance,
+                      weather=weather, use_nitro=has_opp_nitro and rng.random() < 0.88)
     if not ft or not tel:
         return ft, tel
-    min_human = opp_bt * rng.uniform(1.003, 1.018)
+    min_human = opp_bt * rng.uniform(1.008, 1.028)
     if ft < min_human:
         ft, tel = _scale_tel(tel, min_human / ft)
     return ft, tel
@@ -931,37 +932,128 @@ def validate_telemetry(car: dict, finish_time: float, telemetry: list,
     return None
 
 
-def streak_trophy_bonus(win_streak: int) -> int:
-    """Бонус кубков 🏆 за серию побед подряд (до +20 🏆)."""
+LEAGUES = [
+    {"id": 1, "name": "Район", "icon": "🏘️", "min_rating": 0, "max_rating": 1999,
+     "target_402": None, "win_base": (25, 35), "streak_cap": 15, "loss_base": None},
+    {"id": 2, "name": "Стрит", "icon": "🛣️", "min_rating": 2000, "max_rating": 3499,
+     "target_402": (12.0, 14.0), "win_base": (25, 35), "streak_cap": 20, "loss_base": 30},
+    {"id": 3, "name": "Профи", "icon": "🔥", "min_rating": 3500, "max_rating": 4999,
+     "target_402": (10.5, 12.5), "win_base": (30, 40), "streak_cap": 20, "loss_base": 45},
+    {"id": 4, "name": "Элита", "icon": "💎", "min_rating": 5000, "max_rating": 6999,
+     "target_402": (9.0, 11.0), "win_base": (30, 45), "streak_cap": 25, "loss_base": 65},
+    {"id": 5, "name": "Легенды", "icon": "👑", "min_rating": 7000, "max_rating": 9999,
+     "target_402": (0.0, 9.5), "win_base": (35, 50), "streak_cap": 25, "loss_base": 90},
+    {"id": 6, "name": "Абсолют", "icon": "⚡", "min_rating": 10000, "max_rating": 999999,
+     "target_402": (0.0, 9.5), "win_base": (35, 55), "streak_cap": 30, "loss_base": 120},
+]
+
+
+def league_for_rating(rating: int) -> dict:
+    r = max(0, int(rating or 0))
+    for lg in reversed(LEAGUES):
+        if r >= lg["min_rating"]:
+            return lg
+    return LEAGUES[0]
+
+
+def rating_floor(rating: int) -> int:
+    """Несгораемый порог кубков: по 1 000 до 3 000 🏆 (не касается сброса до 1 000 при покупке авто за кубки)."""
+    r = max(0, int(rating or 0))
+    if r >= 3000:
+        return 3000
+    if r >= 2000:
+        return 2000
+    if r >= 1000:
+        return 1000
+    return 0
+
+
+def distance_trophy_mult(distance: int) -> float:
+    if distance >= 4000:
+        return 1.30
+    if distance >= 800:
+        return 1.15
+    return 1.0
+
+
+def streak_trophy_bonus(win_streak: int, cap: int = 20) -> int:
+    """Бонус кубков 🏆 за серию побед подряд (лимит зависит от лиги: 15..30 🏆)."""
     if win_streak < 2:
         return 0
     if win_streak <= 5:
-        return (win_streak - 1) * 3      # 2->+3, 3->+6, 4->+9, 5->+12
-    return min(20, 12 + (win_streak - 5) * 2)  # 6->+14, 7->+16, 8->+18, 9+->+20
+        raw = (win_streak - 1) * 3          # 2->3, 3->6, 4->9, 5->12
+    else:
+        raw = 12 + (win_streak - 5) * 3     # 6->15, 7->18, 8->21, 9->24, 10->27, 11+->30
+    return min(cap, raw)
+
+
+def match_difficulty(my_bt: float, opp_bt: float) -> tuple[str, str, float, float]:
+    """Оценка сложности соперника по реальному времени машин (ratio = opp_bt / my_bt).
+    Возвращает (code, label, win_mult, loss_mult)."""
+    ratio = float(opp_bt or 10.0) / max(0.1, float(my_bt or 10.0))
+    if ratio > 1.04:
+        return "easy", "🟢 Лёгкий", 0.65, 1.35
+    if ratio < 0.96:
+        return "hard", "🔴 Опасный", 1.40, 0.65
+    return "even", "🟡 Равный", 1.0, 1.0
+
+
+def match_trophy_stakes(
+    my_rating: int,
+    opp_rating: int,
+    my_bt: float,
+    opp_bt: float,
+    distance: int = 402,
+    next_win_streak: int = 1,
+) -> dict:
+    """Точный расчёт ставок кубков (+ за победу и − за поражение) для экрана VS и save_race."""
+    r = max(0, int(my_rating or 0))
+    lg = league_for_rating(r)
+    diff_code, diff_label, win_m, loss_m = match_difficulty(my_bt, opp_bt)
+
+    # ELO-фактор 0..1 (выше, если рейтинг соперника >= твоего)
+    expected = 1.0 / (1.0 + 10.0 ** ((int(opp_rating or 1000) - r) / 400.0))
+    upset = max(0.0, min(1.0, 1.0 - expected))  # 0.5 при равных рейтингах
+
+    w_lo, w_hi = lg["win_base"]
+    base_win = w_lo + (w_hi - w_lo) * upset
+    dist_m = distance_trophy_mult(distance)
+    streak_b = streak_trophy_bonus(next_win_streak, cap=lg["streak_cap"])
+    win_core = max(10, round(base_win * win_m * dist_m))
+    win_delta = win_core + streak_b
+
+    if lg["loss_base"] is None:
+        # Лига I (до 2 000 🏆): мягкие потери -10..-18
+        base_loss = 10.0 + 8.0 * expected
+    else:
+        base_loss = float(lg["loss_base"])
+    raw_loss = max(6, round(base_loss * loss_m))
+    floor = rating_floor(r)
+    actual_loss = max(0, r - max(floor, r - raw_loss))
+    loss_delta = -actual_loss
+
+    return {
+        "league": {
+            "id": lg["id"],
+            "name": lg["name"],
+            "icon": lg["icon"],
+            "floor": floor,
+        },
+        "difficulty": diff_code,
+        "difficulty_label": diff_label,
+        "win_delta": win_delta,
+        "loss_delta": loss_delta,
+        "raw_loss": -raw_loss,
+        "streak_bonus": streak_b,
+        "dist_mult": dist_m,
+        "floor_capped": actual_loss < raw_loss,
+    }
 
 
 def elo_delta(my_rating: int, opp_rating: int, win: bool, k: int = 32, win_streak: int = 0) -> int:
-    """Расчёт изменения кубков 🏆 с учётом рейтинга соперника и бонуса за винстрик (до +20)."""
-    expected = 1 / (1 + 10 ** ((opp_rating - my_rating) / 400))
-    raw = round(k * ((1.0 if win else 0.0) - expected))
-    if win:
-        # Даже против более слабого по рейтингу соперника минимум +8 🏆, плюс бонус за серию до +20
-        return max(8, raw) + streak_trophy_bonus(win_streak)
-    # Прогрессивный штраф за поражение на высоких кубках
-    if my_rating >= 7000:
-        return -250
-    if my_rating >= 6000:
-        return -200
-    if my_rating >= 5000:
-        return -100
-    if my_rating >= 4000:
-        return -80
-    if my_rating >= 3000:
-        return -60
-    if my_rating >= 2000:
-        return -50
-    # До 2 000 🏆 поражение снимает от -6 до -22 🏆
-    return max(-22, min(-6, raw))
+    """Совместимый расчёт кубков (используется для боссов и фолбэков)."""
+    stakes = match_trophy_stakes(my_rating, opp_rating, 10.0, 10.0, distance=402, next_win_streak=win_streak if win else 0)
+    return stakes["win_delta"] if win else stakes["loss_delta"]
 
 
 CLASS_MULT = {"M": 1.0, "D": 1.0, "C": 1.3, "B": 1.7, "A": 2.1, "S": 2.5, "X": 3.2}

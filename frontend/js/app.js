@@ -27,7 +27,9 @@
   const RARITY_RU = { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: '🔥 ЛЕГЕНДАРНЫЙ' };
   const state = {
     user: null, cars: [], idx: 0, match: null, busy: false, lastGhostId: null,
+    lastMatchId: null, lastLossTrophies: 0, lastTrophySaved: false,
     catalog: null, tuneSub: 'stages', screen: 'garage', raceStarted: false,
+    freeRace: localStorage.getItem('drag_free') === '1',
     env: localStorage.getItem('drag_env') || 'city',
     distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
   };
@@ -145,10 +147,21 @@
   const selectedCar = () => state.cars.find((c) => c.id === state.user.selected_car_id);
 
   function syncSetupUI() {
+    document.querySelectorAll('#setup-mode .setup-opt').forEach((b) =>
+      b.classList.toggle('active', (b.dataset.free === '1') === Boolean(state.freeRace)));
     document.querySelectorAll('#setup-dist .setup-opt').forEach((b) =>
       b.classList.toggle('active', Number(b.dataset.dist) === state.distance));
     document.querySelectorAll('#setup-env .setup-opt').forEach((b) =>
       b.classList.toggle('active', b.dataset.env === state.env));
+    const lb = $('setup-league-banner');
+    if (lb && state.user) {
+      const lg = state.user.league || { id: 1, name: 'Район', icon: '🏘️', floor: 0 };
+      const fl = lg.floor || state.user.rating_floor || 0;
+      const flTxt = fl > 0 ? ` · 🛡️ Порог ${money(fl)} 🏆` : '';
+      lb.textContent = state.freeRace
+        ? `🆓 Свободный заезд · подбор под твою тачку · кубки не меняются`
+        : `${lg.icon} Лига ${lg.id} · ${lg.name} (${money(state.user.rating)} 🏆)${flTxt}`;
+    }
   }
 
   function openCoinsModal() {
@@ -1051,7 +1064,7 @@
     state.raceStarted = false;
     TG.backButton(backToGarage);
     try {
-      const req = { distance: state.distance };
+      const req = { distance: state.distance, free_race: Boolean(state.freeRace) };
       const [m] = await Promise.all([API.findOpponent(req), sleep(900)]);
       state.match = m;
       renderMatch(m);
@@ -1084,8 +1097,30 @@
     if (o.plate) op.append(renderPlateEl(o.plate, true));
 
     const matchEnv = (m.is_boss && m.env) ? m.env : state.env;
-    $('vs-label').textContent = m.is_boss && m.boss ? `👑 БОСС #${m.boss.id}` : (m.is_duel ? '⚔️ ДУЭЛЬ ⚔️' : 'VS');
+    $('vs-label').textContent = m.is_boss && m.boss ? `👑 БОСС #${m.boss.id}` : (m.is_free ? '🆓 СВОБОДНЫЙ' : (m.is_duel ? '⚔️ ДУЭЛЬ ⚔️' : 'VS'));
     $('vs-meta').textContent = `🏁 ${fmtDist(m.distance)} · ${ENV_LABELS[matchEnv] || ''} · ${TOD_LABELS[tod] || ''} · ${WEATHER_LABELS[m.weather] || '☀️ Ясно'}`;
+
+    const stEl = $('vs-stakes');
+    if (stEl) {
+      if (m.is_boss) {
+        stEl.className = 'vs-stakes even';
+        stEl.textContent = '👑 Босс · при поражении кубки не снимаются';
+      } else if (m.is_free) {
+        stEl.className = 'vs-stakes free';
+        stEl.textContent = '🆓 Свободный заезд · кубки не меняются';
+      } else if (m.difficulty_label) {
+        const wTxt = `+${m.preview_win_delta || 0} 🏆`;
+        const lVal = Number(m.preview_loss_delta || 0);
+        const lTxt = lVal < 0 ? `${lVal} 🏆` : '0 🏆 (порог 🛡️)';
+        const lgTxt = m.league ? `${m.league.icon} ${m.league.name} · ` : '';
+        stEl.className = `vs-stakes ${m.difficulty || 'even'}`;
+        stEl.textContent = `${lgTxt}${m.difficulty_label} · ${wTxt} / ${lTxt}`;
+      } else {
+        stEl.className = 'vs-stakes hidden';
+      }
+    }
+    const mb = $('btn-match-back');
+    if (mb) mb.textContent = (m.is_free || m.is_boss) ? 'Назад' : 'Назад (−5 🏆)';
 
     $('match-setup').classList.add('hidden');
     $('match-searching').classList.add('hidden');
@@ -1157,9 +1192,9 @@
   function refreshAdsUI() {
     const u = state.user;
     if (!u) return;
-    const ads = u.ads || { counts: {}, limits: { energy: null, repair: 15, crystals: 10, coins: 3, rub_x2: 3 } };
+    const ads = u.ads || { counts: {}, limits: { energy: null, repair: 15, crystals: 10, coins: 3, rub_x2: 3, trophy_shield: 5 } };
     const cnt = ads.counts || {};
-    const lim = ads.limits || { energy: null, repair: 15, crystals: 10, coins: 3, rub_x2: 3 };
+    const lim = ads.limits || { energy: null, repair: 15, crystals: 10, coins: 3, rub_x2: 3, trophy_shield: 5 };
     const rem = (k) => (lim[k] == null ? Infinity : Math.max(0, (lim[k] || 0) - (cnt[k] || 0)));
 
     const x2Sec = getLiveRubX2Sec();
@@ -1215,6 +1250,21 @@
       const r = rem('repair');
       bRp.disabled = r <= 0;
       bRp.textContent = r <= 0 ? '📺 Лимит ремонтов на сегодня исчерпан' : '📺 Починить бесплатно за рекламу';
+    }
+    const bSh = $('btn-ad-trophy-shield');
+    if (bSh && !bSh.classList.contains('hidden')) {
+      const r = rem('trophy_shield');
+      const limSh = lim.trophy_shield || 5;
+      if (state.lastTrophySaved) {
+        bSh.disabled = true;
+        bSh.textContent = `🛡️ Кубки спасены (+${state.lastLossTrophies} 🏆)`;
+      } else if (r <= 0) {
+        bSh.disabled = true;
+        bSh.textContent = `🛡️ Лимит спасения кубков (0/${limSh})`;
+      } else {
+        bSh.disabled = false;
+        bSh.textContent = `🛡️ Вернуть +${state.lastLossTrophies} 🏆 за рекламу (${r}/${limSh})`;
+      }
     }
   }
 
@@ -1617,9 +1667,11 @@
     title.textContent = !res.finished ? 'СХОД' : (r.win ? (m.is_boss ? '👑 БОСС ПОВЕРЖЕН!' : 'ПОБЕДА!') : 'ПОРАЖЕНИЕ');
     title.className = r.win ? 'win' : 'lose';
     $('res-sub').textContent = r.valid === false && r.error ? `Заезд не засчитан: ${r.error}` :
-      (r.win && r.boss_first_clear ? `Первая победа над боссом! +${r.crystals_gain} 💎 в копилку!` :
-        r.win ? `Ты сделал ${m.opponent.name}!` :
-          (m.is_boss ? `${m.opponent.name} сильнее — прокачай тачку! (кубки не сняты)` : `${m.opponent.name} оказался быстрее`));
+      (r.is_free ? (r.win ? `Свободный заезд — ты сделал ${m.opponent.name}! (без кубков)` : `Свободный заезд — ${m.opponent.name} быстрее (кубки не сняты)`) :
+        (r.win && r.boss_first_clear ? `Первая победа над боссом! +${r.crystals_gain} 💎 в копилку!` :
+          r.win ? `Ты сделал ${m.opponent.name}!` :
+            (m.is_boss ? `${m.opponent.name} сильнее — прокачай тачку! (кубки не сняты)` :
+              (r.floor_protected ? `${m.opponent.name} быстрее · 🛡️ Несгораемый порог ${money(r.rating_floor || 0)} 🏆 защитил кубки!` : `${m.opponent.name} оказался быстрее`))));
     $('res-my-time').textContent = r.finish_time ? r.finish_time.toFixed(3) : '—';
     $('res-opp-name').textContent = m.opponent.name;
     $('res-opp-time').textContent = (r.opponent_time || res.ghostTime).toFixed(3);
@@ -1639,9 +1691,11 @@
     $('btn-again').textContent = m.is_boss ? '👑 К боссам' : 'Ещё заезд';
     const rd = $('res-rating');
     if (r.rating_delta == null) { rd.textContent = '… 🏆'; rd.className = 'reward rating'; }
+    else if (r.is_free) { rd.textContent = '🆓 без 🏆'; rd.className = 'reward rating'; }
     else {
       const sb = r.streak_trophy_bonus > 0 ? ` (🔥+${r.streak_trophy_bonus})` : '';
-      rd.textContent = `${r.rating_delta >= 0 ? '+' : ''}${r.rating_delta} 🏆${sb}`;
+      const fl = r.floor_protected && r.rating_delta === 0 ? ' (🛡️ порог)' : '';
+      rd.textContent = `${r.rating_delta >= 0 ? '+' : ''}${r.rating_delta} 🏆${sb}${fl}`;
       rd.className = 'reward rating ' + (r.rating_delta >= 0 ? 'pos' : 'neg');
     }
     const lu = $('res-lvlup');
@@ -1651,7 +1705,29 @@
     }
     $('res-pb').classList.toggle('hidden', !r.personal_best);
     state.lastGhostId = r.ghost_id || null;
+    state.lastMatchId = r.match_id || (m && m.match_id) || null;
+    state.lastLossTrophies = r.rating_delta < 0 ? Math.abs(r.rating_delta) : 0;
+    state.lastTrophySaved = false;
+    const bSh = $('btn-ad-trophy-shield');
+    if (bSh) {
+      const showShield = Boolean(r.can_save_trophies && state.lastMatchId && state.lastLossTrophies > 0);
+      bSh.classList.toggle('hidden', !showShield);
+      if (showShield) refreshAdsUI();
+    }
     $('btn-res-duel').classList.remove('hidden');
+  }
+
+  async function doTrophyShieldAd() {
+    if (!state.lastMatchId || state.lastTrophySaved || state.lastLossTrophies <= 0) return;
+    const res = await watchRewardedAd('trophy_shield', null, state.lastMatchId);
+    if (!res || !res.ok) return;
+    state.lastTrophySaved = true;
+    const rd = $('res-rating');
+    if (rd) {
+      rd.textContent = `🛡️ Спасено (+${res.saved_trophies || state.lastLossTrophies} 🏆)`;
+      rd.className = 'reward rating pos';
+    }
+    refreshAdsUI();
   }
 
   function shareTelegramLink(url, text) {
@@ -2042,6 +2118,7 @@
         const rd = $('res-rating'); rd.textContent = '0 🏆'; rd.className = 'reward rating';
         if ($('res-lvlup')) $('res-lvlup').classList.add('hidden');
         $('res-pb').classList.add('hidden');
+        if ($('btn-ad-trophy-shield')) $('btn-ad-trophy-shield').classList.add('hidden');
         $('btn-res-duel').classList.add('hidden');
         $('btn-again').textContent = '⚔️ Новая дуэль';
         show('result');
@@ -2089,6 +2166,7 @@
     const rd = $('res-rating'); rd.textContent = '0 🏆'; rd.className = 'reward rating';
     if ($('res-lvlup')) $('res-lvlup').classList.add('hidden');
     $('res-pb').classList.add('hidden');
+    if ($('btn-ad-trophy-shield')) $('btn-ad-trophy-shield').classList.add('hidden');
     $('btn-res-duel').classList.add('hidden');
     $('btn-again').textContent = '⚔️ Новая дуэль';
     TG.haptic('notify', iWon ? 'success' : 'error');
@@ -3273,6 +3351,13 @@
         renderTuning();
       };
     });
+    document.querySelectorAll('#setup-mode .setup-opt').forEach((btn) => {
+      btn.onclick = () => {
+        state.freeRace = btn.dataset.free === '1';
+        localStorage.setItem('drag_free', state.freeRace ? '1' : '0');
+        TG.haptic('select'); syncSetupUI();
+      };
+    });
     document.querySelectorAll('#setup-dist .setup-opt').forEach((btn) => {
       btn.onclick = () => {
         state.distance = Number(btn.dataset.dist);
@@ -3377,6 +3462,7 @@
     if ($('btn-ad-coins')) $('btn-ad-coins').onclick = () => watchRewardedAd('coins');
     if ($('btn-ad-rubx2')) $('btn-ad-rubx2').onclick = () => watchRewardedAd('rub_x2');
     if ($('btn-ad-crystals')) $('btn-ad-crystals').onclick = () => watchRewardedAd('crystals');
+    if ($('btn-ad-trophy-shield')) $('btn-ad-trophy-shield').onclick = doTrophyShieldAd;
     if ($('btn-offrev-ad')) $('btn-offrev-ad').onclick = doOffroadRevive;
     if ($('btn-offrev-stop')) $('btn-offrev-stop').onclick = declineOffroadRevive;
     if ($('btn-wheel-open')) $('btn-wheel-open').onclick = openWheelModal;

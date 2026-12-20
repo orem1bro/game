@@ -21,10 +21,12 @@ from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES,
                          STAGE_CONFLICTS, STAR_PACKS, TRACKS, TUNING_CATALOG, XP_BOOSTER_STARS,
                          PLATE_STORAGE_UPGRADES,
                          adaptive_bot_run, apply_tuning, best_time, boss_run, build_wheel_segments,
-                         car_repair_cost, chase_payout, chase_stars_for_distance, elo_delta,
-                         generate_daily_quests, level_multiplier, level_progress, max_level_xp,
+                         car_repair_cost, chase_payout, chase_stars_for_distance,
+                         distance_trophy_mult, elo_delta,
+                         generate_daily_quests, league_for_rating, level_multiplier, level_progress,
+                         match_trophy_stakes, max_level_xp,
                          normalize_ach, normalize_tuning, offroad_payout, plate_rarity_from_str,
-                         race_reward, race_xp, roll_plate, scaled_tune_price, spin_wheel,
+                         race_reward, race_xp, rating_floor, roll_plate, scaled_tune_price, spin_wheel,
                          streak_multiplier, streak_trophy_bonus, unlock_achievements,
                          update_quests_progress, validate_telemetry)
 from .models import (Car, ChaseSession, DailyQuests, Match, OffroadSession, PlateListing,
@@ -56,6 +58,7 @@ class TuneIn(BaseModel):
 
 class FindOpponentIn(BaseModel):
     distance: int = 402
+    free_race: bool = False
 
 
 class MatchCancelIn(BaseModel):
@@ -137,7 +140,7 @@ class OffroadFinishIn(BaseModel):
 
 
 class AdActionIn(BaseModel):
-    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive | duel_create
+    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive | duel_create | trophy_shield
     car_id: int | None = None
     session_id: int | None = None
 
@@ -150,6 +153,7 @@ AD_REWARDS = {
     "rub_x2": {"limit": 3, "label": "🔥 ×2 ₽ за заезды (5 мин)"},
     "offroad_revive": {"limit": 50, "label": "🏔️ Продолжить бездорожье"},
     "duel_create": {"limit": None, "label": "⚔️ Онлайн-дуэль 1×1"},
+    "trophy_shield": {"limit": 5, "label": "🛡️ Спасти кубки"},
 }
 AD_RUB_X2_SEC = 300
 
@@ -329,6 +333,8 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
     wheel_ready = getattr(u, "last_wheel_day", None) != _today_str()
     ads_st = _norm_ads_state(u)
     rub_x2_sec = _rub_x2_remaining_sec(u)
+    u_lg = league_for_rating(u.rating or 0)
+    u_floor = rating_floor(u.rating or 0)
     return {
         "telegram_id": u.telegram_id, "username": u.username, "first_name": u.first_name,
         "photo_url": u.photo_url, "balance": u.balance, "crystals": u.crystals or 0,
@@ -341,7 +347,9 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
         "xp_boost_x2": bool(getattr(u, "xp_boost_x2", False)),
         "xp_booster_stars": XP_BOOSTER_STARS,
         "wheel_ready": wheel_ready,
-        "rating": u.rating, "selected_car_id": u.selected_car_id,
+        "rating": u.rating, "rating_floor": u_floor,
+        "league": {"id": u_lg["id"], "name": u_lg["name"], "icon": u_lg["icon"], "floor": u_floor},
+        "selected_car_id": u.selected_car_id,
         "races": u.races, "wins": u.wins,
         "win_streak": u.win_streak or 0, "best_streak": u.best_streak or 0,
         "plate": u.plate, "pending_plate": u.pending_plate,
@@ -833,6 +841,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         raise HTTPException(400, "Не выбрана машина")
 
     req_dist = body.distance if (body and body.distance in (402, 800, 4000)) else 402
+    is_free = bool(body and body.free_race)
     track_len = TRACKS.get(req_dist, 402.336)
     weather = _random_weather()
     tod = _random_tod()
@@ -840,6 +849,12 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     my_tuning = normalize_tuning(uc_me.tuning if uc_me else None)
     _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
+    my_bt = best_time(my_car_tuned, distance=req_dist, weather=weather)
+    my_bt_402 = best_time(my_car_tuned, distance=402, weather="clear")
+    my_r = user.rating or 1000
+    lg = league_for_rating(my_r)
+    # До 2 000 🏆 или в Свободном заезде подбираем под темп твоей машины; в Лигах II+ — по темпу лиги!
+    target_402 = None if is_free else lg["target_402"]
 
     def _valid_run(ft, tel) -> bool:
         return bool(ft and tel and len(tel) >= 2 and float(tel[-1][1]) >= track_len - 1.0)
@@ -861,9 +876,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     if real_users:
         match_radius = 600
         min_pool = 4
-        balance_tol = 0.25  # ±25% по времени заезда (чуть быстрее или чуть медленнее)
-        my_r = user.rating or 1000
-        my_bt = best_time(my_car_tuned, distance=req_dist, weather=weather)
+        balance_tol = 0.22  # ±22% по времени в Лиге I / Свободном заезде
 
         close = [u for u in real_users if abs((u.rating or 1000) - my_r) <= match_radius]
         far = [u for u in real_users if abs((u.rating or 1000) - my_r) > match_radius]
@@ -893,15 +906,39 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
                 ct = await apply_tuning_db(s, c_row, tn, cars_map=cars_map)
                 if ct.get("power", 0) < 15:
                     continue  # не выставляем в соперники рофл-свапы с 1-2 л.с.
-                bt = best_time(ct, distance=req_dist, weather=weather)
-                if bt >= 500.0:
-                    continue
-                diff = abs(bt - my_bt)
-                rel = diff / max(0.5, my_bt)
-                if best_entry is None or (diff, bt) < (best_entry["diff"], best_entry["bt"]):
+                if target_402 is None:
+                    bt = best_time(ct, distance=req_dist, weather=weather)
+                    if bt >= 500.0:
+                        continue
+                    diff = abs(bt - my_bt)
+                    rel = diff / max(0.5, my_bt)
+                    score = (diff, bt)
+                    in_band = rel <= balance_tol
+                    err_val = rel
+                else:
+                    t_lo, t_hi = target_402
+                    bt402 = best_time(ct, distance=402, weather="clear")
+                    if bt402 >= 500.0:
+                        continue
+                    if t_lo <= 0.0:
+                        # Лига V / VI (7 000+ 🏆): берём самую быструю тачку соперника!
+                        band_err = max(0.0, bt402 - t_hi)
+                        score = (band_err, bt402)
+                    else:
+                        if t_lo <= bt402 <= t_hi:
+                            band_err = 0.0
+                        elif bt402 < t_lo:
+                            band_err = t_lo - bt402
+                        else:
+                            # Слишком медленная машина штрафуется сильнее, чтобы не подсовывать сток-Копейку в Элиту
+                            band_err = (bt402 - t_hi) * 1.25
+                        score = (band_err, abs(bt402 - my_bt_402), bt402)
+                    in_band = band_err <= 1.25
+                    err_val = band_err
+                if best_entry is None or score < best_entry["score"]:
                     best_entry = {
                         "user": cand, "car": c_row, "tuning": tn,
-                        "ct": ct, "bt": bt, "diff": diff, "rel": rel,
+                        "ct": ct, "score": score, "in_band": in_band, "err": err_val,
                     }
             return best_entry
 
@@ -911,26 +948,26 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
             if ev:
                 eval_pool.append(ev)
 
-        balanced = [e for e in eval_pool if e["rel"] <= balance_tol]
+        matched = [e for e in eval_pool if e["in_band"]]
         eval_rest = []
-        if len(balanced) < min_pool:
+        if len(matched) < min_pool:
             for cand in rest[: max(0, 30 - len(rating_pool))]:
                 ev = await _eval_candidate(cand)
                 if not ev:
                     continue
                 eval_rest.append(ev)
-                if ev["rel"] <= balance_tol:
-                    balanced.append(ev)
-                    if len(balanced) >= min_pool:
+                if ev["in_band"]:
+                    matched.append(ev)
+                    if len(matched) >= min_pool:
                         break
 
-        if len(balanced) >= 2:
-            active_pool = list(balanced)
+        if len(matched) >= 2:
+            active_pool = list(matched)
         else:
-            seen_ids = {e["user"].telegram_id for e in balanced}
+            seen_ids = {e["user"].telegram_id for e in matched}
             extras = [e for e in (eval_pool + eval_rest) if e["user"].telegram_id not in seen_ids]
-            extras.sort(key=lambda e: (e["rel"], e["bt"]))
-            active_pool = list(balanced) + extras[: max(0, min_pool - len(balanced))]
+            extras.sort(key=lambda e: e["score"])
+            active_pool = list(matched) + extras[: max(0, min_pool - len(matched))]
 
         random.shuffle(active_pool)
         if len(active_pool) >= 2:
@@ -946,7 +983,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
 
         active_ids = {e["user"].telegram_id for e in active_pool}
         fallback_entries = [e for e in (eval_pool + eval_rest) if e["user"].telegram_id not in active_ids]
-        fallback_entries.sort(key=lambda e: (e["rel"], e["bt"]))
+        fallback_entries.sort(key=lambda e: e["score"])
 
         for entry in (active_pool + fallback_entries)[:12]:
             ct = entry["ct"]
@@ -1006,9 +1043,32 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         s.add(ghost)
         await s.flush()
 
-    match = Match(user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
-                  distance=req_dist, weather=weather, ghost_id=ghost.id,
-                  opp_finish_time=opp_ft, is_duel=False)
+    opp_bt = best_time(opp_car_tuned, distance=req_dist, weather=weather)
+    if is_free:
+        stakes = {
+            "league": {"id": lg["id"], "name": lg["name"], "icon": lg["icon"], "floor": rating_floor(my_r)},
+            "difficulty": "free",
+            "difficulty_label": "🆓 Свободный заезд",
+            "win_delta": 0,
+            "loss_delta": 0,
+            "streak_bonus": 0,
+            "dist_mult": distance_trophy_mult(req_dist),
+            "floor_capped": False,
+        }
+    else:
+        stakes = match_trophy_stakes(
+            my_r, opp.rating or 1000, my_bt, opp_bt,
+            distance=req_dist, next_win_streak=(user.win_streak or 0) + 1,
+        )
+
+    match = Match(
+        user_id=user.telegram_id, car_id=my_car.id, tuning=my_tuning,
+        distance=req_dist, weather=weather, ghost_id=ghost.id,
+        opp_finish_time=opp_ft, is_duel=False, is_free=is_free,
+        win_delta_preview=int(stakes["win_delta"]),
+        loss_delta_preview=int(stakes["loss_delta"]),
+        streak_bonus_preview=int(stakes["streak_bonus"]),
+    )
     s.add(match)
     await s.commit()
     return {
@@ -1017,6 +1077,13 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         "weather": weather,
         "tod": tod,
         "is_duel": False,
+        "is_free": is_free,
+        "league": stakes["league"],
+        "difficulty": stakes["difficulty"],
+        "difficulty_label": stakes["difficulty_label"],
+        "preview_win_delta": stakes["win_delta"],
+        "preview_loss_delta": stakes["loss_delta"],
+        "streak_bonus_preview": stakes["streak_bonus"],
         "player_car": my_car_tuned,
         "opponent": {
             "name": opp.first_name, "username": opp.username, "photo_url": opp.photo_url,
@@ -1035,10 +1102,18 @@ async def cancel_match(body: MatchCancelIn, user: User = Depends(get_current_use
     if match.finished:
         return {"ok": True, "penalty": False, "user": await user_payload(s, user)}
     match.finished = True
+    if getattr(match, "is_free", False) or match.boss_id:
+        await s.commit()
+        return {"ok": True, "penalty": False, "rating_delta": 0, "user": await user_payload(s, user)}
+    cur_r = user.rating or 0
+    floor = rating_floor(cur_r)
+    new_r = max(floor, cur_r - 5)
+    actual_delta = new_r - cur_r
     user.win_streak = 0
-    user.rating = max(0, (user.rating or 0) - 5)
+    user.rating = new_r
+    match.rating_delta = actual_delta
     await s.commit()
-    return {"ok": True, "penalty": True, "rating_delta": -5, "user": await user_payload(s, user)}
+    return {"ok": True, "penalty": True, "rating_delta": actual_delta, "user": await user_payload(s, user)}
 
 
 @router.post("/save_race")
@@ -1084,11 +1159,13 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
                                .where(RaceGhost.user_id == user.telegram_id,
                                       RaceGhost.car_id == car.id,
                                       RaceGhost.distance == dist))
-    if win and valid:
-        user.win_streak = (user.win_streak or 0) + 1
-        user.best_streak = max(user.best_streak or 0, user.win_streak)
-    else:
-        user.win_streak = 0
+    is_free = bool(getattr(match, "is_free", False))
+    if not is_free:
+        if win and valid:
+            user.win_streak = (user.win_streak or 0) + 1
+            user.best_streak = max(user.best_streak or 0, user.win_streak)
+        else:
+            user.win_streak = 0
 
     old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
     xp_gain = race_xp(win, car.car_class, body.perfect_shifts, dist) if valid else 0
@@ -1098,8 +1175,32 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
     user.level = new_lvl
 
-    st_trophies = streak_trophy_bonus(user.win_streak) if (win and valid) else 0
-    delta = elo_delta(user.rating, opp.rating, bool(win and valid), win_streak=user.win_streak if (win and valid) else 0)
+    cur_r = user.rating or 0
+    floor = rating_floor(cur_r)
+    floor_protected = False
+    if is_free:
+        st_trophies = 0
+        delta = 0
+    elif getattr(match, "win_delta_preview", 0) > 0 or getattr(match, "loss_delta_preview", 0) < 0:
+        if win and valid:
+            st_trophies = int(getattr(match, "streak_bonus_preview", 0) or 0)
+            delta = int(match.win_delta_preview)
+        else:
+            st_trophies = 0
+            raw_loss = int(match.loss_delta_preview)
+            clamped = max(floor, cur_r + raw_loss) - cur_r
+            floor_protected = clamped > raw_loss
+            delta = clamped
+    else:
+        st_trophies = streak_trophy_bonus(user.win_streak) if (win and valid) else 0
+        raw_d = elo_delta(cur_r, opp.rating, bool(win and valid), win_streak=user.win_streak if (win and valid) else 0)
+        if raw_d < 0:
+            clamped = max(floor, cur_r + raw_d) - cur_r
+            floor_protected = clamped > raw_d
+            delta = clamped
+        else:
+            delta = raw_d
+
     reward = race_reward(win, car.car_class, my_time or 999, opp_time_target,
                          win_streak=user.win_streak, distance=dist, level=new_lvl,
                          coin_bonus=cd.get("coin_bonus", 0.0)) if valid else 0
@@ -1127,7 +1228,12 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
                 reward += int(boss.get("reward_money", 0))
                 boss_first_clear = True
 
-    user.rating = max(0, user.rating + delta)
+    if delta < 0:
+        user.rating = max(floor, cur_r + delta)
+        delta = user.rating - cur_r
+    else:
+        user.rating = max(0, cur_r + delta)
+    match.rating_delta = int(delta)
     user.balance += reward
     user.races += 1
     user.wins += int(win)
@@ -1186,9 +1292,14 @@ async def save_race(body: SaveRaceIn, user: User = Depends(get_current_user), s:
     await s.commit()
 
     return {
+        "match_id": match.id,
         "win": win, "valid": valid, "error": error,
         "finish_time": my_time, "opponent_time": opp_time_target,
         "reward": reward, "rating_delta": delta, "streak_trophy_bonus": st_trophies,
+        "is_free": is_free,
+        "floor_protected": floor_protected,
+        "rating_floor": rating_floor(user.rating or 0),
+        "can_save_trophies": bool(not is_free and not is_boss and delta < 0 and not getattr(match, "trophy_saved", False)),
         "crystals_gain": crystals_gain, "is_boss": is_boss,
         "boss_first_clear": boss_first_clear, "boss_name": boss_name,
         "new_achievements": new_achievements,
@@ -1967,7 +2078,7 @@ async def adsgram_callback(userid: int | None = None, s: str = "", sess: AsyncSe
 
 async def _validate_ad_preconditions(
     sess: AsyncSession, user: User, reward_type: str, car_id: int | None, session_id: int | None = None
-) -> tuple[dict, UserCar | None, OffroadSession | None]:
+) -> tuple[dict, UserCar | None, OffroadSession | None, Match | None]:
     meta = AD_REWARDS.get(reward_type)
     if not meta:
         raise HTTPException(400, "Неизвестный тип награды за рекламу")
@@ -1977,6 +2088,7 @@ async def _validate_ad_preconditions(
         raise HTTPException(400, f"Лимит на сегодня исчерпан ({used}/{meta['limit']})! Возвращайся завтра.")
     uc_repair = None
     off_sess = None
+    shield_match = None
     if reward_type == "energy":
         cur_e, _ = _sync_user_energy(user)
         if cur_e >= MAX_ENERGY:
@@ -2001,12 +2113,26 @@ async def _validate_ad_preconditions(
             raise HTTPException(400, "Этот заезд уже завершён")
         if getattr(off_sess, "revived", False):
             raise HTTPException(400, "Продолжение за рекламу уже использовано (1 раз за попытку)!")
-    return st, uc_repair, off_sess
+    elif reward_type == "trophy_shield":
+        if not session_id:
+            raise HTTPException(400, "Не указан заезд для спасения кубков")
+        shield_match = await sess.get(Match, int(session_id))
+        if not shield_match or shield_match.user_id != user.telegram_id:
+            raise HTTPException(404, "Заезд не найден")
+        if not shield_match.finished:
+            raise HTTPException(400, "Заезд ещё не завершён")
+        if getattr(shield_match, "is_free", False) or shield_match.boss_id:
+            raise HTTPException(400, "В этом заезде кубки не снимались")
+        if int(getattr(shield_match, "rating_delta", 0) or 0) >= 0:
+            raise HTTPException(400, "В этом заезде кубки не потеряны")
+        if getattr(shield_match, "trophy_saved", False):
+            raise HTTPException(400, "Кубки за этот заезд уже спасены!")
+    return st, uc_repair, off_sess, shield_match
 
 
 @router.post("/ads/prepare")
 async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
-    st, _, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
+    st, _, _, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
     meta = AD_REWARDS[body.reward_type]
     used = int(st["counts"].get(body.reward_type, 0))
     return {
@@ -2022,7 +2148,7 @@ async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), 
 async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
     if body.reward_type == "duel_create":
         raise HTTPException(400, "Создание дуэли за рекламу выполняется через /api/duel/create")
-    st, uc_repair, off_sess = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
+    st, uc_repair, off_sess, shield_match = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
     allow_dev_bypass = bool(DEV_MODE and not BOT_TOKEN)
     if st["credits"] < 1 and not allow_dev_bypass:
         raise HTTPException(409, "Ожидаем подтверждение просмотра от Adsgram…")
@@ -2034,6 +2160,7 @@ async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s:
     user.ads_state = dict(st)
 
     msg = "Награда начислена!"
+    saved_trophies = 0
     if body.reward_type == "energy":
         user.energy = MAX_ENERGY
         user.energy_updated_at = now
@@ -2057,12 +2184,18 @@ async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s:
     elif body.reward_type == "offroad_revive" and off_sess is not None:
         off_sess.revived = True
         msg = "⛽ Полный бак! Продолжаем заезд!"
+    elif body.reward_type == "trophy_shield" and shield_match is not None:
+        saved_trophies = abs(int(getattr(shield_match, "rating_delta", 0) or 0))
+        user.rating = (user.rating or 0) + saved_trophies
+        shield_match.trophy_saved = True
+        msg = f"🛡️ Кубки спасены! Возвращено +{saved_trophies} 🏆!"
 
     await s.commit()
     return {
         "ok": True,
         "reward_type": body.reward_type,
         "message": msg,
+        "saved_trophies": saved_trophies,
         "user": await user_payload(s, user),
         "garage": (await garage_payload(s, user)) if body.reward_type == "repair" else None,
     }

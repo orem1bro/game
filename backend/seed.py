@@ -255,6 +255,12 @@ async def init_db(reset: bool = False) -> None:
                 ("opp_finish_time", "FLOAT"),
                 ("boss_id", "INTEGER"),
                 ("is_duel", "BOOLEAN DEFAULT FALSE"),
+                ("is_free", "BOOLEAN DEFAULT FALSE"),
+                ("win_delta_preview", "INTEGER DEFAULT 0"),
+                ("loss_delta_preview", "INTEGER DEFAULT 0"),
+                ("streak_bonus_preview", "INTEGER DEFAULT 0"),
+                ("rating_delta", "INTEGER DEFAULT 0"),
+                ("trophy_saved", "BOOLEAN DEFAULT FALSE"),
             ],
             "users": [
                 ("crystals", "INTEGER DEFAULT 0"),
