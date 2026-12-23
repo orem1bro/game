@@ -644,7 +644,11 @@ async def buy_car(body: CarIn, user: User = Depends(get_current_user), s: AsyncS
             raise HTTPException(400, f"Не хватает {car.price - user.balance} ₽")
         user.balance -= car.price
     user.selected_car_id = car.id
-    s.add(UserCar(user_id=user.telegram_id, car_id=car.id))
+    s.add(UserCar(
+        user_id=user.telegram_id,
+        car_id=car.id,
+        tuning={"color": "#e8ecf2", "owned": {"color": ["#e8ecf2"]}},
+    ))
     await s.commit()
     return await garage_payload(s, user)
 

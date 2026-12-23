@@ -72,7 +72,11 @@ async def upsert_user(session: AsyncSession, tg_user: dict) -> User:
         session.add(user)
         await session.flush()
         if starter:
-            session.add(UserCar(user_id=user.telegram_id, car_id=starter.id))
+            session.add(UserCar(
+                user_id=user.telegram_id,
+                car_id=starter.id,
+                tuning={"color": "#e8ecf2", "owned": {"color": ["#e8ecf2"]}},
+            ))
         await session.commit()
     else:
         changed = False

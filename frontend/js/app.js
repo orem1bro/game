@@ -413,7 +413,7 @@
     ctx.save();
     if (!car.owned && !forceWhite) ctx.filter = 'brightness(0.55) saturate(0.6)';
     const drawOpts = forceWhite
-      ? { tuning: { ...(car.tuning || {}), color: '#eef2f7', admin_paint: 'none' }, color: '#eef2f7', lights, time: performance.now() / 1000 }
+      ? { tuning: { ...(car.tuning || {}), color: '#e8ecf2', admin_paint: 'none' }, color: '#e8ecf2', lights, time: performance.now() / 1000 }
       : { tuning: car.tuning, lights, time: performance.now() / 1000 };
     drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.86, drawOpts);
     ctx.restore();
