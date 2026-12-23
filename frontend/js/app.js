@@ -367,57 +367,57 @@
     drawGarage();
   }
 
+  const garageBg = new Image();
+  garageBg.onload = () => {
+    if (state.screen === 'garage') drawGarage();
+    else if (state.screen === 'tuning') drawTunePreview();
+    else if (state.screen === 'showroom') drawShowroom();
+  };
+  garageBg.src = 'img/garage_bg.webp';
+
   function drawStageCanvas(cv, car, showLock, forceWhite = false) {
     if (!cv || !cv.offsetParent) return;
     const { ctx, w, h } = fitCanvas(cv);
-    const tod = 'sunset';
-    const lights = 0.65;
+    const lights = 0.48;
 
-    // фон в стиле выбранного времени суток
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    if (tod === 'sunset') {
-      g.addColorStop(0, '#2a1154'); g.addColorStop(0.42, '#8b2f8e');
-      g.addColorStop(0.7, '#e26296'); g.addColorStop(0.7, '#2d2138'); g.addColorStop(1, '#191322');
-    } else if (tod === 'night') {
-      g.addColorStop(0, '#070b1a'); g.addColorStop(0.7, '#141d38');
-      g.addColorStop(0.7, '#1d202b'); g.addColorStop(1, '#0e1017');
-    } else {
-      g.addColorStop(0, '#2b2f3a'); g.addColorStop(0.7, '#1c1f27');
-      g.addColorStop(0.7, '#3a3d44'); g.addColorStop(1, '#25272c');
-    }
-    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    // Фон гаража (с точной привязкой стыка задней стены и пола к положению машины)
+    if (garageBg.complete && garageBg.naturalWidth > 0) {
+      const iw = garageBg.naturalWidth, ih = garageBg.naturalHeight;
+      const sc = Math.max(w / iw, h / ih);
+      const dw = iw * sc, dh = ih * sc;
+      const dx = (w - dw) * 0.5;
+      const targetWallY = h < 200 ? 0.64 : 0.66;
+      let dy = h * targetWallY - dh * 0.478;
+      dy = Math.max(h - dh, Math.min(0, dy));
+      ctx.drawImage(garageBg, dx, dy, dw, dh);
 
-    if (tod === 'day') {
-      ctx.fillStyle = 'rgba(255,255,255,0.04)';
-      for (let y = 8; y < h * 0.7; y += 18) for (let x = (y / 18) % 2 ? 0 : 20; x < w; x += 40) ctx.fillRect(x, y, 36, 14);
-      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(w * 0.12, h * 0.08, w * 0.76, h * 0.62);
-      ctx.fillStyle = 'rgba(255,255,255,0.05)';
-      for (let y = h * 0.08; y < h * 0.7; y += 8) ctx.fillRect(w * 0.12, y, w * 0.76, 2);
-      const lg = ctx.createRadialGradient(w / 2, 0, 10, w / 2, h * 0.5, h * 0.8);
-      lg.addColorStop(0, 'rgba(255,240,200,0.35)'); lg.addColorStop(1, 'rgba(255,240,200,0)');
-      ctx.fillStyle = lg; ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#ffeebb'; ctx.fillRect(w / 2 - 30, 0, 60, 5);
-    } else if (tod === 'sunset') {
-      const sg = ctx.createRadialGradient(w * 0.72, h * 0.52, 6, w * 0.72, h * 0.52, h * 0.55);
-      sg.addColorStop(0, 'rgba(255,210,145,0.85)'); sg.addColorStop(0.45, 'rgba(255,105,165,0.35)'); sg.addColorStop(1, 'rgba(120,40,140,0)');
-      ctx.fillStyle = sg; ctx.fillRect(0, 0, w, h * 0.7);
+      // Мягкая верхняя и нижняя виньетка для плавного перехода в интерфейс
+      const topG = ctx.createLinearGradient(0, 0, 0, Math.min(34, h * 0.14));
+      topG.addColorStop(0, 'rgba(15, 16, 26, 0.52)');
+      topG.addColorStop(1, 'rgba(15, 16, 26, 0)');
+      ctx.fillStyle = topG;
+      ctx.fillRect(0, 0, w, Math.min(34, h * 0.14));
+
+      const botY = h * 0.80;
+      const botG = ctx.createLinearGradient(0, botY, 0, h);
+      botG.addColorStop(0, 'rgba(15, 16, 26, 0)');
+      botG.addColorStop(0.75, 'rgba(15, 16, 26, 0.62)');
+      botG.addColorStop(1, 'rgba(15, 16, 26, 0.94)');
+      ctx.fillStyle = botG;
+      ctx.fillRect(0, botY, w, h - botY);
     } else {
-      ctx.fillStyle = 'rgba(255,255,240,0.75)';
-      for (let i = 0; i < 24; i++) {
-        const sx = ((i * 73) % 97) / 97 * w, sy = ((i * 41) % 61) / 61 * h * 0.55;
-        ctx.fillRect(sx, sy, 2, 2);
-      }
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#1e212b'); g.addColorStop(0.66, '#262934');
+      g.addColorStop(0.66, '#363840'); g.addColorStop(1, '#141620');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
     }
-    // разметка пола
-    ctx.fillStyle = tod === 'night' ? 'rgba(255,200,0,0.28)' : 'rgba(255,200,0,0.5)';
-    ctx.fillRect(0, h * 0.9, w, 4);
     if (!car) return;
     ctx.save();
     if (!car.owned && !forceWhite) ctx.filter = 'brightness(0.55) saturate(0.6)';
     const drawOpts = forceWhite
       ? { tuning: { ...(car.tuning || {}), color: '#e8ecf2', admin_paint: 'none' }, color: '#e8ecf2', lights, time: performance.now() / 1000 }
       : { tuning: car.tuning, lights, time: performance.now() / 1000 };
-    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.86, drawOpts);
+    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.85, drawOpts);
     ctx.restore();
     if (showLock && !car.owned) {
       let lockTxt, lockCol;
