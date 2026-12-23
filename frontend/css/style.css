@@ -355,6 +355,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .setup-opt b { font-size: 17px; }
 .setup-opt span { font-size: 11px; color: var(--muted); }
 .setup-opt.active { border-color: var(--accent); background: #2d1e24; box-shadow: 0 0 16px #ff4d2e33; }
+.setup-opt:disabled { opacity: .40; filter: grayscale(1); background: #1d1e29; border-color: #2a2b38; color: #7e8296; cursor: not-allowed; pointer-events: none; box-shadow: none; }
 .setup-note { text-align: center; font-size: 12px; color: var(--teal); }
 
 .modal { position: fixed; inset: 0; z-index: 60; background: #000000aa; backdrop-filter: blur(4px);

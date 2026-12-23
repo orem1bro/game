@@ -25,12 +25,14 @@
   };
   const WEATHER_LABELS = { clear: '☀️ Ясно', rain: '🌧️ Дождь (−8% зацеп)', snow: '❄️ Снег (−15% зацеп)' };
   const RARITY_RU = { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: '🔥 ЛЕГЕНДАРНЫЙ' };
+  const ACTIVE_ENVS = new Set(['city', 'industrial']);
+  const savedEnv = localStorage.getItem('drag_env') || 'city';
   const state = {
     user: null, cars: [], idx: 0, match: null, busy: false, lastGhostId: null,
     lastMatchId: null, lastLossTrophies: 0, lastTrophySaved: false,
     catalog: null, tuneSub: 'stages', screen: 'garage', raceStarted: false,
     freeRace: localStorage.getItem('drag_free') === '1',
-    env: localStorage.getItem('drag_env') || 'city',
+    env: ACTIVE_ENVS.has(savedEnv) ? savedEnv : 'city',
     distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
     previewColor: null,
   };
@@ -3526,6 +3528,7 @@
     });
     document.querySelectorAll('#setup-env .setup-opt').forEach((btn) => {
       btn.onclick = () => {
+        if (btn.disabled || !ACTIVE_ENVS.has(btn.dataset.env)) return;
         state.env = btn.dataset.env;
         localStorage.setItem('drag_env', state.env);
         TG.haptic('select'); syncSetupUI();
@@ -3745,6 +3748,7 @@
     });
     document.querySelectorAll('#dl-setup-env .setup-opt').forEach((btn) => {
       btn.onclick = () => {
+        if (btn.disabled || !ACTIVE_ENVS.has(btn.dataset.env)) return;
         duelSetup.env = btn.dataset.env;
         document.querySelectorAll('#dl-setup-env .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
         TG.haptic('select');
