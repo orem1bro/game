@@ -5,7 +5,24 @@
 ВАЖНО: при изменении physics.js синхронизируйте этот файл."""
 import math
 import random
+import re
 from functools import lru_cache
+
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def is_valid_hex_color(v: str | None) -> bool:
+    return bool(isinstance(v, str) and HEX_COLOR_RE.match(v.strip()))
+
+
+PROMO_CODES = {
+    "START": {
+        "coins": 500_000,
+        "crystals": 30,
+        "energy": 0,
+        "label": "Стартовый бонус",
+    },
+}
 
 G = 9.81
 RHO = 1.225
@@ -686,7 +703,10 @@ def normalize_tuning(t: dict | None) -> dict:
     for k, meta in TUNING_CATALOG["options"].items():
         valid = {it["id"] for it in meta["items"]}
         v = t.get(k)
-        res[k] = v if v in valid else DEFAULT_TUNING[k]
+        if k == "color" and isinstance(v, str) and is_valid_hex_color(v):
+            res[k] = v.strip().lower()
+        else:
+            res[k] = v if v in valid else DEFAULT_TUNING[k]
     for k, meta in ADMIN_EXCLUSIVE_OPTIONS.items():
         valid = {it["id"] for it in meta["items"]}
         v = t.get(k)

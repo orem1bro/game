@@ -17,14 +17,14 @@ from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
                          BOSSES_BY_ID, CHASE_BET_PCT, CHASE_ENERGY_COST, CHASE_MAX_BET,
                          ENERGY_REFILL_CRYSTALS, ENERGY_REGEN_SEC, MAX_CAR_WEAR, MAX_ENERGY,
-                         OFFROAD_BIOMES, OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, REPAIR_CRYSTALS,
-                         STAGE_CONFLICTS, STAR_PACKS, TRACKS, TUNING_CATALOG, XP_BOOSTER_STARS,
-                         PLATE_STORAGE_UPGRADES,
+                         OFFROAD_BIOMES, OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, PROMO_CODES,
+                         REPAIR_CRYSTALS, STAGE_CONFLICTS, STAR_PACKS, TRACKS, TUNING_CATALOG,
+                         XP_BOOSTER_STARS, PLATE_STORAGE_UPGRADES,
                          adaptive_bot_run, apply_tuning, best_time, boss_run, build_wheel_segments,
                          car_repair_cost, chase_payout, chase_stars_for_distance,
                          distance_trophy_mult, elo_delta,
-                         generate_daily_quests, league_for_rating, level_multiplier, level_progress,
-                         match_trophy_stakes, max_level_xp,
+                         generate_daily_quests, is_valid_hex_color, league_for_rating,
+                         level_multiplier, level_progress, match_trophy_stakes, max_level_xp,
                          normalize_ach, normalize_tuning, offroad_payout, plate_rarity_from_str,
                          race_reward, race_xp, rating_floor, roll_plate, scaled_tune_price, spin_wheel,
                          streak_multiplier, streak_trophy_bonus, unlock_achievements,
@@ -140,9 +140,14 @@ class OffroadFinishIn(BaseModel):
 
 
 class AdActionIn(BaseModel):
-    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive | duel_create | trophy_shield
+    reward_type: str  # energy | repair | crystals | coins | rub_x2 | offroad_revive | duel_create | trophy_shield | custom_paint
     car_id: int | None = None
     session_id: int | None = None
+    value: str | None = None
+
+
+class PromoIn(BaseModel):
+    code: str = Field(..., min_length=1, max_length=32)
 
 
 AD_REWARDS = {
@@ -154,6 +159,7 @@ AD_REWARDS = {
     "offroad_revive": {"limit": 50, "label": "🏔️ Продолжить бездорожье"},
     "duel_create": {"limit": None, "label": "⚔️ Онлайн-дуэль 1×1"},
     "trophy_shield": {"limit": 5, "label": "🛡️ Спасти кубки"},
+    "custom_paint": {"limit": None, "label": "🎨 Свой цвет из палитры"},
 }
 AD_RUB_X2_SEC = 300
 
@@ -369,6 +375,7 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
             "limits": {k: v["limit"] for k, v in AD_REWARDS.items()},
         },
         "rub_x2_sec": rub_x2_sec,
+        "used_promos": list(getattr(u, "used_promos", None) or []),
         "bot_username": BOT_USERNAME,
         "is_admin": u.telegram_id in ADMIN_TELEGRAM_IDS,
         "plate_box_price": PLATE_BOX_PRICE,
@@ -742,27 +749,36 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
                 t["suspension"] = "stock"
     elif part in TUNING_CATALOG["options"]:
         meta = TUNING_CATALOG["options"][part]
+        owned_list = list(t["owned"].get(part, []))
         item = next((it for it in meta["items"] if it["id"] == body.value), None)
         if not item:
-            raise HTTPException(400, "Неизвестная опция тюнинга")
-        owned_list = list(t["owned"].get(part, []))
-        is_cryst = meta.get("currency") == "crystals"
-        price = int(item["price"]) if is_cryst else scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "", car_cryst)
-        already = price == 0 or item["id"] in owned_list
-        if not already:
-            if is_cryst:
-                if (user.crystals or 0) < price:
-                    raise HTTPException(400, f"Не хватает {price - (user.crystals or 0)} 💎")
-                user.crystals = (user.crystals or 0) - price
+            if part == "color":
+                norm_val = str(body.value or "").strip().lower()
+                owned_lower = {str(x).lower() for x in owned_list}
+                if is_valid_hex_color(norm_val) and norm_val in owned_lower:
+                    t[part] = norm_val
+                else:
+                    raise HTTPException(400, "Сначала открой этот цвет через палитру за рекламу")
             else:
-                if user.balance < price:
-                    raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
-                user.balance -= price
-            owned_list.append(item["id"])
-            t["owned"] = {**t["owned"], part: owned_list}
-        t[part] = item["id"]
-        if part == "suspension" and item["id"] in ("low1", "low2"):
-            t["off_susp"] = 0
+                raise HTTPException(400, "Неизвестная опция тюнинга")
+        else:
+            is_cryst = meta.get("currency") == "crystals"
+            price = int(item["price"]) if is_cryst else scaled_tune_price(item["price"], car_price, car_min_rating, car.code if car else "", car_cryst)
+            already = price == 0 or item["id"] in owned_list
+            if not already:
+                if is_cryst:
+                    if (user.crystals or 0) < price:
+                        raise HTTPException(400, f"Не хватает {price - (user.crystals or 0)} 💎")
+                    user.crystals = (user.crystals or 0) - price
+                else:
+                    if user.balance < price:
+                        raise HTTPException(400, f"Не хватает {price - user.balance} ₽")
+                    user.balance -= price
+                owned_list.append(item["id"])
+                t["owned"] = {**t["owned"], part: owned_list}
+            t[part] = item["id"]
+            if part == "suspension" and item["id"] in ("low1", "low2"):
+                t["off_susp"] = 0
     elif part == "tire_psi":
         try:
             v = round(max(1.2, min(3.2, float(body.value))), 2)
@@ -2078,7 +2094,8 @@ async def adsgram_callback(userid: int | None = None, s: str = "", sess: AsyncSe
 
 
 async def _validate_ad_preconditions(
-    sess: AsyncSession, user: User, reward_type: str, car_id: int | None, session_id: int | None = None
+    sess: AsyncSession, user: User, reward_type: str, car_id: int | None,
+    session_id: int | None = None, value: str | None = None,
 ) -> tuple[dict, UserCar | None, OffroadSession | None, Match | None]:
     meta = AD_REWARDS.get(reward_type)
     if not meta:
@@ -2104,6 +2121,15 @@ async def _validate_ad_preconditions(
         t = normalize_tuning(uc_repair.tuning)
         if int(t.get("wear", 0)) <= 0:
             raise HTTPException(400, "Машина полностью исправна!")
+    elif reward_type == "custom_paint":
+        cid = car_id or user.selected_car_id
+        if not cid:
+            raise HTTPException(400, "Не выбрана машина для покраски")
+        uc_repair = await sess.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == cid))
+        if not uc_repair:
+            raise HTTPException(404, "Машина не найдена в гараже")
+        if not is_valid_hex_color(value):
+            raise HTTPException(400, "Выбери корректный цвет из палитры")
     elif reward_type == "offroad_revive":
         if not session_id:
             raise HTTPException(400, "Не указана сессия бездорожья")
@@ -2133,7 +2159,7 @@ async def _validate_ad_preconditions(
 
 @router.post("/ads/prepare")
 async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
-    st, _, _, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
+    st, _, _, _ = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id, body.value)
     meta = AD_REWARDS[body.reward_type]
     used = int(st["counts"].get(body.reward_type, 0))
     return {
@@ -2149,7 +2175,9 @@ async def ads_prepare(body: AdActionIn, user: User = Depends(get_current_user), 
 async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
     if body.reward_type == "duel_create":
         raise HTTPException(400, "Создание дуэли за рекламу выполняется через /api/duel/create")
-    st, uc_repair, off_sess, shield_match = await _validate_ad_preconditions(s, user, body.reward_type, body.car_id, body.session_id)
+    st, uc_repair, off_sess, shield_match = await _validate_ad_preconditions(
+        s, user, body.reward_type, body.car_id, body.session_id, body.value
+    )
     allow_dev_bypass = bool(DEV_MODE and not BOT_TOKEN)
     if st["credits"] < 1 and not allow_dev_bypass:
         raise HTTPException(409, "Ожидаем подтверждение просмотра от Adsgram…")
@@ -2171,6 +2199,16 @@ async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s:
         t["wear"] = 0
         uc_repair.tuning = dict(t)
         msg = "🔧 Автомобиль полностью отремонтирован (15/15)!"
+    elif body.reward_type == "custom_paint" and uc_repair is not None:
+        hex_val = (body.value or "").strip().lower()
+        t = normalize_tuning(uc_repair.tuning)
+        t["color"] = hex_val
+        owned_colors = list(t["owned"].get("color") or [])
+        if hex_val not in [str(x).lower() for x in owned_colors]:
+            owned_colors.append(hex_val)
+        t["owned"] = {**t["owned"], "color": owned_colors}
+        uc_repair.tuning = dict(t)
+        msg = f"🎨 Новый цвет {hex_val.upper()} нанесён на авто!"
     elif body.reward_type == "crystals":
         user.crystals = (user.crystals or 0) + 2
         msg = "💎 Начислено +2 кристалла за просмотр!"
@@ -2198,7 +2236,42 @@ async def ads_claim(body: AdActionIn, user: User = Depends(get_current_user), s:
         "message": msg,
         "saved_trophies": saved_trophies,
         "user": await user_payload(s, user),
-        "garage": (await garage_payload(s, user)) if body.reward_type == "repair" else None,
+        "garage": (await garage_payload(s, user)) if body.reward_type in ("repair", "custom_paint") else None,
+    }
+
+
+# ---------- Промокоды ----------
+@router.post("/promo/redeem")
+async def redeem_promo(body: PromoIn, user: User = Depends(get_current_user), s: AsyncSession = Depends(get_session)):
+    code = (body.code or "").strip().upper()
+    promo = PROMO_CODES.get(code)
+    if not promo:
+        raise HTTPException(404, "Промокод не найден или уже не действует")
+    used = [str(x).strip().upper() for x in (getattr(user, "used_promos", None) or [])]
+    if code in used:
+        raise HTTPException(400, "Ты уже активировал этот промокод!")
+    coins = int(promo.get("coins", 0) or 0)
+    crystals = int(promo.get("crystals", 0) or 0)
+    energy = int(promo.get("energy", 0) or 0)
+    if coins > 0:
+        user.balance += coins
+    if crystals > 0:
+        user.crystals = (user.crystals or 0) + crystals
+    if energy > 0:
+        cur_e, _ = _sync_user_energy(user)
+        user.energy = min(MAX_ENERGY, cur_e + energy)
+        user.energy_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    used.append(code)
+    user.used_promos = list(used)
+    await s.commit()
+    return {
+        "ok": True,
+        "code": code,
+        "coins": coins,
+        "crystals": crystals,
+        "energy": energy,
+        "label": promo.get("label", ""),
+        "user": await user_payload(s, user),
     }
 
 

@@ -283,6 +283,7 @@ async def init_db(reset: bool = False) -> None:
                 ("last_wheel_day", "VARCHAR(10)"),
                 ("ads_state", "JSON DEFAULT '{}'"),
                 ("rub_x2_until", "TIMESTAMP"),
+                ("used_promos", "JSON DEFAULT '[]'"),
             ],
             "offroad_sessions": [
                 ("with_reward", "BOOLEAN DEFAULT TRUE"),

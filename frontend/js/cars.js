@@ -9,6 +9,8 @@ const CarArt = (() => {
   const CHROME = '#e3e8ee';
   const spriteCache = {};
   const tintedSpriteCache = new Map();
+  const wellMaskCache = new Map();
+  const fenderOverlayCache = new Map();
 
   function rgbToHsv(r, g, b) {
     r /= 255; g /= 255; b /= 255;
@@ -133,6 +135,133 @@ const CarArt = (() => {
       tintedSpriteCache.delete(oldest);
     }
     tintedSpriteCache.set(key, cv);
+    return cv;
+  }
+
+  function getWheelWellMask(img, sp) {
+    if (wellMaskCache.has(sp.sprite)) return wellMaskCache.get(sp.sprite);
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const cctx = cv.getContext('2d', { willReadFrequently: true });
+    cctx.drawImage(img, 0, 0);
+    let data;
+    try {
+      data = cctx.getImageData(0, 0, w, h).data;
+    } catch (_) {
+      return null;
+    }
+    const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
+    const mask = new Uint8Array(w * h);
+    const yMin = Math.max(0, Math.floor(h * (sp.wheelR > 0.45 ? 0.28 : 0.42)));
+    const sy0 = Math.max(yMin, Math.floor(h * (sp.wheelR > 0.45 ? 0.58 : 0.68)));
+    const qx = new Int32Array(w * h);
+    const qy = new Int32Array(w * h);
+
+    for (let wi = 0; wi < sp.wheels.length; wi++) {
+      const wx = sp.wheels[wi];
+      const wxPx = ((wx - box.x) / box.w) * w;
+      const wrPx = (sp.wheelR / box.w) * w;
+      const xMin = Math.max(0, Math.floor(wxPx - wrPx * 1.24));
+      const xMax = Math.min(w - 1, Math.ceil(wxPx + wrPx * 1.24));
+      const sx0 = Math.max(xMin, Math.floor(wxPx - wrPx * 0.60));
+      const sx1 = Math.min(xMax, Math.ceil(wxPx + wrPx * 0.60));
+      let head = 0, tail = 0;
+
+      for (let y = h - 1; y >= sy0; y--) {
+        const row = y * w;
+        for (let x = sx0; x <= sx1; x++) {
+          const i = row + x;
+          if (mask[i]) continue;
+          const idx = i * 4;
+          const a = data[idx + 3];
+          if (a >= 180) {
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+            const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+            if (mx <= 46 && (mx - mn) <= 22) {
+              mask[i] = 1;
+              qx[tail] = x; qy[tail] = y; tail++;
+            }
+          }
+        }
+      }
+      while (head < tail) {
+        const cx = qx[head], cy = qy[head]; head++;
+        const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+        for (let di = 0; di < 4; di++) {
+          const nx = cx + dirs[di][0], ny = cy + dirs[di][1];
+          if (nx < xMin || nx > xMax || ny < yMin || ny >= h) continue;
+          const ni = ny * w + nx;
+          if (mask[ni]) continue;
+          const idx = ni * 4;
+          if (data[idx + 3] < 16) continue;
+          const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+          const mx = Math.max(r, g, b), mn = min3(r, g, b);
+          if (mx <= 48 && (mx - mn) <= 22) {
+            mask[ni] = 1;
+            qx[tail] = nx; qy[tail] = ny; tail++;
+          }
+        }
+      }
+    }
+
+    // Сохраняем 1px чёрный контур арки только там, где он граничит с покрашенным/хромированным кузовом
+    const eroded = new Uint8Array(mask);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        if (mask[i] !== 1) continue;
+        const nbs = [i - 1, i + 1, i - w, i + w];
+        for (let k = 0; k < 4; k++) {
+          const ni = nbs[k];
+          if (mask[ni] === 0) {
+            const idx = ni * 4;
+            if (data[idx + 3] >= 120) {
+              const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+              const mx = Math.max(r, g, b), mn = min3(r, g, b);
+              if (mx > 56 || (mx - mn) > 24) {
+                eroded[i] = 0;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    wellMaskCache.set(sp.sprite, eroded);
+    return eroded;
+  }
+
+  function min3(a, b, c) { return a < b ? (a < c ? a : c) : (b < c ? b : c); }
+
+  function getFenderOverlay(img, drawImg, sp, cacheKey) {
+    if (fenderOverlayCache.has(cacheKey)) return fenderOverlayCache.get(cacheKey);
+    const mask = getWheelWellMask(img, sp);
+    if (!mask) return null;
+    const w = drawImg.naturalWidth || drawImg.width;
+    const h = drawImg.naturalHeight || drawImg.height;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const cctx = cv.getContext('2d', { willReadFrequently: true });
+    cctx.drawImage(drawImg, 0, 0);
+    let id;
+    try {
+      id = cctx.getImageData(0, 0, w, h);
+    } catch (_) {
+      return null;
+    }
+    const d = id.data;
+    const len = w * h;
+    for (let i = 0; i < len; i++) {
+      if (mask[i]) d[i * 4 + 3] = 0;
+    }
+    cctx.putImageData(id, 0, 0);
+    if (fenderOverlayCache.size >= 28) {
+      const oldest = fenderOverlayCache.keys().next().value;
+      fenderOverlayCache.delete(oldest);
+    }
+    fenderOverlayCache.set(cacheKey, cv);
     return cv;
   }
 
@@ -325,8 +454,11 @@ const CarArt = (() => {
       },
     },
     vaz2113: {
-      length: 4.12, wheelR: 0.29, wheels: [0.80, 3.24], rim: 'steel', color: '#3d424b', exhaustY: 0.25,
-      headlight: [4.08, 0.66], taillight: [0.04, 0.76], roof: [1.80, 1.40], spoilerPt: [0.55, 1.36],
+      length: 4.12, wheelR: 0.301, wheels: [0.76, 3.32], rim: 'steel', color: '#3d424b', exhaustY: 0.25,
+      sprite: 'img/cars/vaz2113.webp',
+      spriteBox: { x: -0.05, y: 0.207, w: 4.22 },
+      spriteHue: [185, 236],
+      headlight: [3.92, 0.74], taillight: [0.16, 0.77], roof: [1.72, 1.47], spoilerPt: [0.16, 1.08],
       body: [[0.06, 0.30], [0, 0.46], [0.05, 0.86], [0.58, 1.36], [2.38, 1.40], [2.98, 0.92], [3.98, 0.82], [4.12, 0.66], [4.11, 0.34], [3.98, 0.28]],
       windows: [[[0.38, 0.94], [0.66, 1.31], [1.62, 1.33], [1.62, 0.93]], [[1.70, 0.93], [1.70, 1.33], [2.34, 1.34], [2.86, 0.93]]],
       extras(H, c) {
@@ -512,8 +644,11 @@ const CarArt = (() => {
       },
     },
     granta: {
-      length: 4.26, wheelR: 0.30, wheels: [0.82, 3.36], rim: 'steel', color: '#6b7582', exhaustY: 0.27,
-      headlight: [4.20, 0.72], taillight: [0.04, 0.84], roof: [1.96, 1.47],
+      length: 4.26, wheelR: 0.299, wheels: [0.9, 3.49], rim: 'steel', color: '#6b7582', exhaustY: 0.27,
+      sprite: 'img/cars/granta.webp',
+      spriteBox: { x: -0.05, y: 0.192, w: 4.36 },
+      spriteHue: [185, 236],
+      headlight: [4.05, 0.80], taillight: [0.12, 0.88], roof: [1.87, 1.58], spoilerPt: [0.3, 1.09],
       body: [[0.06, 0.32], [0, 0.48], [0.03, 0.92], [0.74, 0.99], [1.22, 1.45], [2.48, 1.47], [3.12, 1.00], [4.08, 0.88], [4.26, 0.68], [4.25, 0.36], [4.12, 0.29]],
       windows: [[[0.94, 1.02], [1.28, 1.39], [1.94, 1.41], [1.94, 1.01]], [[2.02, 1.01], [2.02, 1.41], [2.44, 1.41], [3.00, 1.01]]],
       extras(H, c) {
@@ -527,8 +662,11 @@ const CarArt = (() => {
       },
     },
     priora: {
-      length: 4.35, wheelR: 0.30, wheels: [0.84, 3.42], rim: 'sport', color: '#b8c0cb', exhaustY: 0.26,
-      headlight: [4.29, 0.70], taillight: [0.04, 0.80], roof: [1.98, 1.42],
+      length: 4.35, wheelR: 0.3, wheels: [0.95, 3.54], rim: 'sport', color: '#b8c0cb', exhaustY: 0.26,
+      sprite: 'img/cars/priora.webp',
+      spriteBox: { x: -0.05, y: 0.2, w: 4.45 },
+      spriteHue: [185, 236],
+      headlight: [4.13, 0.77], taillight: [0.17, 0.87], roof: [1.86, 1.52], spoilerPt: [0.17, 1.12],
       body: [[0.06, 0.30], [0, 0.45], [0.03, 0.88], [0.80, 0.95], [1.28, 1.40], [2.56, 1.42], [3.18, 0.95], [4.16, 0.83], [4.35, 0.66], [4.34, 0.34], [4.20, 0.28]],
       windows: [[[0.98, 0.98], [1.34, 1.34], [2.00, 1.36], [2.00, 0.97]], [[2.08, 0.97], [2.08, 1.36], [2.52, 1.36], [3.06, 0.97]]],
       extras(H, c) {
@@ -587,8 +725,11 @@ const CarArt = (() => {
       },
     },
     vesta_sport: {
-      length: 4.41, wheelR: 0.33, wheels: [0.86, 3.5], rim: 'sport', color: '#1d5fd0', exhaustY: 0.3,
-      headlight: [4.34, 0.74], taillight: [0.04, 0.88], roof: [1.95, 1.46],
+      length: 4.41, wheelR: 0.321, wheels: [0.93, 3.6], rim: 'sport', color: '#1d5fd0', exhaustY: 0.3,
+      sprite: 'img/cars/vesta_sport.webp',
+      spriteBox: { x: -0.05, y: 0.201, w: 4.51 },
+      spriteHue: [185, 236],
+      headlight: [4.19, 0.82], taillight: [0.18, 0.91], roof: [1.84, 1.55], spoilerPt: [0.09, 1.14],
       body: [[0.06, 0.33], [0, 0.5], [0.03, 0.92], [0.5, 0.99], [0.72, 1.06], [1.25, 1.42], [2.6, 1.46], [3.3, 1.02], [4.2, 0.84], [4.41, 0.66], [4.4, 0.36], [4.25, 0.28]],
       windows: [[[0.95, 1.04], [1.32, 1.36], [2.05, 1.39], [2.05, 1.02]], [[2.13, 1.02], [2.13, 1.39], [2.55, 1.4], [3.15, 1.02]]],
       extras(H, c) {
@@ -678,8 +819,11 @@ const CarArt = (() => {
       },
     },
     mark2: {
-      length: 4.76, wheelR: 0.31, wheels: [0.96, 3.78], rim: 'sport', color: '#eef2f7', exhaustY: 0.26,
-      headlight: [4.70, 0.66], taillight: [0.03, 0.78], roof: [2.18, 1.38], spoilerPt: [0.20, 0.90],
+      length: 4.76, wheelR: 0.326, wheels: [1.07, 3.9], rim: 'sport', color: '#eef2f7', exhaustY: 0.26,
+      sprite: 'img/cars/mark2.webp',
+      spriteBox: { x: -0.06, y: 0.2, w: 4.88 },
+      spriteHue: [185, 236],
+      headlight: [4.53, 0.72], taillight: [0.14, 0.83], roof: [2.04, 1.54], spoilerPt: [0.18, 1.19],
       body: [[0.06, 0.28], [0, 0.44], [0.04, 0.86], [0.96, 0.92], [1.46, 1.36], [2.82, 1.38], [3.44, 0.90], [4.58, 0.78], [4.76, 0.62], [4.72, 0.32], [4.58, 0.26]],
       windows: [[[1.12, 0.95], [1.52, 1.31], [2.16, 1.33], [2.16, 0.95]], [[2.24, 0.95], [2.24, 1.33], [2.78, 1.33], [3.32, 0.94]]],
       extras(H, c) {
@@ -1315,8 +1459,11 @@ const CarArt = (() => {
       },
     },
     karakat: {
-      length: 3.74, wheelR: 0.62, wheels: [0.86, 2.88], rim: 'black_steel', color: '#d96b1f', exhaustY: 0.86,
-      headlight: [3.58, 1.34], taillight: [0.16, 1.32], roof: [1.80, 2.08], spoilerPt: [0.35, 1.62],
+      length: 3.74, wheelR: 0.519, wheels: [0.85, 3.07], rim: 'black_steel', color: '#d96b1f', exhaustY: 0.86,
+      sprite: 'img/cars/karakat.webp',
+      spriteBox: { x: -0.06, y: 0.467, w: 3.86 },
+      spriteHue: [185, 236],
+      headlight: [3.53, 1.24], taillight: [0.09, 1.14], roof: [2.1, 2.11], spoilerPt: [0.63, 1.68],
       body: [
         // самодельная переломная рама + короткий капот + задний кузов-лавка
         [0.18, 1.02], [0.18, 1.56], [1.46, 1.56], [1.56, 1.16], [2.42, 1.16],
@@ -1688,11 +1835,17 @@ const CarArt = (() => {
     const sp = spec(code);
     const t = o.tuning || {};
     const color = o.color || (t.color && t.color !== 'stock' ? t.color : sp.color);
-    const suspBase = SUSP_OFF[t.suspension] || 0;
     const offLift = (Number(t.off_susp) || 0) * 0.048;
     const now = o.time != null ? o.time : performance.now() / 1000;
     const hoverY = sp.hoverBase ? sp.hoverBase + Math.sin(now * 3.8) * (sp.hoverAmp || 0.06) : 0;
-    const suspY = (suspBase + offLift) * (sp.wheelR > 0.5 ? 1.6 : 1.0) + hoverY; // смещение кузова в метрах (+ вверх, - вниз)
+    const bodyBotY = sp.spriteBox ? sp.spriteBox.y : Math.min(...sp.body.map((p) => p[1]));
+    const targetClear = sp.wheelR > 0.45 ? 0.08 : 0.025;
+    const slamMax = Math.max(0.08, Math.min(sp.wheelR * 0.82, bodyBotY - targetClear));
+    let suspDrop = 0;
+    if (t.suspension === 'low2') suspDrop = sp.spriteOverWheels ? -0.04 : -slamMax;
+    else if (t.suspension === 'low1') suspDrop = sp.spriteOverWheels ? -0.02 : -slamMax * 0.48;
+    else suspDrop = (SUSP_OFF[t.suspension] || 0) * (sp.wheelR > 0.5 ? 1.6 : 1.0);
+    const suspY = suspDrop + offLift * (sp.wheelR > 0.5 ? 1.6 : 1.0) + hoverY; // смещение кузова в метрах (+ вверх, - вниз)
     const lights = o.lights || 0;
     const lw = Math.max(1.1, s * 0.045);
     const H = makeH(ctx, s, lw);
@@ -1754,13 +1907,18 @@ const CarArt = (() => {
     const img = sp.sprite && loadSprite(sp.sprite);
     const hasSprite = Boolean(img && img.complete && img.naturalWidth);
     const deferSprite = hasSprite && Boolean(sp.spriteOverWheels);
+    const tuckSprite = hasSprite && !deferSprite && suspY < -0.015;
+    const apNow = t.admin_paint && t.admin_paint !== 'none' ? t.admin_paint : '';
+    const rbStepNow = apNow === 'rainbow' ? Math.floor(((now || 0) * 90) % 360 / 15) * 15 : 0;
+    const tintKey = `${sp.sprite}|${color}|${apNow}|${rbStepNow}|${(t.tint === 'bunker' || t.tint === 'dark') ? t.tint : ''}`;
+    let cachedDrawImg = null;
     if (hasSprite) {
       if (!deferSprite) {
         const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
         const sw = box.w * s;
         const sh = sw * img.naturalHeight / img.naturalWidth;
-        const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
-        ctx.drawImage(drawImg, box.x * s, -(box.y * s + sh), sw, sh);
+        cachedDrawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
+        ctx.drawImage(cachedDrawImg, box.x * s, -(box.y * s + sh), sw, sh);
       }
     } else {
       if (sp.pre) sp.pre(H, color, o, now);
@@ -1813,7 +1971,8 @@ const CarArt = (() => {
         }
         // колёсные арки (с учётом занижения, чтобы колесо красиво заходило в арку)
         ctx.save(); H.path(sp.body); ctx.clip();
-        sp.wheels.forEach((wx) => H.circle(wx, sp.wheelR - suspY, sp.wheelR * 1.14, '#0b0b10', false));
+        const vecArchY = suspY < -0.015 ? sp.wheelR * 1.02 : (sp.wheelR - suspY);
+        sp.wheels.forEach((wx) => H.circle(wx, vecArchY, sp.wheelR * 1.14, '#0b0b10', false));
         ctx.restore();
       }
       // стёкла (с учётом тонировки)
@@ -1837,6 +1996,7 @@ const CarArt = (() => {
       if (!sp.noBody) H.poly(sp.body, null);
     }
 
+    const drawBodyAddons = () => {
     // внешние обвесы (street / widebody / drag_pro) — рисуются поверх и вектора, и PNG/WebP-спрайтов!
     const bk = t.bodykit || 'none';
       if (bk !== 'none') {
@@ -2012,6 +2172,8 @@ const CarArt = (() => {
         }
         ctx.restore();
       }
+    };
+    if (!tuckSprite) drawBodyAddons();
     ctx.restore();
 
     // Админ-эксклюзив: аура вокруг машины (fire / lightning / matrix / royal)
@@ -2119,6 +2281,43 @@ const CarArt = (() => {
         ctx.restore();
       }
     });
+    if (tuckSprite && cachedDrawImg) {
+      ctx.save();
+      ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);
+      ctx.translate(0, -suspY * s);
+      const fenderOv = getFenderOverlay(img, cachedDrawImg, sp, tintKey);
+      if (fenderOv) {
+        const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
+        const sw = box.w * s;
+        const sh = sw * img.naturalHeight / img.naturalWidth;
+        ctx.drawImage(fenderOv, box.x * s, -(box.y * s + sh), sw, sh);
+      }
+      drawBodyAddons();
+      ctx.restore();
+    } else if (!hasSprite && !sp.noBody && suspY < -0.015) {
+      // Для векторных машин при БПАН-занижении обрезаем верх колёс аркой кузова
+      ctx.save();
+      ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);
+      ctx.translate(0, -suspY * s);
+      ctx.save();
+      ctx.beginPath();
+      sp.body.forEach((p, i) => (i ? ctx.lineTo(p[0] * s, -p[1] * s) : ctx.moveTo(p[0] * s, -p[1] * s)));
+      ctx.closePath();
+      sp.wheels.forEach((wx) => {
+        ctx.moveTo((wx + sp.wheelR * 1.12) * s, -sp.wheelR * 1.02 * s);
+        ctx.arc(wx * s, -sp.wheelR * 1.02 * s, sp.wheelR * 1.12 * s, 0, TAU, true);
+      });
+      ctx.clip('evenodd');
+      const top = Math.max(...sp.body.map((p) => p[1]));
+      const bot = Math.min(...sp.body.map((p) => p[1]));
+      const g = ctx.createLinearGradient(0, -top * s, 0, -bot * s);
+      g.addColorStop(0, shade(color, 0.35)); g.addColorStop(0.45, color); g.addColorStop(1, shade(color, -0.35));
+      H.poly(sp.body, g);
+      if (sp.extras) sp.extras(H, color, o, now);
+      H.poly(sp.body, null);
+      ctx.restore();
+      ctx.restore();
+    }
     if (deferSprite) {
       ctx.save();
       ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);

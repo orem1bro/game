@@ -10,7 +10,7 @@
       document.write('<script async src="https://sad.adsgram.ai/js/sad.min.js"><\/script>');
     }
   </script>
-  <link rel="stylesheet" href="css/style.css?v=41">
+  <link rel="stylesheet" href="css/style.css?v=42">
 </head>
 <body>
 <div id="app">
@@ -26,6 +26,7 @@
         </div>
       </div>
       <div class="top-right-mini">
+        <button class="qbar-btn icon promo-top-btn" id="btn-promo-open" title="Промокоды">🎁</button>
         <button class="energy-pill clickable" id="btn-energy-open" title="Энергия Бездорожья">⚡ <span id="player-energy">100</span></button>
         <button class="qbar-btn icon" id="sound-toggle">🔊</button>
       </div>
@@ -330,6 +331,7 @@
           <button class="btn secondary sm" id="btn-ref-copy">📋 Ссылка</button>
         </div>
         <button class="btn primary sm full" id="btn-duel-profile">⚔️ Вызвать на дуэль</button>
+        <button class="btn secondary sm full promo-prof-btn" id="btn-promo-profile">🎁 Ввести промокод</button>
         <button class="btn secondary sm full hidden" id="btn-admin-open">🛠️ Веб-админка</button>
       </div>
 
@@ -913,6 +915,26 @@
   </div>
 </div>
 
+<!-- Модалка промокодов -->
+<div id="promo-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>🎁 Промокоды</h3>
+      <button class="modal-close" id="promo-close">✕</button>
+    </div>
+    <p class="muted-sm">Введи промокод, чтобы получить бонусные рубли ₽ или кристаллы 💎! Каждый код можно активировать 1 раз.</p>
+    <div class="promo-form">
+      <input id="promo-input" class="promo-input" type="text" maxlength="32" placeholder="Например: START" autocomplete="off" autocapitalize="characters">
+      <button class="btn primary sm full" id="btn-promo-redeem">🎁 Активировать</button>
+    </div>
+    <div id="promo-result" class="promo-result hidden"></div>
+    <div id="promo-used-wrap" class="promo-used-wrap hidden">
+      <div class="muted-sm" style="margin-bottom:4px">Активированные промокоды:</div>
+      <div id="promo-used-list" class="promo-used-list"></div>
+    </div>
+  </div>
+</div>
+
 <div id="rotate-overlay" class="rotate-overlay">
   <div class="rotate-card">
     <div class="rotate-ico">📱</div>
@@ -924,13 +946,13 @@
 <div id="toast"></div>
 
 <script src="js/telegram.js?v=23"></script>
-<script src="js/api.js?v=40"></script>
+<script src="js/api.js?v=41"></script>
 <script src="js/physics.js?v=41"></script>
-<script src="js/cars.js?v=40"></script>
+<script src="js/cars.js?v=41"></script>
 <script src="js/audio.js?v=34"></script>
 <script src="js/race.js?v=37"></script>
 <script src="js/chase.js?v=23"></script>
 <script src="js/offroad.js?v=43"></script>
-<script src="js/app.js?v=51"></script>
+<script src="js/app.js?v=52"></script>
 </body>
 </html>

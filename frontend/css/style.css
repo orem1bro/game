@@ -949,3 +949,34 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .vs-stakes.even { background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.45); color: #fef08a; }
 .vs-stakes.hard { background: rgba(239, 68, 68, 0.18); border-color: rgba(248, 113, 113, 0.50); color: #fecaca; }
 .vs-stakes.free { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd; }
+
+/* ---------- Своя палитра покраски (за рекламу) ---------- */
+.custom-paint-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.09);
+  display: flex; flex-direction: column; gap: 7px; }
+.custom-paint-head { font-size: 11.5px; font-weight: 800; color: #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
+.paint-picker-row { display: flex; align-items: center; gap: 8px; }
+.paint-picker { -webkit-appearance: none; appearance: none; width: 46px; height: 34px; border: 2px solid rgba(255,255,255,0.28);
+  border-radius: 10px; background: none; padding: 0; cursor: pointer; flex-shrink: 0; overflow: hidden; }
+.paint-picker::-webkit-color-swatch-wrapper { padding: 0; }
+.paint-picker::-webkit-color-swatch { border: none; border-radius: 8px; }
+.paint-hex-tag { font-family: monospace; font-size: 12.5px; font-weight: 800; color: #f8fafc;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14);
+  padding: 6px 10px; border-radius: 9px; letter-spacing: 0.6px; }
+.paint-reset-btn { margin-left: auto; background: rgba(255,255,255,0.08); color: #cbd5e1;
+  border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 5px 9px; font-size: 11px; font-weight: 700; cursor: pointer; }
+
+/* ---------- Промокоды ---------- */
+.promo-top-btn { background: rgba(245, 158, 11, 0.22); border: 1px solid rgba(251, 191, 36, 0.45); }
+.promo-prof-btn { background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(251, 191, 36, 0.42); color: #fef08a; }
+.promo-form { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.promo-input { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.2); background: rgba(15, 23, 42, 0.72); color: #fff;
+  font-size: 15px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; text-align: center; outline: none; }
+.promo-input:focus { border-color: #fbbf24; box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.25); }
+.promo-result { margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px; font-weight: 800; text-align: center;
+  background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(74, 222, 128, 0.45); color: #bbf7d0; }
+.promo-result.err { background: rgba(239, 68, 68, 0.16); border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
+.promo-used-wrap { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); }
+.promo-used-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.promo-pill { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 99px;
+  background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(52, 211, 153, 0.4); color: #a7f3d0; }

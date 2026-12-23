@@ -32,6 +32,7 @@
     freeRace: localStorage.getItem('drag_free') === '1',
     env: localStorage.getItem('drag_env') || 'city',
     distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
+    previewColor: null,
   };
   let race = null;
   let chase = null;
@@ -102,6 +103,7 @@
   }
   const NAV_SCREENS = new Set(['garage', 'tuning', 'plates', 'top', 'profile']);
   function show(name) {
+    if (name !== 'tuning') state.previewColor = null;
     state.screen = name;
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
     const nav = $('bottom-nav');
@@ -440,7 +442,14 @@
   }
 
   function drawGarage() { drawStageCanvas($('garage-canvas'), curCar(), true); }
-  function drawTunePreview() { drawStageCanvas($('tune-canvas'), curCar(), false); }
+  function drawTunePreview() {
+    const car = curCar();
+    if (car && state.previewColor) {
+      drawStageCanvas($('tune-canvas'), { ...car, tuning: { ...(car.tuning || {}), color: state.previewColor } }, false);
+    } else {
+      drawStageCanvas($('tune-canvas'), car, false);
+    }
+  }
   function drawShowroom() { drawStageCanvas($('showroom-canvas'), curShowroomCar(), true); }
 
   function stopPreviewLoop() {
@@ -708,10 +717,77 @@
             pr.textContent = isBought ? '✓' : (isCryst ? `${money(itemPrice)} 💎` : `${money(itemPrice)} ₽`);
             chip.append(pr);
           }
-          chip.onclick = () => { if (!isCur) doTune(car.id, key, it.id, isBought ? 0 : itemPrice, isCryst ? 'crystals' : 'rub'); };
+          chip.onclick = () => { if (!isCur) { if (key === 'color') state.previewColor = null; doTune(car.id, key, it.id, isBought ? 0 : itemPrice, isCryst ? 'crystals' : 'rub'); } };
           row.append(chip);
         });
+        if (key === 'color') {
+          const presetIds = new Set(meta.items.map((x) => String(x.id).toLowerCase()));
+          const customOwned = [...new Set(ownedArr.map((x) => String(x || '').toLowerCase()).filter((x) => /^#[0-9a-f]{6}$/.test(x) && !presetIds.has(x)))];
+          customOwned.forEach((hex) => {
+            const isCur = String(curVal || '').toLowerCase() === hex;
+            const chip = document.createElement('button');
+            chip.className = 'opt-chip' + (isCur ? ' active' : '');
+            const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = hex;
+            const lbl = document.createElement('span'); lbl.textContent = hex.toUpperCase();
+            chip.append(dot, lbl);
+            if (!isCur) {
+              const pr = document.createElement('span'); pr.className = 'price'; pr.textContent = '✓';
+              chip.append(pr);
+            }
+            chip.onclick = () => { if (!isCur) { state.previewColor = null; doTune(car.id, 'color', hex, 0, 'rub'); } };
+            row.append(chip);
+          });
+        }
         card.append(title, row);
+        if (key === 'color') {
+          const startHex = /^#[0-9a-f]{6}$/i.test(state.previewColor || '')
+            ? state.previewColor
+            : (/^#[0-9a-f]{6}$/i.test(curVal || '') ? curVal : (CarArt.spec(car.code).color || '#2596ff'));
+          const pBox = document.createElement('div'); pBox.className = 'custom-paint-box';
+          const pHead = document.createElement('div'); pHead.className = 'custom-paint-head';
+          pHead.innerHTML = '<span>🎨 Свой цвет из палитры</span><span class="muted-sm">за рекламу</span>';
+          const pRow = document.createElement('div'); pRow.className = 'paint-picker-row';
+          const picker = document.createElement('input');
+          picker.type = 'color'; picker.id = 'custom-paint-picker'; picker.className = 'paint-picker';
+          picker.value = startHex.toLowerCase();
+          const hexTag = document.createElement('span'); hexTag.className = 'paint-hex-tag';
+          hexTag.textContent = picker.value.toUpperCase();
+          const resetBtn = document.createElement('button');
+          resetBtn.type = 'button'; resetBtn.className = 'paint-reset-btn'; resetBtn.textContent = 'Сброс';
+          resetBtn.style.display = state.previewColor ? '' : 'none';
+          const adBtn = document.createElement('button');
+          adBtn.type = 'button'; adBtn.className = 'btn ad-btn sm full';
+          adBtn.textContent = `📺 Применить ${picker.value.toUpperCase()} за рекламу`;
+          picker.oninput = () => {
+            const v = picker.value.toLowerCase();
+            state.previewColor = v;
+            hexTag.textContent = v.toUpperCase();
+            adBtn.textContent = `📺 Применить ${v.toUpperCase()} за рекламу`;
+            resetBtn.style.display = '';
+            drawTunePreview();
+          };
+          resetBtn.onclick = () => {
+            state.previewColor = null;
+            resetBtn.style.display = 'none';
+            const base = /^#[0-9a-f]{6}$/i.test(curVal || '') ? curVal.toLowerCase() : (CarArt.spec(car.code).color || '#2596ff');
+            picker.value = base;
+            hexTag.textContent = base.toUpperCase();
+            adBtn.textContent = `📺 Применить ${base.toUpperCase()} за рекламу`;
+            drawTunePreview();
+          };
+          adBtn.onclick = async () => {
+            const chosen = (state.previewColor || picker.value || '').toLowerCase();
+            if (!/^#[0-9a-f]{6}$/.test(chosen)) { toast('Выбери корректный цвет'); return; }
+            const res = await watchRewardedAd('custom_paint', car.id, null, chosen);
+            if (res && res.ok) {
+              state.previewColor = null;
+              drawTunePreview();
+            }
+          };
+          pRow.append(picker, hexTag, resetBtn);
+          pBox.append(pHead, pRow, adBtn);
+          card.append(pBox);
+        }
         list.append(card);
       });
     }
@@ -795,6 +871,7 @@
   function switchCar(d) {
     const owned = ownedCars();
     if (owned.length <= 1) return;
+    state.previewColor = null;
     state.idx = (state.idx + d + owned.length) % owned.length;
     TG.haptic('select');
     renderCar();
@@ -1268,12 +1345,13 @@
     }
   }
 
-  async function watchRewardedAd(rewardType, carId = null, sessionId = null) {
+  async function watchRewardedAd(rewardType, carId = null, sessionId = null, value = null) {
     if (state.busy) return null;
     state.busy = true;
     try {
-      const prep = await API.adsPrepare(rewardType, carId, sessionId);
+      const prep = await API.adsPrepare(rewardType, carId, sessionId, value);
       const blockId = String(prep.block_id || (state.user && state.user.adsgram_block_id) || '66500');
+      const isLocalDev = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
       if (window.Adsgram && typeof window.Adsgram.init === 'function') {
         if (!adsgramCtrl || adsgramCtrlBlock !== blockId) {
           adsgramCtrl = window.Adsgram.init({ blockId });
@@ -1286,7 +1364,7 @@
           toast(d ? `Реклама не завершена: ${d}` : 'Реклама пока недоступна или не досмотрена', 3500);
           return null;
         }
-      } else {
+      } else if (!isLocalDev) {
         toast('Рекламный модуль Adsgram ещё загружается, попробуй через пару секунд', 3200);
         return null;
       }
@@ -1295,7 +1373,7 @@
       let lastErr = null;
       for (let attempt = 0; attempt < 6; attempt++) {
         try {
-          res = await API.adsClaim(rewardType, carId, sessionId);
+          res = await API.adsClaim(rewardType, carId, sessionId, value);
           break;
         } catch (ce) {
           lastErr = ce;
@@ -1310,7 +1388,7 @@
 
       if (res.garage) {
         applyGarage(res.garage);
-        if ($('repair-modal')) $('repair-modal').classList.add('hidden');
+        if (rewardType === 'repair' && $('repair-modal')) $('repair-modal').classList.add('hidden');
       } else if (res.user) {
         state.user = res.user;
         energyAnchorMs = Date.now();
@@ -1330,6 +1408,76 @@
     } finally {
       state.busy = false;
       refreshAdsUI();
+    }
+  }
+
+  // ---------- Промокоды ----------
+  function renderPromoUsed() {
+    const used = (state.user && state.user.used_promos) || [];
+    const wrap = $('promo-used-wrap'), list = $('promo-used-list');
+    if (!wrap || !list) return;
+    if (!used.length) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+    list.innerHTML = '';
+    used.forEach((c) => {
+      const p = document.createElement('span');
+      p.className = 'promo-pill';
+      p.textContent = `✓ ${String(c).toUpperCase()}`;
+      list.append(p);
+    });
+  }
+
+  function openPromoModal() {
+    const inp = $('promo-input'), res = $('promo-result');
+    if (inp) inp.value = '';
+    if (res) { res.textContent = ''; res.classList.add('hidden'); res.classList.remove('err'); }
+    renderPromoUsed();
+    $('promo-modal').classList.remove('hidden');
+    TG.haptic('select');
+    if (inp) setTimeout(() => inp.focus(), 120);
+  }
+
+  async function redeemPromoCode() {
+    if (state.busy) return;
+    const inp = $('promo-input'), resEl = $('promo-result'), btn = $('btn-promo-redeem');
+    const code = ((inp && inp.value) || '').trim().toUpperCase();
+    if (!code) {
+      toast('Введи промокод');
+      if (inp) inp.focus();
+      return;
+    }
+    state.busy = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Проверка…'; }
+    try {
+      const r = await API.redeemPromo(code);
+      if (r.user) {
+        state.user = r.user;
+        energyAnchorMs = Date.now();
+        renderUser();
+        refreshEnergyUI();
+      }
+      const parts = [];
+      if (r.coins > 0) parts.push(`+${money(r.coins)} ₽`);
+      if (r.crystals > 0) parts.push(`+${money(r.crystals)} 💎`);
+      if (r.energy > 0) parts.push(`+${r.energy} ⚡`);
+      const txt = `🎉 Промокод ${r.code} активирован! ${parts.join(' · ')}`;
+      if (resEl) { resEl.textContent = txt; resEl.classList.remove('hidden', 'err'); }
+      if (inp) inp.value = '';
+      renderPromoUsed();
+      EngineAudio.flipFanfare();
+      TG.haptic('notify', 'success');
+      toast(txt, 4000);
+    } catch (e) {
+      const msg = e.message || 'Не удалось активировать промокод';
+      if (resEl) { resEl.textContent = `⚠️ ${msg}`; resEl.classList.remove('hidden'); resEl.classList.add('err'); }
+      TG.haptic('notify', 'error');
+      toast(msg, 3200);
+    } finally {
+      state.busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = '🎁 Активировать'; }
     }
   }
 
@@ -3447,10 +3595,15 @@
         $('list-plate-price').value = listingCur === 'crystals' ? '15' : '5000';
       };
     });
-    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'xp-booster-modal', 'repair-modal', 'wheel-modal', 'offroad-setup-modal', 'offroad-result-modal', 'duel-setup-modal'].forEach((id) => {
+    ['coins-modal', 'stars-modal', 'quests-modal', 'market-modal', 'list-plate-modal', 'bosses-modal', 'chase-setup-modal', 'chase-result-modal', 'energy-modal', 'xp-booster-modal', 'repair-modal', 'wheel-modal', 'offroad-setup-modal', 'offroad-result-modal', 'duel-setup-modal', 'promo-modal'].forEach((id) => {
       const m = $(id);
       if (m) m.onclick = (e) => { if (e.target === m && !wheelSpinning) m.classList.add('hidden'); };
     });
+    if ($('btn-promo-open')) $('btn-promo-open').onclick = openPromoModal;
+    if ($('btn-promo-profile')) $('btn-promo-profile').onclick = openPromoModal;
+    if ($('promo-close')) $('promo-close').onclick = () => $('promo-modal').classList.add('hidden');
+    if ($('btn-promo-redeem')) $('btn-promo-redeem').onclick = redeemPromoCode;
+    if ($('promo-input')) $('promo-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') redeemPromoCode(); });
     if ($('player-level')) $('player-level').onclick = (e) => { e.stopPropagation(); openXpBoosterModal(); };
     if ($('prof-level-card')) $('prof-level-card').onclick = openXpBoosterModal;
     if ($('xp-booster-close')) $('xp-booster-close').onclick = () => $('xp-booster-modal').classList.add('hidden');

@@ -65,6 +65,7 @@ class User(Base):
     last_wheel_day: Mapped[str | None] = mapped_column(String(10), nullable=True)
     ads_state: Mapped[dict] = mapped_column(JSON, default=dict)
     rub_x2_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    used_promos: Mapped[list] = mapped_column(JSON, default=list)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
