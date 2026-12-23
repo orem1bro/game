@@ -25,7 +25,7 @@
   };
   const WEATHER_LABELS = { clear: '☀️ Ясно', rain: '🌧️ Дождь (−8% зацеп)', snow: '❄️ Снег (−15% зацеп)' };
   const RARITY_RU = { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: '🔥 ЛЕГЕНДАРНЫЙ' };
-  const ACTIVE_ENVS = new Set(['city', 'industrial']);
+  const ACTIVE_ENVS = new Set(['city', 'industrial', 'highway']);
   const savedEnv = localStorage.getItem('drag_env') || 'city';
   const state = {
     user: null, cars: [], idx: 0, match: null, busy: false, lastGhostId: null,

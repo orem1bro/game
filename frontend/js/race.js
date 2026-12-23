@@ -646,19 +646,20 @@ const RaceScene = (() => {
   }
 
   function drawLayer(c, layer, offPx, y, W) {
-    let ox = -(((offPx % layer.w) + layer.w) % layer.w);
+    let ox = Math.floor(-(((offPx % layer.w) + layer.w) % layer.w));
+    const iy = Math.round(y);
     if (layer.tiles) {
       for (; ox < W; ox += layer.w) {
         for (let i = 0; i < layer.tiles.length; i++) {
           const tl = layer.tiles[i];
-          const dx = ox + tl.x;
+          const dx = Math.floor(ox + tl.x);
           if (dx + tl.w < 0 || dx > W) continue;
-          c.drawImage(tl.c, dx, y, tl.w, layer.h);
+          c.drawImage(tl.c, dx, iy, Math.ceil(tl.w), layer.h);
         }
       }
       return;
     }
-    for (; ox < W; ox += layer.w) c.drawImage(layer.c, ox, y, layer.w, layer.h);
+    for (; ox < W; ox += layer.w) c.drawImage(layer.c, Math.floor(ox), iy, layer.w, layer.h);
   }
 
   /** Разбивает широкий параллакс-слой на безопасные для мобильных GPU тайлы (<= 1800px) */
@@ -720,6 +721,18 @@ const RaceScene = (() => {
     'rail_crossing', 'barrier_concrete', 'barrier_plastic', 'tires_stack',
   ];
 
+  const HW_PROPS = [
+    // дальний план
+    'hw_hills', 'hw_forest_pine', 'hw_forest_mixed', 'hw_spruce_group', 'ind_pylon', 'hw_cell_tower',
+    // средний план
+    'hw_azs', 'hw_motel', 'hw_overpass', 'hw_dps_station', 'hw_autoservice', 'hw_garage_brick', 'hw_traktir',
+    'hw_semi_truck', 'gas_pylon', 'cafe_wood', 'fruit_stall', 'city_stele', 'billboard',
+    'tree_pine', 'tree_birch', 'tree_spruce',
+    // ближний план на обочине
+    'hw_guardrail_long', 'hw_noise_wall', 'hw_hedge', 'hw_gantry', 'hw_lamp_double',
+    'sign_moscow', 'km_post', 'speed_camera',
+  ];
+
   function propsListReady(list) {
     let ok = 0;
     for (let i = 0; i < list.length; i++) {
@@ -732,10 +745,12 @@ const RaceScene = (() => {
   }
   function cityPropsReady() { return propsListReady(CITY_PROPS); }
   function indPropsReady() { return propsListReady(IND_PROPS); }
+  function hwPropsReady() { return propsListReady(HW_PROPS); }
 
-  // Предзагрузка спрайтов Района и Промзоны в фоне
+  // Предзагрузка спрайтов Района, Промзоны и Трассы в фоне
   CITY_PROPS.forEach((n) => loadProp(n));
   IND_PROPS.forEach((n) => loadProp(n));
+  HW_PROPS.forEach((n) => loadProp(n));
 
   function drawProp(ctx, name, x, H, targetH) {
     const im = loadProp(name);
@@ -767,6 +782,12 @@ const RaceScene = (() => {
     ind_hangar: [[0.181,0.186,0.032,0.063],[0.222,0.204,0.017,0.081],[0.847,0.217,0.013,0.027],[0.494,0.222,0.021,0.013],[0.637,0.231,0.013,0.018],[0.875,0.244,0.015,0.013],[0.14,0.276,0.021,0.135],[0.652,0.28,0.024,0.054],[0.282,0.316,0.015,0.063],[0.194,0.321,0.039,0.063],[0.237,0.321,0.013,0.058],[0.258,0.321,0.019,0.054],[0.301,0.321,0.017,0.054],[0.327,0.321,0.011,0.049],[0.177,0.325,0.011,0.049],[0.669,0.352,0.015,0.022],[0.198,0.433,0.009,0.049],[0.226,0.433,0.013,0.063],[0.155,0.437,0.013,0.013]],
     ind_kpp: [[0.25,0.419,0.116,0.263],[0.394,0.419,0.132,0.158],[0.583,0.427,0.019,0.021],[0.693,0.435,0.041,0.233],[0.585,0.519,0.01,0.054],[0.394,0.602,0.039,0.075],[0.492,0.602,0.035,0.075],[0.446,0.615,0.029,0.062],[0.589,0.702,0.014,0.046],[0.721,0.735,0.01,0.046]],
     boiler_house: [[0.338,0.719,0.123,0.047],[0.526,0.719,0.083,0.05]],
+    hw_motel: [[0.382,0.354,0.026,0.142],[0.252,0.358,0.021,0.142],[0.417,0.358,0.021,0.142],[0.522,0.37,0.023,0.142],[0.555,0.374,0.021,0.138],[0.657,0.386,0.023,0.134],[0.688,0.39,0.021,0.134],[0.818,0.398,0.021,0.138],[0.786,0.402,0.023,0.13],[0.382,0.715,0.023,0.142],[0.417,0.715,0.021,0.142],[0.809,0.72,0.028,0.146],[0.627,0.724,0.019,0.142],[0.683,0.724,0.028,0.138],[0.72,0.724,0.026,0.142],[0.14,0.728,0.019,0.134],[0.776,0.728,0.03,0.138],[0.865,0.732,0.026,0.138],[0.9,0.732,0.023,0.138],[0.555,0.748,0.016,0.102]],
+    hw_dps_station: [[0.143,0.458,0.043,0.011],[0.31,0.464,0.071,0.132],[0.398,0.464,0.071,0.135],[0.457,0.47,0.081,0.138],[0.233,0.473,0.081,0.129],[0.526,0.49,0.074,0.12],[0.219,0.625,0.033,0.017],[0.795,0.725,0.043,0.017],[0.295,0.797,0.043,0.023],[0.431,0.797,0.038,0.023],[0.14,0.799,0.04,0.023],[0.588,0.808,0.029,0.02],[0.517,0.817,0.031,0.063],[0.295,0.831,0.043,0.066],[0.431,0.831,0.036,0.066],[0.14,0.834,0.04,0.063],[0.586,0.84,0.033,0.06],[0.757,0.883,0.024,0.026]],
+    hw_traktir: [[0.475,0.609,0.018,0.051],[0.507,0.609,0.018,0.051],[0.63,0.619,0.014,0.046],[0.475,0.68,0.021,0.112],[0.507,0.68,0.018,0.112],[0.142,0.69,0.016,0.102],[0.169,0.69,0.016,0.107],[0.63,0.69,0.014,0.102],[0.653,0.69,0.011,0.102]],
+    hw_azs: [[0.687,0.64,0.059,0.065],[0.753,0.645,0.055,0.225],[0.662,0.65,0.017,0.06],[0.852,0.65,0.03,0.21],[0.592,0.655,0.034,0.18],[0.662,0.71,0.017,0.135],[0.687,0.725,0.023,0.235],[0.721,0.725,0.023,0.235],[0.594,0.845,0.008,0.09]],
+    hw_autoservice: [[0.368,0.709,0.03,0.101],[0.536,0.73,0.027,0.037],[0.584,0.735,0.03,0.037],[0.634,0.735,0.03,0.037],[0.759,0.741,0.025,0.042],[0.802,0.741,0.027,0.042],[0.848,0.741,0.025,0.037]],
+    hw_garage_brick: [[0.636,0.595,0.017,0.055],[0.636,0.669,0.021,0.11],[0.271,0.699,0.036,0.043],[0.152,0.706,0.036,0.037],[0.212,0.706,0.033,0.037],[0.8,0.742,0.017,0.08]],
   };
 
   function drawExactLitWindows(x, items, H, tx, tw, tod, seed) {
@@ -1172,6 +1193,198 @@ const RaceScene = (() => {
     });
   }
 
+  // ---------- Модульная 3-слойная «🌲 Трасса» (федеральная трасса с лесом, АЗС, мотелем, отбойниками) ----------
+  function buildHwFarSprites(s, maxSkyH, dpr, tod) {
+    // Дальний план: непрерывная гряда лесистых холмов + густой хвойный/смешанный лес + ЛЭП и вышки сотовой связи
+    const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(8.2 * s)));
+    const forestSeq = [
+      ['hw_forest_pine', 4.6, -24], ['hw_cell_tower', 7.4, -18], ['hw_forest_mixed', 4.7, -22],
+      ['hw_spruce_group', 5.0, -24], ['hw_forest_pine', 4.8, -16], ['ind_pylon', 6.8, -18],
+      ['hw_forest_mixed', 4.5, -22], ['hw_forest_pine', 4.9, -20], ['hw_spruce_group', 4.8, -22],
+      ['hw_cell_tower', 7.2, -18], ['hw_forest_mixed', 4.6, -24], ['ind_pylon', 6.9, -20],
+      ['hw_forest_pine', 4.7, -20],
+    ];
+    const items = [];
+    let cx = 0;
+    forestSeq.forEach(([name, hm, gap]) => {
+      const h = Math.min(H, Math.round(hm * s));
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      cx += w + gap;
+    });
+    const PW = Math.max(1200, Math.round(cx));
+    const hillH = Math.min(H, Math.round(3.1 * s));
+    const hillW = Math.max(120, propW('hw_hills', hillH));
+    const grade = tod === 'day' ? 'rgba(162,196,220,0.24)' : tod === 'sunset' ? 'rgba(92,38,94,0.58)' : 'rgba(10,18,40,0.80)';
+    const baseFill = tod === 'day' ? '#496e4b' : tod === 'sunset' ? '#2c223e' : '#0c161e';
+
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      // Сплошная лесная подложка внизу слоя — исключает просветы у горизонта
+      x.fillStyle = baseFill;
+      x.fillRect(tx, H - Math.round(1.6 * s), tw, Math.round(1.6 * s) + 1);
+      // Гряда далёких лесистых холмов по всей ширине
+      for (let hx = 0; hx < PW + hillW; hx += hillW - 16) {
+        if (hx + hillW < tx - 4 || hx > tx + tw + 4) continue;
+        drawProp(x, 'hw_hills', hx, H - Math.round(0.4 * s), hillH);
+      }
+      const beacons = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'hw_cell_tower') beacons.push([it.x + it.w * 0.52, H - it.h + 4]);
+      });
+      gradeTile(x, tx, tw, H, grade);
+      if (tod !== 'day') {
+        beacons.forEach(([bx, by]) => {
+          const bg = x.createRadialGradient(bx, by, 1, bx, by, 11);
+          bg.addColorStop(0, 'rgba(255,55,55,0.98)');
+          bg.addColorStop(0.45, 'rgba(255,40,48,0.40)');
+          bg.addColorStop(1, 'rgba(255,40,48,0)');
+          x.fillStyle = bg; x.beginPath(); x.arc(bx, by, 11, 0, TAU); x.fill();
+          x.fillStyle = '#ff5252'; x.beginPath(); x.arc(bx, by, 2.6, 0, TAU); x.fill();
+        });
+      }
+    });
+  }
+
+  function buildHwMidSprites(s, maxSkyH, dpr, tod) {
+    // Средний план: сплошная густая лесополоса на заднике + придорожные комплексы (АЗС, мотель, переход, ДПС, трактир, фура)
+    const seq = [
+      ['hw_forest_pine', 5.2, -16], ['hw_azs', 3.4, 4], ['gas_pylon', 3.0, 12],
+      ['hw_forest_mixed', 5.1, -18], ['hw_motel', 4.1, 8], ['hw_semi_truck', 2.65, 16],
+      ['tree_birch', 4.1, -12], ['hw_forest_pine', 5.3, -10], ['hw_overpass', 4.4, 8],
+      ['hw_spruce_group', 4.9, -12], ['hw_dps_station', 4.3, 14], ['city_stele', 3.5, 16],
+      ['hw_forest_mixed', 5.2, -14], ['hw_traktir', 3.0, 10], ['fruit_stall', 2.1, 14],
+      ['tree_pine', 4.6, -12], ['hw_autoservice', 3.05, 8], ['hw_garage_brick', 2.85, 14],
+      ['hw_forest_pine', 5.1, -16], ['cafe_wood', 2.65, 12], ['billboard', 3.1, 16],
+      ['hw_spruce_group', 5.0, -14], ['hw_semi_truck', 2.65, 14], ['tree_spruce', 4.3, -10],
+    ];
+    const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(5.8 * s)));
+    const items = [];
+    let cx = 0;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.min(H, Math.round(hm * s));
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      cx += w + gap;
+    });
+    const PW = Math.max(1600, Math.round(cx));
+
+    // Плотный лесной задник вдоль всей трассы позади строений и стоянок (0 пустот!)
+    const backForest = [];
+    const bfNames = ['hw_forest_pine', 'hw_forest_mixed', 'hw_spruce_group'];
+    let bx = -12, bi = 0;
+    while (bx < PW + 60) {
+      const bn = bfNames[bi % bfNames.length];
+      const bh = Math.min(H, Math.round((4.5 + (bi % 3) * 0.25) * s));
+      const bw = Math.max(80, propW(bn, bh));
+      backForest.push({ name: bn, x: bx, w: bw, h: bh });
+      bx += bw - 28;
+      bi++;
+    }
+
+    const grade = tod === 'sunset' ? 'rgba(84,38,80,0.40)' : tod === 'night' ? 'rgba(12,20,42,0.66)' : null;
+    const baseGrass = tod === 'day' ? '#3d6b34' : tod === 'sunset' ? '#282236' : '#0e1b16';
+
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      // Узкая полоса травы в основании деревьев, чтобы стволы не висели в воздухе
+      x.fillStyle = baseGrass;
+      x.fillRect(tx, H - 5, tw, 6);
+      backForest.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+      });
+      const azsGlows = [];
+      const dpsBeacons = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'hw_azs') azsGlows.push([it.x + it.w * 0.42, H - it.h * 0.62, it.w * 0.56, it.h * 0.58]);
+        else if (it.name === 'hw_dps_station') dpsBeacons.push([it.x + it.w * 0.21, H - it.h * 0.62]);
+      });
+      gradeTile(x, tx, tw, H, grade);
+      drawExactLitWindows(x, items, H, tx, tw, tod, 317);
+
+      if (tod !== 'day') {
+        const gA = tod === 'night' ? 0.34 : 0.20;
+        azsGlows.forEach(([ax, ay, aw, ah]) => {
+          const ag = x.createRadialGradient(ax, ay, 4, ax, ay + ah * 0.4, Math.max(aw, ah));
+          ag.addColorStop(0, `rgba(220,242,255,${gA})`);
+          ag.addColorStop(1, 'rgba(220,242,255,0)');
+          x.fillStyle = ag; x.fillRect(ax - aw * 0.6, ay - 6, aw * 1.2, ah + 10);
+        });
+        dpsBeacons.forEach(([dx, dy]) => {
+          const dg = x.createRadialGradient(dx, dy, 1, dx, dy, 14);
+          dg.addColorStop(0, 'rgba(60,165,255,0.95)');
+          dg.addColorStop(0.5, 'rgba(30,130,255,0.36)');
+          dg.addColorStop(1, 'rgba(30,130,255,0)');
+          x.fillStyle = dg; x.beginPath(); x.arc(dx, dy, 14, 0, TAU); x.fill();
+        });
+      }
+    });
+  }
+
+  function buildHwNearSprites(s, dpr, tod) {
+    // Передний план на обочине: длинные участки отбойников и шумозащитных экранов (с разрывами на съезды),
+    // дикая поросль кустов, П-образная рамка со знаками «Москва / С.-Петербург», двойные трассовые фонари, км-столбики
+    const seq = [
+      ['hw_lamp_double', 4.3, 40], ['hw_guardrail_long', 0.80, -6], ['hw_guardrail_long', 0.80, 95],
+      ['hw_lamp_double', 4.3, 65], ['hw_hedge', 1.05, 85],
+      ['hw_gantry', 4.5, 110], ['km_post', 0.92, 95],
+      ['hw_lamp_double', 4.3, 45], ['hw_noise_wall', 2.25, -4], ['hw_noise_wall', 2.25, 110],
+      ['hw_lamp_double', 4.3, 80], ['sign_moscow', 2.2, 115],
+      ['hw_guardrail_long', 0.80, -6], ['hw_guardrail_long', 0.80, -6], ['hw_guardrail_long', 0.80, 95],
+      ['hw_lamp_double', 4.3, 75], ['speed_camera', 2.4, 115],
+      ['hw_hedge', 1.05, -10], ['hw_hedge', 1.05, 110],
+      ['hw_lamp_double', 4.3, 60], ['hw_noise_wall', 2.25, -4], ['hw_noise_wall', 2.25, 120],
+      ['km_post', 0.92, 90],
+    ];
+    const H = Math.max(110, Math.round(4.9 * s));
+    const items = [];
+    let cx = 30;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.round(hm * s);
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      cx += w + gap;
+    });
+    const PW = Math.max(1800, Math.round(cx));
+    const grade = tod === 'sunset' ? 'rgba(70,32,74,0.28)' : tod === 'night' ? 'rgba(14,22,44,0.54)' : null;
+
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      const lamps = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 65 || it.x > tx + tw + 65) return;
+        x.fillStyle = 'rgba(0,0,0,0.20)';
+        x.beginPath();
+        x.ellipse(it.x + it.w * 0.5, H - 1.5, Math.max(6, it.w * 0.44), 2.2, 0, 0, TAU);
+        x.fill();
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'hw_lamp_double') {
+          lamps.push([it.x + it.w * 0.14, H - it.h + 5]);
+          lamps.push([it.x + it.w * 0.86, H - it.h + 5]);
+        }
+      });
+      gradeTile(x, tx, tw, H, grade);
+
+      if (tod !== 'day') {
+        const coneA = tod === 'night' ? 0.28 : 0.16;
+        lamps.forEach(([lx, ly]) => {
+          const lg = x.createLinearGradient(lx, ly, lx, H);
+          lg.addColorStop(0, `rgba(255,232,165,${coneA})`);
+          lg.addColorStop(1, 'rgba(255,232,165,0)');
+          x.fillStyle = lg;
+          x.beginPath();
+          x.moveTo(lx - 4, ly); x.lineTo(lx + 4, ly);
+          x.lineTo(lx + 36, H); x.lineTo(lx - 36, H);
+          x.closePath(); x.fill();
+          x.fillStyle = '#fff8dc';
+          x.beginPath(); x.ellipse(lx, ly, 5, 2.6, 0, 0, TAU); x.fill();
+        });
+      }
+    });
+  }
+
   /** Анимированный живой дым и пар из труб ТЭЦ, градирен и котельных (60 FPS, без аллокаций) */
   function drawSmokePlumes(c, layer, offPx, layerY, W, tod, nowSec) {
     const emitters = layer && layer.emitters;
@@ -1231,7 +1444,9 @@ const RaceScene = (() => {
       window.addEventListener('resize', () => { if (this.running) this.resize(); });
       propsLoadListeners.push(() => {
         if (!this.running) return;
-        const ok = (this.env === 'city' && cityPropsReady()) || (this.env === 'industrial' && indPropsReady());
+        const ok = (this.env === 'city' && cityPropsReady()) ||
+          (this.env === 'industrial' && indPropsReady()) ||
+          (this.env === 'highway' && hwPropsReady());
         if (ok && this.sizeKey && this.sizeKey.endsWith('xvec')) this.resize();
       });
     }
@@ -1311,12 +1526,14 @@ const RaceScene = (() => {
       const availH = Math.max(70, hudH - 148);
       const sr = Math.max(28, Math.min(W * 0.125, availH * 0.44, (this.tacho.cx - tr - 18) * 0.50));
       this.speedo = { cx: 12 + sr, cy: this.sceneH + 20 + sr, r: sr };
-      const useSprMap = (this.env === 'city' && cityPropsReady()) || (this.env === 'industrial' && indPropsReady());
+      const useSprMap = (this.env === 'city' && cityPropsReady()) ||
+        (this.env === 'industrial' && indPropsReady()) ||
+        (this.env === 'highway' && hwPropsReady());
       const bgKey = `${sizeKey}x${Math.round(this.scale * 10)}x${useSprMap ? 'spr' : 'vec'}`;
       if (this.sizeKey !== bgKey) {
         this.sizeKey = bgKey;
         if (useSprMap && this.env === 'city') {
-          const maxSkyH = Math.max(120, this.roadTop - 20);
+          const maxSkyH = Math.max(120, this.roadTop - 10);
           this.bg = {
             isSprMap: true,
             far: buildCityFarSprites(this.scale, maxSkyH, dpr, this.tod),
@@ -1324,12 +1541,20 @@ const RaceScene = (() => {
             near: buildCityNearSprites(this.scale, dpr, this.tod),
           };
         } else if (useSprMap && this.env === 'industrial') {
-          const maxSkyH = Math.max(120, this.roadTop - 20);
+          const maxSkyH = Math.max(120, this.roadTop - 10);
           this.bg = {
             isSprMap: true,
             far: buildIndFarSprites(this.scale, maxSkyH, dpr, this.tod),
             mid: buildIndMidSprites(this.scale, maxSkyH, dpr, this.tod),
             near: buildIndNearSprites(this.scale, dpr, this.tod),
+          };
+        } else if (useSprMap && this.env === 'highway') {
+          const maxSkyH = Math.max(120, this.roadTop - 10);
+          this.bg = {
+            isSprMap: true,
+            far: buildHwFarSprites(this.scale, maxSkyH, dpr, this.tod),
+            mid: buildHwMidSprites(this.scale, maxSkyH, dpr, this.tod),
+            near: buildHwNearSprites(this.scale, dpr, this.tod),
           };
         } else {
           this.bg = {
@@ -1708,18 +1933,38 @@ const RaceScene = (() => {
       }
       this.drawClouds(c, camPx * 0.03 + performance.now() * 0.004, pal.cloud);
       this.drawRareSky(c, nowSec);
-      const swH = this.bg.isSprMap ? 20 : 12;
+      const swH = this.bg.isSprMap ? 15 : 12;
       if (this.bg.isSprMap) {
-        const farY0 = this.roadTop - this.bg.far.h - swH;
-        const midY0 = this.roadTop - this.bg.mid.h - (swH - 2);
+        // 1) Дальний план опущен глубоко за полосу земли — никаких серых щелей между 1-м и 2-м слоями!
+        const farY0 = this.roadTop - this.bg.far.h - 6;
         if (this.bg.far.emitters) drawSmokePlumes(c, this.bg.far, camPx * 0.16, farY0, W, this.tod, nowSec);
         drawLayer(c, this.bg.far, camPx * 0.16, farY0, W);
+
+        // 2) Полоса земли/тротуара/обочины рисуется ДО среднего и ближнего планов —
+        // дома и пропы стоят прямо на земле, без серых зазоров между 1-2 и 2-3 слоями!
+        const gg = c.createLinearGradient(0, this.roadTop - swH, 0, this.roadTop);
+        if (this.env === 'highway') {
+          if (this.tod === 'day') { gg.addColorStop(0, '#446f35'); gg.addColorStop(0.55, '#597a40'); gg.addColorStop(1, '#787866'); }
+          else if (this.tod === 'sunset') { gg.addColorStop(0, '#2a2236'); gg.addColorStop(0.6, '#392d42'); gg.addColorStop(1, '#4a384f'); }
+          else { gg.addColorStop(0, '#101d17'); gg.addColorStop(0.6, '#172420'); gg.addColorStop(1, '#222830'); }
+        } else if (this.env === 'industrial') {
+          if (this.tod === 'day') { gg.addColorStop(0, '#6e7075'); gg.addColorStop(1, '#8c8d92'); }
+          else if (this.tod === 'sunset') { gg.addColorStop(0, '#3a2b42'); gg.addColorStop(1, '#4e3a54'); }
+          else { gg.addColorStop(0, '#1a1e29'); gg.addColorStop(1, '#262b38'); }
+        } else {
+          if (this.tod === 'day') { gg.addColorStop(0, '#85827b'); gg.addColorStop(1, '#a9a49b'); }
+          else if (this.tod === 'sunset') { gg.addColorStop(0, '#3e2d48'); gg.addColorStop(1, '#523b59'); }
+          else { gg.addColorStop(0, '#1d202b'); gg.addColorStop(1, '#292d38'); }
+        }
+        c.fillStyle = gg; c.fillRect(0, this.roadTop - swH, W, swH + 1);
+
+        // 3) Средний план стоит на заднем краю полосы земли (roadTop - 11)
+        const midY0 = this.roadTop - this.bg.mid.h - 11;
         if (this.bg.mid.emitters) drawSmokePlumes(c, this.bg.mid, camPx * 0.48, midY0, W, this.tod, nowSec);
         drawLayer(c, this.bg.mid, camPx * 0.48, midY0, W);
-        // тротуар под ближним планом, чтобы фонари/остановка/прожекторы стояли НА тротуаре чуть дальше бордюра!
-        c.fillStyle = pal.sidewalk; c.fillRect(0, this.roadTop - swH, W, swH);
-        c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(0, this.roadTop - swH, W, 1.5);
-        if (this.bg.near) drawLayer(c, this.bg.near, camPx * 0.90, this.roadTop - this.bg.near.h - 11, W);
+
+        // 4) Передний план стоит на переднем краю тротуара/обочины прямо за бордюром (roadTop - 6)
+        if (this.bg.near) drawLayer(c, this.bg.near, camPx * 0.90, this.roadTop - this.bg.near.h - 6, W);
         this.drawRareRoadside(c, nowSec);
       } else {
         drawLayer(c, this.bg.far, camPx * 0.12, this.roadTop - this.bg.far.h - 6, W);
