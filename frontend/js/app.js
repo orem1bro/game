@@ -135,9 +135,18 @@
     return { ctx, w: r.width, h: r.height };
   }
   /** Машина по центру канваса */
-  function drawCarCentered(ctx, code, w, h, padX = 0.86, padY = 0.62, groundK = 0.84, opts = {}) {
+  function drawCarCentered(ctx, code, w, h, padX = 0.86, padY = 0.62, groundK = 0.84, opts = {}, proportional = false) {
     const sp = CarArt.spec(code), ht = CarArt.height(code);
-    const s = Math.min(w * padX / sp.length, h * padY / ht);
+    let s;
+    if (proportional) {
+      // Единый реальный масштаб (px/м) по базе 6.4×2.85 м: велик маленький, легковушка средняя,
+      // буханка высокая, а ПАЗик/ГАЗель/КАМАЗ выглядят реально огромными (с защитой от обрезки гигантов).
+      const refS = Math.min((w * 0.86) / 6.4, (h * 0.76) / 2.85);
+      const fitS = Math.min((w * 0.90) / sp.length, (h * 0.80) / ht);
+      s = Math.min(refS, fitS);
+    } else {
+      s = Math.min(w * padX / sp.length, h * padY / ht);
+    }
     CarArt.draw(ctx, code, (w - sp.length * s) / 2, h * groundK, s, opts);
   }
   const ownedCars = () => {
@@ -417,7 +426,7 @@
     const drawOpts = forceWhite
       ? { tuning: { ...(car.tuning || {}), color: '#e8ecf2', admin_paint: 'none' }, color: '#e8ecf2', lights, time: performance.now() / 1000 }
       : { tuning: car.tuning, lights, time: performance.now() / 1000 };
-    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.85, drawOpts);
+    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.87, drawOpts, true);
     ctx.restore();
     if (showLock && !car.owned) {
       let lockTxt, lockCol;
