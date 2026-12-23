@@ -707,16 +707,31 @@ const RaceScene = (() => {
     return PROP_CACHE[name];
   }
 
-  function cityPropsReady() {
-    for (let i = 0; i < CITY_PROPS.length; i++) {
-      const im = PROP_CACHE[CITY_PROPS[i]];
+  const IND_PROPS = [
+    // дальний план
+    'ind_cooling_tower', 'ind_chimney', 'ind_silos', 'ind_pylon', 'ind_factory_brick', 'ind_hangar', 'boiler_house',
+    // средний план + трубы
+    'ind_tank', 'ind_crane', 'ind_containers', 'heat_pipe_arch', 'ind_rail_tank', 'transformer',
+    'ind_gate_wire', 'ind_kpp', 'garages_metal3',
+    'ind_pipe_high', 'ind_pipe_catwalk', 'ind_pipe_valves', 'ind_pipe_insulated', 'ind_pipe_triple', 'ind_pipe_thick',
+    // ближний план на тротуаре
+    'ind_floodlight', 'fence_po2', 'street_lamp', 'ind_spool_barrels', 'ind_pipes_scrap',
+    'rail_crossing', 'barrier_concrete', 'barrier_plastic', 'tires_stack',
+  ];
+
+  function propsListReady(list) {
+    for (let i = 0; i < list.length; i++) {
+      const im = PROP_CACHE[list[i]];
       if (!im || !im.complete || !im.naturalWidth) return false;
     }
     return true;
   }
+  function cityPropsReady() { return propsListReady(CITY_PROPS); }
+  function indPropsReady() { return propsListReady(IND_PROPS); }
 
-  // Предзагрузка спрайтов района в фоне
+  // Предзагрузка спрайтов Района и Промзоны в фоне
   CITY_PROPS.forEach((n) => loadProp(n));
+  IND_PROPS.forEach((n) => loadProp(n));
 
   function drawProp(ctx, name, x, H, targetH) {
     const im = loadProp(name);
@@ -744,6 +759,10 @@ const RaceScene = (() => {
     dk_cinema: [[0.801,0.276,0.013,0.108],[0.304,0.29,0.063,0.292],[0.851,0.295,0.016,0.099],[0.207,0.299,0.06,0.283],[0.115,0.314,0.058,0.283],[0.901,0.323,0.011,0.094],[0.943,0.342,0.011,0.09],[0.572,0.512,0.011,0.104],[0.257,0.54,0.011,0.043],[0.941,0.573,0.013,0.033],[0.212,0.686,0.058,0.043],[0.304,0.686,0.066,0.174],[0.509,0.686,0.071,0.156],[0.162,0.691,0.008,0.137],[0.441,0.691,0.032,0.17],[0.117,0.696,0.042,0.151],[0.801,0.71,0.016,0.033],[0.209,0.738,0.06,0.118],[0.801,0.757,0.016,0.061]],
     fire_station: [[0.604,0.458,0.019,0.016],[0.675,0.468,0.061,0.032],[0.764,0.51,0.033,0.01],[0.355,0.561,0.03,0.022],[0.211,0.564,0.014,0.016],[0.452,0.568,0.025,0.026],[0.548,0.584,0.025,0.019],[0.079,0.587,0.014,0.026],[0.209,0.587,0.011,0.058],[0.355,0.59,0.014,0.051],[0.374,0.59,0.011,0.051],[0.634,0.59,0.025,0.022],[0.468,0.6,0.008,0.055],[0.449,0.603,0.014,0.048],[0.551,0.606,0.025,0.051],[0.728,0.606,0.019,0.013],[0.805,0.613,0.008,0.016],[0.634,0.616,0.025,0.048],[0.084,0.619,0.005,0.042],[0.725,0.625,0.008,0.042],[0.739,0.625,0.008,0.016],[0.91,0.629,0.014,0.019],[0.802,0.635,0.014,0.039],[0.907,0.654,0.008,0.039]],
     universam: [[0.117,0.435,0.185,0.11],[0.315,0.435,0.09,0.11],[0.413,0.435,0.093,0.11],[0.514,0.435,0.087,0.11],[0.607,0.435,0.096,0.11],[0.764,0.449,0.101,0.116],[0.115,0.558,0.09,0.294],[0.21,0.558,0.09,0.301],[0.312,0.558,0.093,0.301],[0.416,0.558,0.09,0.301],[0.514,0.558,0.087,0.294],[0.613,0.558,0.087,0.294],[0.767,0.599,0.038,0.205],[0.822,0.599,0.041,0.192]],
+    ind_factory_brick: [[0.71,0.281,0.019,0.012],[0.732,0.281,0.062,0.016],[0.815,0.281,0.041,0.02],[0.856,0.281,0.019,0.02],[0.699,0.465,0.008,0.02],[0.71,0.465,0.006,0.02],[0.755,0.465,0.017,0.025],[0.776,0.465,0.01,0.025],[0.79,0.465,0.01,0.025],[0.803,0.465,0.006,0.025],[0.846,0.473,0.019,0.061],[0.869,0.477,0.031,0.061],[0.658,0.494,0.008,0.037],[0.67,0.494,0.01,0.037],[0.683,0.494,0.01,0.037],[0.697,0.494,0.01,0.037],[0.757,0.498,0.016,0.033],[0.79,0.498,0.01,0.037],[0.385,0.51,0.012,0.09],[0.4,0.51,0.023,0.09],[0.235,0.514,0.05,0.238],[0.511,0.514,0.023,0.037],[0.538,0.514,0.023,0.037],[0.776,0.514,0.01,0.02],[0.1,0.518,0.048,0.234],[0.127,0.523,0.012,0.033],[0.418,0.527,0.006,0.025],[0.373,0.559,0.008,0.041],[0.511,0.559,0.023,0.041],[0.538,0.559,0.023,0.041],[0.373,0.609,0.008,0.143],[0.385,0.609,0.012,0.041],[0.4,0.609,0.023,0.143],[0.511,0.609,0.023,0.143],[0.538,0.609,0.008,0.02],[0.247,0.658,0.012,0.094],[0.385,0.658,0.012,0.094],[0.418,0.658,0.006,0.094],[0.538,0.658,0.023,0.094],[0.784,0.74,0.043,0.143],[0.737,0.744,0.043,0.148],[0.106,0.76,0.033,0.041],[0.142,0.76,0.006,0.041],[0.235,0.76,0.039,0.041],[0.278,0.76,0.006,0.041],[0.375,0.76,0.006,0.041],[0.385,0.76,0.012,0.041],[0.4,0.76,0.021,0.041],[0.511,0.76,0.023,0.041],[0.538,0.76,0.012,0.041],[0.553,0.76,0.008,0.041],[0.111,0.809,0.012,0.037],[0.127,0.809,0.021,0.041],[0.235,0.809,0.023,0.037],[0.263,0.809,0.012,0.037],[0.278,0.809,0.006,0.037],[0.375,0.809,0.006,0.037],[0.385,0.809,0.012,0.037],[0.4,0.809,0.021,0.037],[0.553,0.809,0.01,0.037],[0.522,0.822,0.012,0.025],[0.538,0.826,0.012,0.02]],
+    ind_hangar: [[0.181,0.186,0.032,0.063],[0.222,0.204,0.017,0.081],[0.847,0.217,0.013,0.027],[0.494,0.222,0.021,0.013],[0.637,0.231,0.013,0.018],[0.875,0.244,0.015,0.013],[0.14,0.276,0.021,0.135],[0.652,0.28,0.024,0.054],[0.282,0.316,0.015,0.063],[0.194,0.321,0.039,0.063],[0.237,0.321,0.013,0.058],[0.258,0.321,0.019,0.054],[0.301,0.321,0.017,0.054],[0.327,0.321,0.011,0.049],[0.177,0.325,0.011,0.049],[0.669,0.352,0.015,0.022],[0.198,0.433,0.009,0.049],[0.226,0.433,0.013,0.063],[0.155,0.437,0.013,0.013]],
+    ind_kpp: [[0.25,0.419,0.116,0.263],[0.394,0.419,0.132,0.158],[0.583,0.427,0.019,0.021],[0.693,0.435,0.041,0.233],[0.585,0.519,0.01,0.054],[0.394,0.602,0.039,0.075],[0.492,0.602,0.035,0.075],[0.446,0.615,0.029,0.062],[0.589,0.702,0.014,0.046],[0.721,0.735,0.01,0.046]],
+    boiler_house: [[0.338,0.719,0.123,0.047],[0.526,0.719,0.083,0.05]],
   };
 
   function drawExactLitWindows(x, items, H, tx, tw, tod, seed) {
@@ -940,6 +959,256 @@ const RaceScene = (() => {
     });
   }
 
+
+  // ---------- Модульная 3-слойная «🏭 Промзона» с трубами на разных планах и живым дымом ----------
+  function buildIndFarSprites(s, maxSkyH, dpr, tod) {
+    const seq = [
+      ['ind_cooling_tower', 6.3, -14], ['ind_chimney', 7.4, -6], ['ind_silos', 5.9, -10],
+      ['ind_pylon', 6.8, -12], ['ind_factory_brick', 4.3, -12], ['ind_cooling_tower', 6.5, -10],
+      ['ind_chimney', 7.3, -8], ['boiler_house', 6.1, -10], ['ind_silos', 6.0, -8],
+      ['ind_pylon', 6.7, -14], ['ind_cooling_tower', 6.2, -10], ['ind_chimney', 7.2, -8],
+      ['ind_hangar', 3.9, -10],
+    ];
+    const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(8.2 * s)));
+    const items = [];
+    const emitters = [];
+    let cx = 0;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.min(H, Math.round(hm * s));
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      if (name === 'ind_chimney') emitters.push({ x: cx + w * 0.56, y: H - h + 4, kind: 'chimney' });
+      else if (name === 'ind_cooling_tower') emitters.push({ x: cx + w * 0.50, y: H - h + 6, kind: 'cooling' });
+      else if (name === 'boiler_house') emitters.push({ x: cx + w * 0.82, y: H - h * 0.96, kind: 'boiler' });
+      cx += w + gap;
+    });
+    const PW = Math.max(1000, Math.round(cx));
+    const silCol = tod === 'day' ? '#9aa8b8' : tod === 'sunset' ? '#402256' : '#0c1224';
+    const grade = tod === 'day' ? 'rgba(170,188,206,0.30)' : tod === 'sunset' ? 'rgba(84,34,92,0.60)' : 'rgba(10,18,40,0.80)';
+
+    const layer = makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      const r = rng(31);
+      x.fillStyle = silCol;
+      for (let px = 0; px < PW;) {
+        const bw = 50 + r() * 80, bh = H * (0.28 + r() * 0.26);
+        if (px + bw >= tx - 4 && px <= tx + tw + 4) x.fillRect(px, H - bh, bw + 1, bh);
+        px += bw;
+      }
+      const beacons = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'ind_chimney') beacons.push([it.x + it.w * 0.56, H - it.h + 2]);
+        else if (it.name === 'boiler_house') beacons.push([it.x + it.w * 0.82, H - it.h * 0.96]);
+      });
+      gradeTile(x, tx, tw, H, grade);
+      if (tod !== 'day') {
+        drawExactLitWindows(x, items, H, tx, tw, tod, 211);
+        beacons.forEach(([bx, by]) => {
+          const bg = x.createRadialGradient(bx, by, 1, bx, by, 10);
+          bg.addColorStop(0, 'rgba(255,60,60,0.95)');
+          bg.addColorStop(0.45, 'rgba(255,40,48,0.38)');
+          bg.addColorStop(1, 'rgba(255,40,48,0)');
+          x.fillStyle = bg; x.beginPath(); x.arc(bx, by, 10, 0, TAU); x.fill();
+          x.fillStyle = '#ff5252'; x.beginPath(); x.arc(bx, by, 2.5, 0, TAU); x.fill();
+        });
+      }
+    });
+    layer.emitters = emitters;
+    return layer;
+  }
+
+  function buildIndMidSprites(s, maxSkyH, dpr, tod) {
+    // Плотная промышленная застройка + трубы, которые уходят ЗА здания и выходят ПЕРЕД ними (с разрывами)
+    const seq = [
+      ['ind_factory_brick', 4.3, -4], ['ind_tank', 2.5, 6], ['ind_crane', 5.2, -14],
+      ['ind_containers', 2.7, 4], ['ind_hangar', 3.6, 2], ['heat_pipe_arch', 2.9, -4],
+      ['ind_silos', 6.1, -6], ['ind_rail_tank', 2.35, 6], ['ind_factory_brick', 4.1, 2],
+      ['transformer', 1.75, 4], ['ind_gate_wire', 1.9, 4], ['ind_kpp', 2.3, 6],
+      ['ind_tank', 2.6, 4], ['ind_hangar', 3.5, 4], ['ind_crane', 5.0, -18],
+      ['ind_containers', 2.7, 6], ['boiler_house', 5.8, -4], ['garages_metal3', 1.6, 6],
+      ['ind_factory_brick', 4.2, 4], ['ind_rail_tank', 2.35, 4],
+    ];
+    const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(6.6 * s)));
+    const items = [];
+    const emitters = [];
+    let cx = 0;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.min(H, Math.round(hm * s));
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      if (name === 'boiler_house') emitters.push({ x: cx + w * 0.82, y: H - h * 0.96, kind: 'boiler' });
+      cx += w + gap;
+    });
+    const PW = Math.max(1400, Math.round(cx));
+
+    // Трубы на эстакаде ЗА зданиями (идут участками, скрываются за цехами и снова выходят)
+    const backPipeRuns = [
+      ['ind_pipe_high', 0.00, 2.55, 2],
+      ['ind_pipe_catwalk', 0.34, 2.45, 2],
+      ['ind_pipe_high', 0.68, 2.55, 2],
+    ];
+    const backPipes = [];
+    backPipeRuns.forEach(([pname, sf, hm, reps]) => {
+      let px = Math.round(PW * sf);
+      const ph = Math.round(hm * s);
+      const pw = propW(pname, ph);
+      for (let k = 0; k < reps; k++) {
+        backPipes.push({ name: pname, x: px, w: pw, h: ph });
+        px += pw - 4;
+      }
+    });
+
+    // Более низкие участки труб ПЕРЕД частью зданий (и прерываются на проездах/у цехов)
+    const frontPipeRuns = [
+      ['ind_pipe_valves', 0.14, 1.45, 1],
+      ['ind_pipe_insulated', 0.44, 1.30, 1],
+      ['ind_pipe_triple', 0.78, 1.25, 1],
+    ];
+    const frontPipes = [];
+    frontPipeRuns.forEach(([pname, sf, hm, reps]) => {
+      let px = Math.round(PW * sf);
+      const ph = Math.round(hm * s);
+      const pw = propW(pname, ph);
+      for (let k = 0; k < reps; k++) {
+        frontPipes.push({ name: pname, x: px, w: pw, h: ph });
+        px += pw - 4;
+      }
+    });
+
+    const grade = tod === 'sunset' ? 'rgba(86,38,82,0.40)' : tod === 'night' ? 'rgba(12,20,42,0.66)' : null;
+    const layer = makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      backPipes.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+      });
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+      });
+      frontPipes.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+      });
+      gradeTile(x, tx, tw, H, grade);
+      drawExactLitWindows(x, items, H, tx, tw, tod, 257);
+    });
+    layer.emitters = emitters;
+    return layer;
+  }
+
+  function buildIndNearSprites(s, dpr, tod) {
+    // Передний план на тротуаре: прожекторные мачты, фонари, редкие короткие трубы/забор ПО-2/бочки/ж-д переезд
+    const seq = [
+      ['ind_floodlight', 5.1, 130], ['fence_po2', 1.25, 2], ['fence_po2', 1.25, 110],
+      ['street_lamp', 3.8, 115], ['ind_spool_barrels', 1.08, 135],
+      ['street_lamp', 3.8, 105], ['ind_pipe_thick', 1.05, 130],
+      ['ind_floodlight', 5.1, 145], ['ind_pipes_scrap', 0.90, 120],
+      ['street_lamp', 3.8, 125], ['rail_crossing', 2.25, 145],
+      ['street_lamp', 3.8, 115], ['barrier_concrete', 0.72, 10], ['barrier_plastic', 0.62, 135],
+      ['ind_floodlight', 5.1, 150], ['fence_po2', 1.25, 2], ['ind_gate_wire', 1.45, 135],
+      ['street_lamp', 3.8, 130], ['ind_pipe_valves', 1.12, 135],
+      ['street_lamp', 3.8, 135], ['tires_stack', 0.70, 115],
+    ];
+    const H = Math.max(110, Math.round(5.4 * s));
+    const items = [];
+    let cx = 36;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.round(hm * s);
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      cx += w + gap;
+    });
+    const PW = Math.max(1800, Math.round(cx));
+    const grade = tod === 'sunset' ? 'rgba(70,32,74,0.28)' : tod === 'night' ? 'rgba(14,22,44,0.54)' : null;
+
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      const bulbs = [];
+      const floods = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 70 || it.x > tx + tw + 70) return;
+        x.fillStyle = 'rgba(0,0,0,0.24)';
+        x.beginPath();
+        x.ellipse(it.x + it.w * 0.5, H - 1.5, Math.max(6, it.w * 0.42), 2.5, 0, 0, TAU);
+        x.fill();
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'street_lamp') bulbs.push([it.x + it.w * 0.86, H - it.h + 4]);
+        else if (it.name === 'ind_floodlight') floods.push([it.x + it.w * 0.50, H - it.h * 0.92]);
+      });
+      gradeTile(x, tx, tw, H, grade);
+
+      if (tod !== 'day') {
+        const coneA = tod === 'night' ? 0.30 : 0.18;
+        bulbs.forEach(([lx, ly]) => {
+          const lg = x.createLinearGradient(lx, ly, lx, H);
+          lg.addColorStop(0, `rgba(255,224,135,${coneA})`);
+          lg.addColorStop(1, 'rgba(255,224,135,0)');
+          x.fillStyle = lg;
+          x.beginPath();
+          x.moveTo(lx - 4, ly); x.lineTo(lx + 4, ly);
+          x.lineTo(lx + 34, H); x.lineTo(lx - 34, H);
+          x.closePath(); x.fill();
+          x.fillStyle = '#fff5cc';
+          x.beginPath(); x.ellipse(lx, ly, 5, 2.8, 0, 0, TAU); x.fill();
+        });
+        const fA = tod === 'night' ? 0.24 : 0.14;
+        floods.forEach(([fx, fy]) => {
+          const fg = x.createLinearGradient(fx, fy, fx, H);
+          fg.addColorStop(0, `rgba(220,242,255,${fA})`);
+          fg.addColorStop(1, 'rgba(220,242,255,0)');
+          x.fillStyle = fg;
+          x.beginPath();
+          x.moveTo(fx - 12, fy); x.lineTo(fx + 12, fy);
+          x.lineTo(fx + 70, H); x.lineTo(fx - 70, H);
+          x.closePath(); x.fill();
+          x.fillStyle = '#eef8ff';
+          x.beginPath(); x.ellipse(fx, fy, 13, 4.5, 0, 0, TAU); x.fill();
+        });
+      }
+    });
+  }
+
+  /** Анимированный живой дым и пар из труб ТЭЦ, градирен и котельных (60 FPS, без аллокаций) */
+  function drawSmokePlumes(c, layer, offPx, layerY, W, tod, nowSec) {
+    const emitters = layer && layer.emitters;
+    if (!emitters || !emitters.length) return;
+    const lw = layer.w;
+    let ox = -(((offPx % lw) + lw) % lw);
+    c.save();
+    for (; ox < W + 160; ox += lw) {
+      for (let ei = 0; ei < emitters.length; ei++) {
+        const em = emitters[ei];
+        const sx0 = ox + em.x;
+        if (sx0 < -160 || sx0 > W + 160) continue;
+        const sy0 = layerY + em.y;
+        const isCool = em.kind === 'cooling';
+        const nPuffs = isCool ? 8 : 7;
+        const speed = isCool ? 0.18 : 0.25;
+        for (let k = 0; k < nPuffs; k++) {
+          const p = (nowSec * speed + k / nPuffs + ei * 0.17) % 1;
+          const dx = p * (isCool ? 74 : 58) + Math.sin(p * 6 + k + ei) * 5;
+          const dy = p * (isCool ? 72 : 62);
+          const rx = (isCool ? 14 : 6) + p * (isCool ? 28 : 19);
+          const ry = rx * 0.76;
+          const fadeIn = Math.min(1, p * 4.5);
+          const a = (1 - p) * Math.sin(fadeIn * Math.PI * 0.5) * (isCool ? 0.52 : 0.44);
+          if (a <= 0.01) continue;
+          if (tod === 'day') {
+            c.fillStyle = isCool ? `rgba(240,245,252,${a})` : `rgba(186,192,202,${a})`;
+          } else if (tod === 'sunset') {
+            c.fillStyle = isCool ? `rgba(236,164,186,${a})` : `rgba(150,96,128,${a})`;
+          } else {
+            c.fillStyle = isCool ? `rgba(116,134,168,${a * 0.72})` : `rgba(76,88,116,${a * 0.68})`;
+          }
+          c.beginPath();
+          c.ellipse(sx0 + dx, sy0 - dy, rx, ry, 0, 0, TAU);
+          c.fill();
+        }
+      }
+    }
+    c.restore();
+  }
+
   // ======================================================================
   class Scene {
     constructor(canvas, btns) {
@@ -957,8 +1226,9 @@ const RaceScene = (() => {
       this.bindControls();
       window.addEventListener('resize', () => { if (this.running) this.resize(); });
       propsLoadListeners.push(() => {
-        if (!this.running || this.env !== 'city' || !cityPropsReady()) return;
-        if (this.sizeKey && this.sizeKey.endsWith('xvec')) this.resize();
+        if (!this.running) return;
+        const ok = (this.env === 'city' && cityPropsReady()) || (this.env === 'industrial' && indPropsReady());
+        if (ok && this.sizeKey && this.sizeKey.endsWith('xvec')) this.resize();
       });
     }
 
@@ -1037,21 +1307,29 @@ const RaceScene = (() => {
       const availH = Math.max(70, hudH - 148);
       const sr = Math.max(28, Math.min(W * 0.125, availH * 0.44, (this.tacho.cx - tr - 18) * 0.50));
       this.speedo = { cx: 12 + sr, cy: this.sceneH + 20 + sr, r: sr };
-      const useCitySprites = this.env === 'city' && cityPropsReady();
-      const bgKey = `${sizeKey}x${Math.round(this.scale * 10)}x${useCitySprites ? 'spr' : 'vec'}`;
+      const useSprMap = (this.env === 'city' && cityPropsReady()) || (this.env === 'industrial' && indPropsReady());
+      const bgKey = `${sizeKey}x${Math.round(this.scale * 10)}x${useSprMap ? 'spr' : 'vec'}`;
       if (this.sizeKey !== bgKey) {
         this.sizeKey = bgKey;
-        if (useCitySprites) {
+        if (useSprMap && this.env === 'city') {
           const maxSkyH = Math.max(120, this.roadTop - 20);
           this.bg = {
-            isCitySpr: true,
+            isSprMap: true,
             far: buildCityFarSprites(this.scale, maxSkyH, dpr, this.tod),
             mid: buildCityMidSprites(this.scale, maxSkyH, dpr, this.tod),
             near: buildCityNearSprites(this.scale, dpr, this.tod),
           };
+        } else if (useSprMap && this.env === 'industrial') {
+          const maxSkyH = Math.max(120, this.roadTop - 20);
+          this.bg = {
+            isSprMap: true,
+            far: buildIndFarSprites(this.scale, maxSkyH, dpr, this.tod),
+            mid: buildIndMidSprites(this.scale, maxSkyH, dpr, this.tod),
+            near: buildIndNearSprites(this.scale, dpr, this.tod),
+          };
         } else {
           this.bg = {
-            isCitySpr: false,
+            isSprMap: false,
             far: buildFar(Math.round(this.roadTop * 0.78), dpr, this.env, this.tod),
             mid: buildMid(Math.round(this.roadTop * 0.62), dpr, this.env, this.tod),
             near: null,
@@ -1426,11 +1704,15 @@ const RaceScene = (() => {
       }
       this.drawClouds(c, camPx * 0.03 + performance.now() * 0.004, pal.cloud);
       this.drawRareSky(c, nowSec);
-      const swH = this.bg.isCitySpr ? 20 : 12;
-      if (this.bg.isCitySpr) {
-        drawLayer(c, this.bg.far, camPx * 0.16, this.roadTop - this.bg.far.h - swH, W);
-        drawLayer(c, this.bg.mid, camPx * 0.48, this.roadTop - this.bg.mid.h - (swH - 2), W);
-        // тротуар под ближним планом, чтобы фонари/остановка стояли НА тротуаре чуть дальше бордюра!
+      const swH = this.bg.isSprMap ? 20 : 12;
+      if (this.bg.isSprMap) {
+        const farY0 = this.roadTop - this.bg.far.h - swH;
+        const midY0 = this.roadTop - this.bg.mid.h - (swH - 2);
+        if (this.bg.far.emitters) drawSmokePlumes(c, this.bg.far, camPx * 0.16, farY0, W, this.tod, nowSec);
+        drawLayer(c, this.bg.far, camPx * 0.16, farY0, W);
+        if (this.bg.mid.emitters) drawSmokePlumes(c, this.bg.mid, camPx * 0.48, midY0, W, this.tod, nowSec);
+        drawLayer(c, this.bg.mid, camPx * 0.48, midY0, W);
+        // тротуар под ближним планом, чтобы фонари/остановка/прожекторы стояли НА тротуаре чуть дальше бордюра!
         c.fillStyle = pal.sidewalk; c.fillRect(0, this.roadTop - swH, W, swH);
         c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(0, this.roadTop - swH, W, 1.5);
         if (this.bg.near) drawLayer(c, this.bg.near, camPx * 0.90, this.roadTop - this.bg.near.h - 11, W);
