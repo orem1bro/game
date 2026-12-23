@@ -1251,13 +1251,13 @@ const RaceScene = (() => {
     // Средний план: сплошная густая лесополоса на заднике + придорожные комплексы (АЗС, мотель, переход, ДПС, трактир, фура)
     const seq = [
       ['hw_forest_pine', 5.2, -16], ['hw_azs', 3.4, 4], ['gas_pylon', 3.0, 12],
-      ['hw_forest_mixed', 5.1, -18], ['hw_motel', 4.1, 8], ['hw_semi_truck', 2.65, 16],
+      ['hw_forest_mixed', 5.1, -18], ['hw_motel', 4.1, 8], ['hw_semi_truck', 1.62, 16],
       ['tree_birch', 4.1, -12], ['hw_forest_pine', 5.3, -10], ['hw_overpass', 4.4, 8],
       ['hw_spruce_group', 4.9, -12], ['hw_dps_station', 4.3, 14], ['city_stele', 3.5, 16],
       ['hw_forest_mixed', 5.2, -14], ['hw_traktir', 3.0, 10], ['fruit_stall', 2.1, 14],
       ['tree_pine', 4.6, -12], ['hw_autoservice', 3.05, 8], ['hw_garage_brick', 2.85, 14],
       ['hw_forest_pine', 5.1, -16], ['cafe_wood', 2.65, 12], ['billboard', 3.1, 16],
-      ['hw_spruce_group', 5.0, -14], ['hw_semi_truck', 2.65, 14], ['tree_spruce', 4.3, -10],
+      ['hw_spruce_group', 5.0, -14], ['hw_semi_truck', 1.62, 14], ['tree_spruce', 4.3, -10],
     ];
     const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(5.8 * s)));
     const items = [];
