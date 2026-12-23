@@ -2247,6 +2247,11 @@ async def redeem_promo(body: PromoIn, user: User = Depends(get_current_user), s:
     promo = PROMO_CODES.get(code)
     if not promo:
         raise HTTPException(404, "Промокод не найден или уже не действует")
+    max_lvl = int(promo.get("max_level", 0) or 0)
+    if max_lvl > 0:
+        cur_lvl = max(int(user.level or 1), level_progress(user.xp or 0, MAX_LEVEL)[0])
+        if cur_lvl > max_lvl:
+            raise HTTPException(400, f"Промокод {code} доступен только новичкам до {max_lvl} уровня включительно!")
     used = [str(x).strip().upper() for x in (getattr(user, "used_promos", None) or [])]
     if code in used:
         raise HTTPException(400, "Ты уже активировал этот промокод!")

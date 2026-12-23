@@ -358,7 +358,7 @@
     drawGarage();
   }
 
-  function drawStageCanvas(cv, car, showLock) {
+  function drawStageCanvas(cv, car, showLock, forceWhite = false) {
     if (!cv || !cv.offsetParent) return;
     const { ctx, w, h } = fitCanvas(cv);
     const tod = 'sunset';
@@ -404,10 +404,11 @@
     ctx.fillRect(0, h * 0.9, w, 4);
     if (!car) return;
     ctx.save();
-    if (!car.owned) ctx.filter = 'brightness(0.55) saturate(0.6)';
-    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.86, {
-      tuning: car.tuning, lights, time: performance.now() / 1000,
-    });
+    if (!car.owned && !forceWhite) ctx.filter = 'brightness(0.55) saturate(0.6)';
+    const drawOpts = forceWhite
+      ? { tuning: { ...(car.tuning || {}), color: '#eef2f7', admin_paint: 'none' }, color: '#eef2f7', lights, time: performance.now() / 1000 }
+      : { tuning: car.tuning, lights, time: performance.now() / 1000 };
+    drawCarCentered(ctx, car.code, w, h, 0.72, 0.58, 0.86, drawOpts);
     ctx.restore();
     if (showLock && !car.owned) {
       let lockTxt, lockCol;
@@ -450,7 +451,7 @@
       drawStageCanvas($('tune-canvas'), car, false);
     }
   }
-  function drawShowroom() { drawStageCanvas($('showroom-canvas'), curShowroomCar(), true); }
+  function drawShowroom() { drawStageCanvas($('showroom-canvas'), curShowroomCar(), true, true); }
 
   function stopPreviewLoop() {
     if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = null; }

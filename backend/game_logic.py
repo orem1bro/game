@@ -20,6 +20,7 @@ PROMO_CODES = {
         "coins": 500_000,
         "crystals": 30,
         "energy": 0,
+        "max_level": 6,
         "label": "Стартовый бонус",
     },
 }
