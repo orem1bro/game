@@ -697,10 +697,11 @@ const RaceScene = (() => {
   function loadProp(name) {
     if (!PROP_CACHE[name]) {
       const im = new Image();
-      im.onload = () => {
+      const notify = () => {
         propsLoadListeners.forEach((fn) => { try { fn(name); } catch (_) {} });
       };
-      im.onerror = () => { im._failed = true; };
+      im.onload = notify;
+      im.onerror = () => { im._failed = true; notify(); };
       im.src = `img/props/${name}.webp`;
       PROP_CACHE[name] = im;
     }
@@ -720,11 +721,14 @@ const RaceScene = (() => {
   ];
 
   function propsListReady(list) {
+    let ok = 0;
     for (let i = 0; i < list.length; i++) {
       const im = PROP_CACHE[list[i]];
-      if (!im || !im.complete || !im.naturalWidth) return false;
+      if (!im) return false;
+      if (im.complete && im.naturalWidth > 0) ok++;
+      else if (!im._failed) return false;
     }
-    return true;
+    return ok >= Math.ceil(list.length * 0.8);
   }
   function cityPropsReady() { return propsListReady(CITY_PROPS); }
   function indPropsReady() { return propsListReady(IND_PROPS); }

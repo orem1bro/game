@@ -2173,74 +2173,8 @@ const CarArt = (() => {
     }
 
     const drawBodyAddons = () => {
-    // внешние обвесы (street / widebody / drag_pro) — рисуются поверх и вектора, и PNG/WebP-спрайтов!
-    const bk = t.bodykit || 'none';
-      if (bk !== 'none') {
-        const L = sp.length, botY = Math.min(...sp.body.map((p) => p[1]));
-        const skirtH = sp.wheelR > 0.5 ? 0.16 : 0.08;
-        // сплиттер + боковые юбки + задний диффузор
-        H.poly([[0.0, botY - 0.04], [L + 0.14, botY - 0.04], [L + 0.18, botY + skirtH], [0.02, botY + skirtH]], '#16171d');
-        H.line([[0.04, botY - 0.02], [L + 0.14, botY - 0.02]], bk === 'drag_pro' ? '#ff3b3b' : '#2ea8ff', H.lw * 0.8);
-        if (bk === 'widebody' || bk === 'drag_pro') {
-          // расширители арок + канарды спереди + ковш/воздухозаборник на капоте
-          sp.wheels.forEach((wx) => {
-            ctx.beginPath();
-            ctx.arc(wx * s, -(sp.wheelR - suspY) * s, sp.wheelR * 1.24 * s, Math.PI * 1.08, Math.PI * 1.92);
-            ctx.strokeStyle = '#181a22'; ctx.lineWidth = Math.max(2.5, s * 0.08); ctx.stroke();
-          });
-          H.line([[L - 0.04, botY + 0.02], [L + 0.12, botY + 0.14]], '#cfd6e0', H.lw * 0.8); // стойка сплиттера
-          if (sp.wheelR < 0.5) {
-            const hx = L - 0.72, hy = (sp.headlight ? sp.headlight[1] : 0.72) + 0.18;
-            H.poly([[hx - 0.36, hy], [hx + 0.12, hy - 0.03], [hx + 0.08, hy + 0.10], [hx - 0.30, hy + 0.11]], '#1a1c24');
-          }
-        }
-        if (bk === 'drag_pro') {
-          // вилли-бар (wheelie bar) + тормозной парашют сзади!
-          H.line([[0.06, botY + 0.06], [-0.95, botY - 0.06]], '#d0d6e0', H.lw * 1.1);
-          H.line([[0.06, botY + 0.24], [-0.95, botY - 0.06]], '#9aa1ad', H.lw * 0.9);
-          H.circle(-0.98, botY - 0.06, 0.08, '#222');
-          H.circle(-0.98, botY - 0.06, 0.04, '#ff3b3b', false);
-          H.rect(-0.22, botY + 0.24, 0.02, botY + 0.50, '#22242d');                       // контейнер парашюта
-          H.line([[-0.22, botY + 0.37], [0.02, botY + 0.37]], '#ff3b3b', H.lw * 0.9);
-        }
-      }
-
-      // внедорожный тюнинг: кенгурятник + экспедиционный бак/канистра + шноркель
-      const ob = Number(t.off_bumper) || 0;
-      if (ob > 0 && sp.headlight) {
-        const L = sp.length, hy = sp.headlight[1];
-        const botY = Math.min(...sp.body.map((p) => p[1]));
-        H.line([[L - 0.10, botY + 0.04], [L + 0.16, botY + 0.10], [L + 0.18, hy + 0.14], [L - 0.06, hy + 0.16]], '#242832', H.lw * 1.9);
-        H.line([[L - 0.02, hy - 0.04], [L + 0.18, hy - 0.02]], '#3a4150', H.lw * 1.3);
-        H.circle(L + 0.17, botY + 0.13, 0.042, '#e53935'); // крюк лебёдки
-        if (ob >= 2) {
-          // красная экспедиционная канистра сзади/на крыше
-          const jx = 0.06, jy = botY + 0.28;
-          H.rect(jx - 0.20, jy, jx - 0.02, jy + 0.28, '#d32f2f');
-          H.line([[jx - 0.17, jy + 0.05], [jx - 0.05, jy + 0.23]], '#8e1b1b', H.lw * 0.7);
-          H.line([[jx - 0.05, jy + 0.05], [jx - 0.17, jy + 0.23]], '#8e1b1b', H.lw * 0.7);
-        }
-      }
-      const osn = Number(t.off_snorkel) || 0;
-      if (osn > 0 && sp.roof) {
-        const [rx, ry] = sp.roof;
-        const sx0 = Math.min(sp.length - 0.45, rx + 0.72), sy0 = Math.max(0.65, ry - 0.46);
-        H.line([[sx0 + 0.22, sy0], [sx0, sy0 + 0.05], [rx + 0.34, ry + 0.10]], '#1c1f28', H.lw * 1.8);
-        H.rect(rx + 0.26, ry + 0.08, rx + 0.44, ry + 0.20, osn >= 3 ? '#d97706' : '#242833'); // голова шноркеля / циклон
-      }
-
-      // спойлер (тюнинг)
-      if (t.spoiler && t.spoiler !== 'none') {
-        const pt = sp.spoilerPt || [0.22, Math.max(0.85, (sp.body[2] ? sp.body[2][1] : 0.9) + 0.04)];
-        const [sx, sy] = pt;
-        if (t.spoiler === 'lip') {
-          H.poly([[sx - 0.18, sy], [sx + 0.22, sy], [sx + 0.14, sy + 0.08], [sx - 0.22, sy + 0.09]], '#16161c');
-        } else if (t.spoiler === 'gt') {
-          H.line([[sx - 0.06, sy], [sx - 0.14, sy + 0.26]], '#18181f', H.lw * 1.4);
-          H.line([[sx + 0.08, sy], [sx + 0.02, sy + 0.26]], '#18181f', H.lw * 1.4);
-          H.poly([[sx - 0.34, sy + 0.26], [sx + 0.22, sy + 0.22], [sx + 0.20, sy + 0.30], [sx - 0.36, sy + 0.34]], '#1b1d24');
-        }
-      }
+      // Навесные векторные детали (обвесы, спойлеры, кенгурятники, шноркели, декор крыши)
+      // отключены, чтобы не перекрывать детальные 2D-спрайты. Оставлены только мигалки и свет фар.
 
       // мигалки на крыше
       if (t.siren && t.siren !== 'none' && sp.roof) {
@@ -2276,55 +2210,28 @@ const CarArt = (() => {
         }
       }
 
-      // Админ-эксклюзив: декор на крыше (корона / рога / нимб / VIP-балка ФСО)
-      const ar = t.admin_roof || 'none';
-      if (ar !== 'none' && sp.roof) {
+      // Админ-эксклюзив: VIP-балка ФСО (мигалка)
+      if (t.admin_roof === 'vip_siren' && sp.roof) {
         const [rx, ry] = sp.roof;
-        const bob = Math.sin(now * 3.6) * 0.045;
-        if (ar === 'crown') {
-          const cy = ry + 0.12 + bob;
-          ctx.save(); ctx.shadowColor = '#ffd54a'; ctx.shadowBlur = 12;
-          H.poly([
-            [rx - 0.24, cy], [rx - 0.28, cy + 0.24], [rx - 0.11, cy + 0.13],
-            [rx, cy + 0.28], [rx + 0.11, cy + 0.13], [rx + 0.28, cy + 0.24], [rx + 0.24, cy],
-          ], '#ffd54a');
-          H.circle(rx, cy + 0.09, 0.04, '#ff2a4b', false);
-          H.circle(rx - 0.14, cy + 0.08, 0.03, '#00e5ff', false);
-          H.circle(rx + 0.14, cy + 0.08, 0.03, '#00e5ff', false);
-          ctx.restore();
-        } else if (ar === 'horns') {
-          ctx.save(); ctx.shadowColor = '#ff1e38'; ctx.shadowBlur = 10;
-          H.poly([[rx - 0.22, ry], [rx - 0.34, ry + 0.26], [rx - 0.16, ry + 0.16], [rx - 0.10, ry]], '#ff243c');
-          H.poly([[rx + 0.10, ry], [rx + 0.16, ry + 0.16], [rx + 0.34, ry + 0.26], [rx + 0.22, ry]], '#ff243c');
-          ctx.restore();
-        } else if (ar === 'halo') {
-          const hy = -(ry + 0.26 + bob) * s;
-          ctx.save();
-          ctx.shadowColor = '#ffe46b'; ctx.shadowBlur = 14;
-          ctx.strokeStyle = '#fff3a1'; ctx.lineWidth = Math.max(2.5, s * 0.085);
-          ctx.beginPath(); ctx.ellipse(rx * s, hy, 0.30 * s, 0.08 * s, 0, 0, TAU); ctx.stroke();
-          ctx.restore();
-        } else if (ar === 'vip_siren') {
-          const ph = Math.floor(now * 16) % 3;
-          H.rect(rx - 0.36, ry, rx + 0.36, ry + 0.06, '#151820');
-          H.rect(rx - 0.34, ry + 0.06, rx - 0.10, ry + 0.18, ph === 0 ? '#ff2a3c' : '#5a101a');
-          H.rect(rx - 0.10, ry + 0.06, rx + 0.10, ry + 0.18, ph === 1 ? '#ffffff' : '#6a7488');
-          H.rect(rx + 0.10, ry + 0.06, rx + 0.34, ry + 0.18, ph === 2 ? '#1e90ff' : '#102e5e');
-          const cols = ['255,40,60', '255,255,255', '30,144,255'];
-          const fx = (ph === 0 ? rx - 0.22 : ph === 1 ? rx : rx + 0.22) * s, fy = -(ry + 0.12) * s;
-          ctx.save(); ctx.globalCompositeOperation = 'lighter';
-          const vg = ctx.createRadialGradient(fx, fy, 1, fx, fy, s * 1.15);
-          vg.addColorStop(0, `rgba(${cols[ph]},0.95)`); vg.addColorStop(1, `rgba(${cols[ph]},0)`);
-          ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(fx, fy, s * 1.15, 0, TAU); ctx.fill();
-          // стробоскопы ФСО в передней решётке
-          if (sp.headlight && ph !== 1) {
-            const gx = (sp.headlight[0] - 0.04) * s, gy = -(sp.headlight[1] - 0.10) * s;
-            const fg = ctx.createRadialGradient(gx, gy, 1, gx, gy, s * 0.65);
-            fg.addColorStop(0, `rgba(${cols[ph]},0.95)`); fg.addColorStop(1, `rgba(${cols[ph]},0)`);
-            ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(gx, gy, s * 0.65, 0, TAU); ctx.fill();
-          }
-          ctx.restore();
+        const ph = Math.floor(now * 16) % 3;
+        H.rect(rx - 0.36, ry, rx + 0.36, ry + 0.06, '#151820');
+        H.rect(rx - 0.34, ry + 0.06, rx - 0.10, ry + 0.18, ph === 0 ? '#ff2a3c' : '#5a101a');
+        H.rect(rx - 0.10, ry + 0.06, rx + 0.10, ry + 0.18, ph === 1 ? '#ffffff' : '#6a7488');
+        H.rect(rx + 0.10, ry + 0.06, rx + 0.34, ry + 0.18, ph === 2 ? '#1e90ff' : '#102e5e');
+        const cols = ['255,40,60', '255,255,255', '30,144,255'];
+        const fx = (ph === 0 ? rx - 0.22 : ph === 1 ? rx : rx + 0.22) * s, fy = -(ry + 0.12) * s;
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const vg = ctx.createRadialGradient(fx, fy, 1, fx, fy, s * 1.15);
+        vg.addColorStop(0, `rgba(${cols[ph]},0.95)`); vg.addColorStop(1, `rgba(${cols[ph]},0)`);
+        ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(fx, fy, s * 1.15, 0, TAU); ctx.fill();
+        // стробоскопы ФСО в передней решётке
+        if (sp.headlight && ph !== 1) {
+          const gx = (sp.headlight[0] - 0.04) * s, gy = -(sp.headlight[1] - 0.10) * s;
+          const fg = ctx.createRadialGradient(gx, gy, 1, gx, gy, s * 0.65);
+          fg.addColorStop(0, `rgba(${cols[ph]},0.95)`); fg.addColorStop(1, `rgba(${cols[ph]},0)`);
+          ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(gx, gy, s * 0.65, 0, TAU); ctx.fill();
         }
+        ctx.restore();
       }
 
       // свечение фар (с выбранным цветом!) и задних габаритов
