@@ -85,9 +85,15 @@ const CarArt = (() => {
         const r = d[idx], g = d[idx + 1], b = d[idx + 2];
         const [h0, s0, v0] = rgbToHsv(r, g, b);
 
-        // 1) Покраска кузова (только насыщенные пиксели исходного цвета кузова — стёкла, хром, фары не трогаем)
-        if (hasHue && h0 >= hLo && h0 <= hHi && s0 > 0.42 && v0 > 0.34) {
-          const k = Math.min(1, (s0 - 0.42) / 0.18);
+        // 1) Покраска кузова (включая светлые блики на крыше/капоте, но без стёкол, хрома и фар)
+        const isPaint = hasHue && h0 >= hLo && h0 <= hHi && v0 > 0.32 && (
+          s0 > 0.44 ||
+          (y >= winCutY && s0 > 0.28) ||
+          (v0 > 0.70 && s0 > 0.24)
+        );
+        if (isPaint) {
+          const sBase = (y >= winCutY || v0 > 0.70) ? 0.24 : 0.44;
+          const k = Math.min(1, (s0 - sBase) / 0.16);
           const relV = v0 / 0.84;
           let th = tHueBase, ns = tSat, nv = tVal;
           if (extraMode === 'rainbow') {
@@ -112,9 +118,9 @@ const CarArt = (() => {
           d[idx] = Math.round(r * (1 - k) + nr * k);
           d[idx + 1] = Math.round(g * (1 - k) + ng * k);
           d[idx + 2] = Math.round(b * (1 - k) + nb * k);
-        } else if (needTint && y < winCutY && s0 < 0.24 && v0 > 0.14 && v0 < 0.52) {
-          // 2) Тонировка стёкол в верхней части кузова (не трогает хром-рамки с v >= 0.52)
-          const mult = tint === 'bunker' ? 0.36 : 0.65;
+        } else if (needTint && y < winCutY && s0 >= 0.14 && s0 <= 0.43 && h0 >= 180 && h0 <= 235 && v0 > 0.14 && v0 < 0.68) {
+          // 2) Тонировка стёкол (сине-серые стёкла S=0.14..0.43, не трогает нейтральный хром рамок S<0.14)
+          const mult = tint === 'bunker' ? 0.22 : 0.58;
           d[idx] = Math.round(r * mult);
           d[idx + 1] = Math.round(g * mult);
           d[idx + 2] = Math.round(b * mult);
@@ -194,7 +200,7 @@ const CarArt = (() => {
 
   const SPECS = {
     vaz2101: {
-      length: 4.07, wheelR: 0.315, wheels: [0.99, 3.43], rim: 'steel', color: '#c8362b', exhaustY: 0.24,
+      length: 4.07, wheelR: 0.315, wheels: [0.94, 3.51], rim: 'steel', color: '#c8362b', exhaustY: 0.24,
       sprite: 'img/cars/vaz2101.webp',
       spriteBox: { x: -0.08, y: 0.24, w: 4.23 },
       spriteHue: [185, 236],
