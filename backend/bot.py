@@ -277,12 +277,31 @@ async def _deliver_admin_msg(bot: Bot, target_chat_id: int, src: Message, text: 
         await bot.send_message(chat_id=target_chat_id, text=html.escape(text or ""))
 
 
+@router.message(Command("admin"))
+async def cmd_admin(message: Message):
+    if not _is_admin(message):
+        return
+    base = (WEBAPP_URL or "").rstrip("/")
+    if not base.startswith("https://"):
+        await message.answer("⚠️ WEBAPP_URL не задан на сервере — не могу открыть веб-админку.")
+        return
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🛠️ Открыть веб-админку", web_app=WebAppInfo(url=f"{base}/admin"))
+    ]])
+    await message.answer(
+        "👑 <b>Облачная веб-админка «Драг на районе»</b>\n"
+        "Работает 24/7 с телефона и ПК · доступ закрыт по подписи Telegram строго для тебя 👇",
+        reply_markup=kb,
+    )
+
+
 @router.message(Command("adminhelp"))
 async def cmd_adminhelp(message: Message):
     if not _is_admin(message):
         return
     await message.answer(
         "👑 <b>Админ-команды бота (только для тебя):</b>\n\n"
+        "• <code>/admin</code> — открыть веб-админку прямо в Telegram (24/7)\n"
         "• <code>/players</code> — список игроков с ID и @username\n"
         "• <code>/send ID текст</code> — написать конкретному игроку\n"
         "• <code>/send @username текст</code> — написать по юзернейму\n"

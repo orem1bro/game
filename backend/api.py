@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import apply_referral, get_current_user
-from .config import (ADSGRAM_BLOCK_ID, ADSGRAM_SECRET, BOT_TOKEN, BOT_USERNAME, DEV_MODE,
+from .config import (ADMIN_TELEGRAM_IDS, ADSGRAM_BLOCK_ID, ADSGRAM_SECRET, BOT_TOKEN, BOT_USERNAME, DEV_MODE,
                      DEV_SECRET_CODE, MATCH_TTL_SEC, MAX_LEVEL, MAX_OWNED_PLATES, PLATE_BOX_PRICE,
                      PLATE_SELL_PRICE, REF_BONUS_CRYSTALS, START_RATING)
 from .database import get_session
@@ -370,6 +370,7 @@ async def user_payload(s: AsyncSession, u: User) -> dict:
         },
         "rub_x2_sec": rub_x2_sec,
         "bot_username": BOT_USERNAME,
+        "is_admin": u.telegram_id in ADMIN_TELEGRAM_IDS,
         "plate_box_price": PLATE_BOX_PRICE,
         "ref_bonus": REF_BONUS_CRYSTALS,
         "owned_car_ids": await owned_ids(s, u.telegram_id),

@@ -8,6 +8,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
+from .admin_web import router as admin_router
 from .api import router as api_router
 from .bot import run_bot
 from .config import BOT_TOKEN, FRONTEND_DIR, HOST, PORT, RUN_BOT
@@ -33,6 +34,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Drag na Rayone TMA", lifespan=lifespan)
+app.include_router(admin_router)
 app.include_router(api_router)
 app.include_router(duel_router)
 

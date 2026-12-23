@@ -2674,6 +2674,7 @@
       $('prof-best').textContent = data.best_time ? `${data.best_time.toFixed(3)} с` : '—';
       if ($('prof-offroad')) $('prof-offroad').textContent = (u.best_offroad_m || 0) > 0 ? `${money(u.best_offroad_m)} м` : '—';
       $('prof-refs').textContent = u.referrals_count || 0;
+      if ($('btn-admin-open')) $('btn-admin-open').classList.toggle('hidden', !u.is_admin);
       renderProfilePlates(u);
 
       const wrap = $('prof-cars');
@@ -3548,6 +3549,7 @@
     };
     if ($('btn-res-duel')) $('btn-res-duel').onclick = openDuelSetupModal;
     if ($('btn-duel-profile')) $('btn-duel-profile').onclick = openDuelSetupModal;
+    if ($('btn-admin-open')) $('btn-admin-open').onclick = () => { location.href = '/admin'; };
     if ($('duel-setup-close')) $('duel-setup-close').onclick = () => $('duel-setup-modal').classList.add('hidden');
     if ($('btn-dl-create')) $('btn-dl-create').onclick = () => createDuelRoom('crystals');
     if ($('btn-dl-create-ad')) $('btn-dl-create-ad').onclick = () => createDuelRoom('ad');
