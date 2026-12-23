@@ -10,7 +10,7 @@
       document.write('<script async src="https://sad.adsgram.ai/js/sad.min.js"><\/script>');
     }
   </script>
-  <link rel="stylesheet" href="css/style.css?v=42">
+  <link rel="stylesheet" href="css/style.css?v=43">
 </head>
 <body>
 <div id="app">
@@ -344,44 +344,55 @@
   <section id="screen-match" class="screen">
     <div class="match-setup hidden" id="match-setup">
       <div class="setup-box">
-        <h2>🏁 Настройка заезда</h2>
+        <h2>🏁 Выбор заезда</h2>
         <div class="league-banner" id="setup-league-banner">🏘️ Лига I · Район</div>
-        <div class="setup-group">
-          <div class="setup-label">Режим</div>
-          <div class="setup-opts" id="setup-mode">
-            <button class="setup-opt active" data-free="0"><b>🏆 Рейтинг</b><span>Лига и кубки</span></button>
-            <button class="setup-opt" data-free="1"><b>🆓 Свободный</b><span>Без кубков · под тачку</span></button>
+
+        <div class="mode-drag-card">
+          <div class="mode-drag-head">
+            <div class="mode-drag-title">
+              <b>🏁 Драг-рейсинг</b>
+              <span class="drag-summary" id="drag-quick-summary">🏆 Рейтинг · 402 м · 🏢 Район</span>
+            </div>
+            <button type="button" class="drag-gear-btn" id="btn-drag-settings" title="Настройки драга">⚙️ <span>Изм.</span></button>
           </div>
-        </div>
-        <div class="setup-group">
-          <div class="setup-label">Дистанция</div>
-          <div class="setup-opts three" id="setup-dist">
-            <button class="setup-opt active" data-dist="402"><b>402 м</b><span>1/4 мили</span></button>
-            <button class="setup-opt" data-dist="800"><b>800 м</b><span>+35% ₽ · +15% 🏆</span></button>
-            <button class="setup-opt" data-dist="4000"><b>4 км</b><span>+125% ₽ · +30% 🏆</span></button>
+          <div class="drag-settings-panel hidden" id="drag-settings-panel">
+            <div class="setup-group">
+              <div class="setup-label">Режим</div>
+              <div class="setup-opts" id="setup-mode">
+                <button class="setup-opt active" data-free="0"><b>🏆 Рейтинг</b><span>Лига и кубки</span></button>
+                <button class="setup-opt" data-free="1"><b>🆓 Свободный</b><span>Без кубков · под тачку</span></button>
+              </div>
+            </div>
+            <div class="setup-group">
+              <div class="setup-label">Дистанция</div>
+              <div class="setup-opts three" id="setup-dist">
+                <button class="setup-opt active" data-dist="402"><b>402 м</b><span>1/4 мили</span></button>
+                <button class="setup-opt" data-dist="800"><b>800 м</b><span>+35% ₽ · +15% 🏆</span></button>
+                <button class="setup-opt" data-dist="4000"><b>4 км</b><span>+125% ₽ · +30% 🏆</span></button>
+              </div>
+            </div>
+            <div class="setup-group">
+              <div class="setup-label">Локация</div>
+              <div class="setup-opts maps" id="setup-env">
+                <button class="setup-opt active" data-env="city"><b>🏢</b><span>Район</span></button>
+                <button class="setup-opt" data-env="industrial"><b>🏭</b><span>Промзона</span></button>
+                <button class="setup-opt" data-env="highway"><b>🌲</b><span>Трасса</span></button>
+                <button class="setup-opt" data-env="bridge"><b>🌉</b><span>Мост</span></button>
+                <button class="setup-opt" data-env="airport"><b>✈️</b><span>Аэродром</span></button>
+                <button class="setup-opt" data-env="village"><b>🏡</b><span>Деревня</span></button>
+                <button class="setup-opt" data-env="moscow"><b>🏙️</b><span>Сити</span></button>
+              </div>
+            </div>
+            <p class="setup-note">🎲 Погода и время суток выпадают случайно перед заездом</p>
           </div>
+          <button class="btn primary full" id="btn-setup-go">🏁 ПОЕХАЛИ · НАЙТИ СОПЕРНИКА</button>
         </div>
-        <div class="setup-group">
-          <div class="setup-label">Локация</div>
-          <div class="setup-opts maps" id="setup-env">
-            <button class="setup-opt active" data-env="city"><b>🏢</b><span>Район</span></button>
-            <button class="setup-opt" data-env="industrial"><b>🏭</b><span>Промзона</span></button>
-            <button class="setup-opt" data-env="highway"><b>🌲</b><span>Трасса</span></button>
-            <button class="setup-opt" data-env="bridge"><b>🌉</b><span>Мост</span></button>
-            <button class="setup-opt" data-env="airport"><b>✈️</b><span>Аэродром</span></button>
-            <button class="setup-opt" data-env="village"><b>🏡</b><span>Деревня</span></button>
-            <button class="setup-opt" data-env="moscow"><b>🏙️</b><span>Сити</span></button>
-          </div>
-        </div>
-        <p class="setup-note">🎲 Погода и время суток выпадают случайно перед заездом</p>
+
         <div class="mode-extra-btns">
           <button class="btn offroad-mode-btn full" id="btn-offroad-open">🏔️ БЕЗДОРОЖЬЕ · −20 ⚡ · Больше ₽!</button>
           <button class="btn chase-mode-btn full" id="btn-chase-open">🚓 ПОГОНЯ ОТ ДПС · −30 ⚡ · Ставки ×1–×5</button>
         </div>
-        <div class="actions">
-          <button class="btn secondary" id="btn-setup-back">Назад</button>
-          <button class="btn primary" id="btn-setup-go">НАЙТИ СОПЕРНИКА 🔍</button>
-        </div>
+        <button class="btn secondary full" id="btn-setup-back">‹ Назад в гараж</button>
       </div>
     </div>
     <div class="match-searching hidden" id="match-searching">
@@ -953,6 +964,6 @@
 <script src="js/race.js?v=37"></script>
 <script src="js/chase.js?v=23"></script>
 <script src="js/offroad.js?v=43"></script>
-<script src="js/app.js?v=53"></script>
+<script src="js/app.js?v=54"></script>
 </body>
 </html>

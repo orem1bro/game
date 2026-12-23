@@ -164,6 +164,13 @@
         ? `🆓 Свободный заезд · подбор под твою тачку · кубки не меняются`
         : `${lg.icon} Лига ${lg.id} · ${lg.name} (${money(state.user.rating)} 🏆)${flTxt}`;
     }
+    const sum = $('drag-quick-summary');
+    if (sum) {
+      const mTxt = state.freeRace ? '🆓 Свободный' : '🏆 Рейтинг';
+      const dTxt = state.distance === 4000 ? '4 км' : `${state.distance} м`;
+      const eTxt = ENV_LABELS[state.env] || state.env;
+      sum.textContent = `${mTxt} · ${dTxt} · ${eTxt}`;
+    }
   }
 
   function openCoinsModal() {
@@ -1116,6 +1123,8 @@
     state.busy = false;
     EngineAudio.ensure();
     syncSetupUI();
+    if ($('drag-settings-panel')) $('drag-settings-panel').classList.add('hidden');
+    if ($('btn-drag-settings')) $('btn-drag-settings').classList.remove('active');
     show('match');
     $('match-setup').classList.remove('hidden');
     $('match-searching').classList.add('hidden');
@@ -3524,6 +3533,14 @@
     });
     if ($('btn-setup-back')) $('btn-setup-back').onclick = backToGarage;
     if ($('btn-setup-go')) $('btn-setup-go').onclick = () => goMatch();
+    if ($('btn-drag-settings')) $('btn-drag-settings').onclick = () => {
+      const p = $('drag-settings-panel');
+      const b = $('btn-drag-settings');
+      if (!p || !b) return;
+      const open = p.classList.toggle('hidden');
+      b.classList.toggle('active', !open);
+      TG.haptic('select');
+    };
     if ($('btn-buy-coins')) $('btn-buy-coins').onclick = openCoinsModal;
     if ($('tune-buy-coins')) $('tune-buy-coins').onclick = openCoinsModal;
     if ($('btn-buy-stars')) $('btn-buy-stars').onclick = openStarsModal;
