@@ -650,6 +650,212 @@ const RaceScene = (() => {
     for (; ox < W; ox += layer.w) c.drawImage(layer.c, ox, y, layer.w, layer.h);
   }
 
+  // ---------- Модульные спрайт-пропы для карты «🏢 Район» (city) ----------
+  const PROP_CACHE = {};
+  let propsLoadListeners = [];
+  const CITY_PROPS = [
+    // дальний план
+    'panel_14', 'panel_9', 'panel_5', 'boiler_house', 'fire_station', 'polyclinic', 'dk_cinema', 'school_2f', 'house_2f_brick',
+    // средний план
+    'arch_courtyard', 'playground_rocket', 'workout_bball', 'kiosk_shop', 'trash_shed', 'universam',
+    'garages_brick3', 'garages_metal3', 'estakada', 'shinomontazh', 'tires_stack', 'heat_pipe_arch',
+    'transformer', 'fence_po2', 'mini_market', 'kiosk_blue', 'billboard', 'gas_pylon', 'garage_tires', 'kiosk_atm',
+    // природа (общая)
+    'tree_poplar', 'tree_birch', 'bush',
+    // ближний план
+    'street_lamp', 'bus_stop', 'fence_pedestrian', 'traffic_light', 'road_signs', 'scooters_rack',
+    'lamp_camera', 'barrier_gate', 'speed_camera', 'barrier_plastic',
+  ];
+
+  function loadProp(name) {
+    if (!PROP_CACHE[name]) {
+      const im = new Image();
+      im.onload = () => {
+        propsLoadListeners.forEach((fn) => { try { fn(name); } catch (_) {} });
+      };
+      im.onerror = () => { im._failed = true; };
+      im.src = `img/props/${name}.webp`;
+      PROP_CACHE[name] = im;
+    }
+    return PROP_CACHE[name];
+  }
+
+  function cityPropsReady() {
+    for (let i = 0; i < CITY_PROPS.length; i++) {
+      const im = PROP_CACHE[CITY_PROPS[i]];
+      if (!im || !im.complete || !im.naturalWidth) return false;
+    }
+    return true;
+  }
+
+  // Предзагрузка спрайтов района в фоне
+  CITY_PROPS.forEach((n) => loadProp(n));
+
+  function drawProp(ctx, name, x, H, targetH) {
+    const im = loadProp(name);
+    if (!im || !im.complete || !im.naturalWidth) return 0;
+    const h = Math.max(1, Math.round(targetH));
+    const w = Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight)));
+    ctx.drawImage(im, Math.round(x), Math.round(H - h), w, h);
+    return w;
+  }
+
+  function gradeLayer(ctx, W, H, rgba) {
+    if (!rgba) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = rgba;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  function buildCityFarSprites(H, dpr, tod) {
+    const seq = [
+      ['panel_14', 0.95, 18], ['tree_poplar', 0.52, -16], ['panel_5', 0.56, -10],
+      ['boiler_house', 0.78, 22], ['tree_birch', 0.44, -12], ['panel_9', 0.80, -8],
+      ['school_2f', 0.48, 20], ['tree_poplar', 0.48, -10], ['fire_station', 0.64, 14],
+      ['house_2f_brick', 0.46, 22], ['panel_14', 0.92, 10], ['dk_cinema', 0.54, 18],
+      ['tree_birch', 0.42, -14], ['polyclinic', 0.58, 12], ['panel_5', 0.55, 18],
+    ];
+    let totalW = 14;
+    seq.forEach(([name, hf, gap]) => {
+      const im = PROP_CACHE[name];
+      const h = Math.max(1, Math.round(H * hf));
+      totalW += Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight))) + gap;
+    });
+    const PW = Math.max(1200, Math.round(totalW));
+    const [c, x] = makeCanvas(PW, H, dpr);
+    const r = rng(17);
+    const silCol = tod === 'day' ? '#a5b8ce' : tod === 'sunset' ? '#4a2468' : '#0e1428';
+    x.fillStyle = silCol;
+    for (let px = 0; px < PW;) {
+      const bw = 45 + r() * 75, bh = H * (0.24 + r() * 0.28);
+      x.fillRect(px, H - bh, bw + 1, bh);
+      px += bw;
+    }
+    const beacons = [];
+    const winBoxes = [];
+    let cx = 10;
+    seq.forEach(([name, hf, gap]) => {
+      const h = Math.round(H * hf);
+      const w = drawProp(x, name, cx, H, h);
+      if (name === 'boiler_house') beacons.push([cx + w * 0.82, H - h * 0.96]);
+      else if (name === 'panel_14' || name === 'panel_9' || name === 'panel_5' || name === 'polyclinic' || name === 'school_2f' || name === 'house_2f_brick') {
+        winBoxes.push([cx + w * 0.14, H - h * 0.86, w * 0.72, h * 0.66, name]);
+      }
+      cx += w + gap;
+    });
+    gradeLayer(x, PW, H, tod === 'day' ? 'rgba(180,205,232,0.20)' : tod === 'sunset' ? 'rgba(88,36,98,0.56)' : 'rgba(10,18,42,0.78)');
+
+    if (tod !== 'day') {
+      const wr = rng(99);
+      const chance = tod === 'sunset' ? 0.26 : 0.42;
+      x.save();
+      x.globalCompositeOperation = 'source-atop';
+      x.fillStyle = tod === 'sunset' ? 'rgba(255,222,125,0.58)' : 'rgba(255,222,125,0.76)';
+      winBoxes.forEach(([bx, by, bw, bh, name]) => {
+        const sx = name === 'panel_14' ? 11 : 13;
+        for (let yy = by; yy < by + bh - 6; yy += 12) {
+          for (let xx = bx; xx < bx + bw - 6; xx += sx) {
+            if (wr() < chance) x.fillRect(Math.round(xx), Math.round(yy), 5, 6);
+          }
+        }
+      });
+      x.restore();
+      beacons.forEach(([bx, by]) => {
+        const bg = x.createRadialGradient(bx, by, 1, bx, by, 11);
+        bg.addColorStop(0, 'rgba(255,60,60,0.95)');
+        bg.addColorStop(0.45, 'rgba(255,40,48,0.38)');
+        bg.addColorStop(1, 'rgba(255,40,48,0)');
+        x.fillStyle = bg; x.beginPath(); x.arc(bx, by, 11, 0, TAU); x.fill();
+        x.fillStyle = '#ff5252'; x.beginPath(); x.arc(bx, by, 2.8, 0, TAU); x.fill();
+      });
+    }
+    return { c, w: PW, h: H };
+  }
+
+  function buildCityMidSprites(H, dpr, tod) {
+    const seq = [
+      ['tree_poplar', 0.92, 4], ['arch_courtyard', 0.74, -4], ['playground_rocket', 0.62, 18],
+      ['workout_bball', 0.60, 14], ['tree_birch', 0.86, -12], ['bush', 0.34, 8],
+      ['kiosk_shop', 0.56, 16], ['trash_shed', 0.50, 22], ['universam', 0.64, 24],
+      ['garages_brick3', 0.52, 8], ['garages_metal3', 0.46, 14], ['estakada', 0.48, 16],
+      ['shinomontazh', 0.60, 10], ['tires_stack', 0.28, 18], ['heat_pipe_arch', 0.78, 16],
+      ['transformer', 0.48, 10], ['fence_po2', 0.42, 8], ['mini_market', 0.60, 18],
+      ['kiosk_blue', 0.56, 14], ['billboard', 0.92, 18], ['gas_pylon', 0.78, 14],
+      ['garage_tires', 0.58, 16], ['kiosk_atm', 0.52, 14],
+    ];
+    let totalW = 20;
+    seq.forEach(([name, hf, gap]) => {
+      const im = PROP_CACHE[name];
+      const h = Math.max(1, Math.round(H * hf));
+      totalW += Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight))) + gap;
+    });
+    const PW = Math.max(1200, Math.round(totalW));
+    const [c, x] = makeCanvas(PW, H, dpr);
+    let cx = 12;
+    seq.forEach(([name, hf, gap]) => {
+      cx += drawProp(x, name, cx, H, H * hf) + gap;
+    });
+    gradeLayer(x, PW, H, tod === 'sunset' ? 'rgba(92,40,86,0.42)' : tod === 'night' ? 'rgba(12,20,44,0.68)' : null);
+    return { c, w: PW, h: H };
+  }
+
+  function buildCityNearSprites(H, dpr, tod) {
+    const seq = [
+      ['street_lamp', 0.98, 210], ['bus_stop', 0.64, 48], ['fence_pedestrian', 0.32, 12],
+      ['fence_pedestrian', 0.32, 120], ['traffic_light', 0.94, 150], ['street_lamp', 0.98, 90],
+      ['road_signs', 0.72, 95], ['scooters_rack', 0.40, 110], ['lamp_camera', 0.96, 110],
+      ['barrier_gate', 0.46, 95], ['speed_camera', 0.78, 120], ['street_lamp', 0.98, 110],
+      ['bush', 0.36, 10], ['barrier_plastic', 0.28, 45],
+    ];
+    let totalW = 60;
+    seq.forEach(([name, hf, gap]) => {
+      const im = PROP_CACHE[name];
+      const h = Math.max(1, Math.round(H * hf));
+      totalW += Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight))) + gap;
+    });
+    const PW = Math.max(1200, Math.round(totalW));
+    const [c, x] = makeCanvas(PW, H, dpr);
+    const bulbs = [];
+    const tlights = [];
+    let cx = 30;
+    seq.forEach(([name, hf, gap]) => {
+      const h = Math.round(H * hf);
+      const w = drawProp(x, name, cx, H, h);
+      if (name === 'street_lamp') bulbs.push([cx + w * 0.86, H - h + 6]);
+      else if (name === 'lamp_camera') bulbs.push([cx + w * 0.14, H - h + 6]);
+      else if (name === 'traffic_light') tlights.push([cx + w * 0.84, H - h * 0.80]);
+      cx += w + gap;
+    });
+    gradeLayer(x, PW, H, tod === 'sunset' ? 'rgba(74,34,78,0.30)' : tod === 'night' ? 'rgba(14,22,46,0.56)' : null);
+
+    if (tod !== 'day') {
+      const coneA = tod === 'night' ? 0.30 : 0.18;
+      bulbs.forEach(([lx, ly]) => {
+        const lg = x.createLinearGradient(lx, ly, lx, H);
+        lg.addColorStop(0, `rgba(255,224,135,${coneA})`);
+        lg.addColorStop(1, 'rgba(255,224,135,0)');
+        x.fillStyle = lg;
+        x.beginPath();
+        x.moveTo(lx - 5, ly); x.lineTo(lx + 5, ly);
+        x.lineTo(lx + 38, H); x.lineTo(lx - 38, H);
+        x.closePath(); x.fill();
+        x.fillStyle = '#fff5cc';
+        x.beginPath(); x.ellipse(lx, ly, 5.5, 3, 0, 0, TAU); x.fill();
+      });
+      tlights.forEach(([tx, ty]) => {
+        const tg = x.createRadialGradient(tx, ty, 1, tx, ty, 11);
+        tg.addColorStop(0, 'rgba(70,255,140,0.95)');
+        tg.addColorStop(0.5, 'rgba(46,240,122,0.38)');
+        tg.addColorStop(1, 'rgba(46,240,122,0)');
+        x.fillStyle = tg; x.beginPath(); x.arc(tx, ty, 11, 0, TAU); x.fill();
+        x.fillStyle = '#80ffaa'; x.beginPath(); x.arc(tx, ty, 3.2, 0, TAU); x.fill();
+      });
+    }
+    return { c, w: PW, h: H };
+  }
+
   // ======================================================================
   class Scene {
     constructor(canvas, btns) {
@@ -666,6 +872,10 @@ const RaceScene = (() => {
       this.nitro = false;
       this.bindControls();
       window.addEventListener('resize', () => { if (this.running) this.resize(); });
+      propsLoadListeners.push(() => {
+        if (!this.running || this.env !== 'city' || !cityPropsReady()) return;
+        if (this.sizeKey && this.sizeKey.endsWith('xvec')) this.resize();
+      });
     }
 
     bindControls() {
@@ -742,12 +952,23 @@ const RaceScene = (() => {
       const availH = Math.max(70, hudH - 148);
       const sr = Math.max(28, Math.min(W * 0.125, availH * 0.44, (this.tacho.cx - tr - 18) * 0.50));
       this.speedo = { cx: 12 + sr, cy: this.sceneH + 20 + sr, r: sr };
-      if (this.sizeKey !== sizeKey) {
-        this.sizeKey = sizeKey;
-        this.bg = {
-          far: buildFar(Math.round(this.roadTop * 0.78), dpr, this.env, this.tod),
-          mid: buildMid(Math.round(this.roadTop * 0.62), dpr, this.env, this.tod),
-        };
+      const useCitySprites = this.env === 'city' && cityPropsReady();
+      const bgKey = `${sizeKey}x${useCitySprites ? 'spr' : 'vec'}`;
+      if (this.sizeKey !== bgKey) {
+        this.sizeKey = bgKey;
+        if (useCitySprites) {
+          this.bg = {
+            far: buildCityFarSprites(Math.round(this.roadTop * 0.90), dpr, this.tod),
+            mid: buildCityMidSprites(Math.round(this.roadTop * 0.68), dpr, this.tod),
+            near: buildCityNearSprites(Math.round(this.roadTop * 0.56), dpr, this.tod),
+          };
+        } else {
+          this.bg = {
+            far: buildFar(Math.round(this.roadTop * 0.78), dpr, this.env, this.tod),
+            mid: buildMid(Math.round(this.roadTop * 0.62), dpr, this.env, this.tod),
+            near: null,
+          };
+        }
       }
     }
 
@@ -1112,7 +1333,8 @@ const RaceScene = (() => {
       this.drawClouds(c, camPx * 0.03 + performance.now() * 0.004, pal.cloud);
       this.drawRareSky(c, nowSec);
       drawLayer(c, this.bg.far, camPx * 0.12, this.roadTop - this.bg.far.h - 6, W);
-      drawLayer(c, this.bg.mid, camPx * 0.45, this.roadTop - this.bg.mid.h - 4, W);
+      drawLayer(c, this.bg.mid, camPx * 0.38, this.roadTop - this.bg.mid.h - 4, W);
+      if (this.bg.near) drawLayer(c, this.bg.near, camPx * 0.78, this.roadTop - this.bg.near.h - 2, W);
       this.drawRareRoadside(c, nowSec);
 
       // тротуар + бордюр
