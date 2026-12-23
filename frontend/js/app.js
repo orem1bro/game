@@ -3680,6 +3680,12 @@
       if (state.screen === 'showroom') drawShowroom();
       else drawGarage();
     }));
+    window.addEventListener('car-sprite-loaded', () => requestAnimationFrame(() => {
+      if (state.screen === 'showroom') drawShowroom();
+      else if (state.screen === 'match' && state.match && !$('match-found').classList.contains('hidden')) renderMatch(state.match);
+      else if (state.screen === 'duel-lobby' && duelState.room) renderDuelLobby();
+      else drawGarage();
+    }));
 
     const qs = new URLSearchParams(window.location.search);
     const tgStart = (TG.wa && TG.wa.initDataUnsafe && TG.wa.initDataUnsafe.start_param) || '';

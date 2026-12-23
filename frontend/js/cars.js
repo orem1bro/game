@@ -8,6 +8,127 @@ const CarArt = (() => {
   const OUT = '#14141c';
   const CHROME = '#e3e8ee';
   const spriteCache = {};
+  const tintedSpriteCache = new Map();
+
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d > 1e-6) {
+      if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+      else if (mx === g) h = ((b - r) / d + 2) / 6;
+      else h = ((r - g) / d + 4) / 6;
+    }
+    return [h * 360, mx > 1e-6 ? d / mx : 0, mx];
+  }
+
+  function hsvToRgb(hDeg, s, v) {
+    const h = (((hDeg % 360) + 360) % 360) / 60;
+    const c = v * s, x = c * (1 - Math.abs((h % 2) - 1)), m = v - c;
+    let r = 0, g = 0, b = 0;
+    if (h < 1) { r = c; g = x; }
+    else if (h < 2) { r = x; g = c; }
+    else if (h < 3) { g = c; b = x; }
+    else if (h < 4) { g = x; b = c; }
+    else if (h < 5) { r = x; b = c; }
+    else { r = c; b = x; }
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+  }
+
+  function parseHexRgb(hex) {
+    let c = (hex || '#c8362b').replace('#', '');
+    if (c.length === 3) c = c.split('').map((ch) => ch + ch).join('');
+    if (c.length !== 6) return [200, 54, 43];
+    return [parseInt(c.slice(0, 2), 16) || 0, parseInt(c.slice(2, 4), 16) || 0, parseInt(c.slice(4, 6), 16) || 0];
+  }
+
+  function getTintedSprite(img, sp, hexColor, adminPaint, tint, now) {
+    const ap = adminPaint && adminPaint !== 'none' ? adminPaint : '';
+    const hasHue = Array.isArray(sp.spriteHue) && sp.spriteHue.length === 2;
+    const needTint = tint === 'bunker' || tint === 'dark';
+    if (!hasHue && !needTint) return img;
+
+    let targetHex = hexColor || sp.color;
+    let extraMode = ap;
+    let rbStep = 0;
+    if (ap === 'gold') targetHex = '#f5be2e';
+    else if (ap === 'chrome') targetHex = '#dce4f0';
+    else if (ap === 'carbon') targetHex = '#1f232c';
+    else if (ap === 'galaxy') targetHex = '#48249c';
+    else if (ap === 'rainbow') rbStep = Math.floor(((now || 0) * 90) % 360 / 15) * 15;
+
+    const key = `${sp.sprite}|${targetHex}|${extraMode}|${rbStep}|${needTint ? tint : ''}`;
+    if (tintedSpriteCache.has(key)) return tintedSpriteCache.get(key);
+
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const cctx = cv.getContext('2d', { willReadFrequently: true });
+    cctx.drawImage(img, 0, 0);
+    let id;
+    try {
+      id = cctx.getImageData(0, 0, w, h);
+    } catch (_) {
+      return img;
+    }
+    const d = id.data;
+    const [tr, tg, tb] = parseHexRgb(targetHex);
+    const [tHueBase, tSat, tVal] = rgbToHsv(tr, tg, tb);
+    const [hLo, hHi] = hasHue ? sp.spriteHue : [0, -1];
+    const winCutY = Math.floor(h * 0.48);
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const a = d[idx + 3];
+        if (a < 12) continue;
+        const r = d[idx], g = d[idx + 1], b = d[idx + 2];
+        const [h0, s0, v0] = rgbToHsv(r, g, b);
+
+        // 1) Покраска кузова (только насыщенные пиксели исходного цвета кузова — стёкла, хром, фары не трогаем)
+        if (hasHue && h0 >= hLo && h0 <= hHi && s0 > 0.42 && v0 > 0.34) {
+          const k = Math.min(1, (s0 - 0.42) / 0.18);
+          const relV = v0 / 0.84;
+          let th = tHueBase, ns = tSat, nv = tVal;
+          if (extraMode === 'rainbow') {
+            th = (rbStep + (x / w) * 260) % 360;
+            ns = 0.88;
+            nv = Math.max(0.18, Math.min(1, 0.92 * (0.28 + 0.72 * relV)));
+          } else if (extraMode === 'chrome') {
+            ns = 0.08;
+            nv = Math.max(0.18, Math.min(1, 0.30 + 0.82 * Math.pow(relV, 1.35)));
+          } else if (extraMode === 'gold') {
+            th = 43;
+            ns = Math.max(0.35, 0.84 - Math.max(0, relV - 0.95) * 1.1);
+            nv = Math.max(0.15, Math.min(1, 0.22 + 0.86 * Math.pow(relV, 1.2)));
+          } else if (tSat < 0.12) {
+            ns = tSat;
+            nv = Math.max(0.04, Math.min(1, tVal * (0.26 + 0.74 * relV) + Math.max(0, v0 - 0.86) * 0.55));
+          } else {
+            ns = Math.min(1, tSat * (0.65 + 0.35 * s0));
+            nv = Math.max(0.06, Math.min(1, tVal * (0.22 + 0.78 * relV)));
+          }
+          const [nr, ng, nb] = hsvToRgb(th, ns, nv);
+          d[idx] = Math.round(r * (1 - k) + nr * k);
+          d[idx + 1] = Math.round(g * (1 - k) + ng * k);
+          d[idx + 2] = Math.round(b * (1 - k) + nb * k);
+        } else if (needTint && y < winCutY && s0 < 0.24 && v0 > 0.14 && v0 < 0.52) {
+          // 2) Тонировка стёкол в верхней части кузова (не трогает хром-рамки с v >= 0.52)
+          const mult = tint === 'bunker' ? 0.36 : 0.65;
+          d[idx] = Math.round(r * mult);
+          d[idx + 1] = Math.round(g * mult);
+          d[idx + 2] = Math.round(b * mult);
+        }
+      }
+    }
+    cctx.putImageData(id, 0, 0);
+    if (tintedSpriteCache.size >= 28) {
+      const oldest = tintedSpriteCache.keys().next().value;
+      tintedSpriteCache.delete(oldest);
+    }
+    tintedSpriteCache.set(key, cv);
+    return cv;
+  }
 
   function shade(hex, amt) {
     let c = hex.replace('#', '');
@@ -73,8 +194,11 @@ const CarArt = (() => {
 
   const SPECS = {
     vaz2101: {
-      length: 4.07, wheelR: 0.29, wheels: [0.78, 3.2], rim: 'steel', color: '#c8362b', exhaustY: 0.25,
-      headlight: [4.05, 0.65], taillight: [0.02, 0.66], roof: [1.92, 1.38],
+      length: 4.07, wheelR: 0.315, wheels: [0.99, 3.43], rim: 'steel', color: '#c8362b', exhaustY: 0.24,
+      sprite: 'img/cars/vaz2101.webp',
+      spriteBox: { x: -0.08, y: 0.24, w: 4.23 },
+      spriteHue: [185, 236],
+      headlight: [4.06, 0.76], taillight: [-0.01, 0.72], roof: [1.87, 1.50], spoilerPt: [0.34, 0.96],
       body: [[0.06, 0.3], [0, 0.42], [0, 0.72], [0.05, 0.82], [0.9, 0.86], [1.3, 1.36], [2.55, 1.38], [3.05, 0.93], [3.95, 0.87], [4.07, 0.76], [4.07, 0.4], [4.0, 0.3]],
       windows: [[[1.0, 0.9], [1.36, 1.3], [1.95, 1.31], [1.95, 0.9]], [[2.03, 0.9], [2.03, 1.31], [2.5, 1.32], [2.93, 0.92]]],
       extras(H, c) {
@@ -1578,8 +1702,11 @@ const CarArt = (() => {
 
     const img = sp.sprite && loadSprite(sp.sprite);
     if (img && img.complete && img.naturalWidth) {
-      const h = sp.length * s * img.naturalHeight / img.naturalWidth;
-      ctx.drawImage(img, 0, -h, sp.length * s, h);
+      const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
+      const sw = box.w * s;
+      const sh = sw * img.naturalHeight / img.naturalWidth;
+      const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
+      ctx.drawImage(drawImg, box.x * s, -(box.y * s + sh), sw, sh);
     } else {
       if (sp.pre) sp.pre(H, color, o, now);
       if (!sp.noBody) {
@@ -1653,9 +1780,10 @@ const CarArt = (() => {
       });
       if (sp.extras) sp.extras(H, color, o, now);
       if (!sp.noBody) H.poly(sp.body, null);
+    }
 
-      // внешние обвесы (street / widebody / drag_pro)
-      const bk = t.bodykit || 'none';
+    // внешние обвесы (street / widebody / drag_pro) — рисуются поверх и вектора, и PNG/WebP-спрайтов!
+    const bk = t.bodykit || 'none';
       if (bk !== 'none') {
         const L = sp.length, botY = Math.min(...sp.body.map((p) => p[1]));
         const skirtH = sp.wheelR > 0.5 ? 0.16 : 0.08;
@@ -1829,7 +1957,6 @@ const CarArt = (() => {
         }
         ctx.restore();
       }
-    }
     ctx.restore();
 
     // Админ-эксклюзив: аура вокруг машины (fire / lightning / matrix / royal)
@@ -1941,9 +2068,18 @@ const CarArt = (() => {
   }
 
   function loadSprite(src) {
-    if (!spriteCache[src]) { const im = new Image(); im.src = src; spriteCache[src] = im; }
+    if (!spriteCache[src]) {
+      const im = new Image();
+      im.onload = () => {
+        try { window.dispatchEvent(new CustomEvent('car-sprite-loaded', { detail: src })); } catch (_) {}
+      };
+      im.src = src;
+      spriteCache[src] = im;
+    }
     return spriteCache[src];
   }
+  // Предзагрузка спрайтов, чтобы в гараже/заезде открывались мгновенно
+  Object.values(SPECS).forEach((s) => { if (s.sprite) loadSprite(s.sprite); });
 
   function height(code) {
     const sp = spec(code);
