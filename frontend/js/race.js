@@ -647,7 +647,34 @@ const RaceScene = (() => {
 
   function drawLayer(c, layer, offPx, y, W) {
     let ox = -(((offPx % layer.w) + layer.w) % layer.w);
+    if (layer.tiles) {
+      for (; ox < W; ox += layer.w) {
+        for (let i = 0; i < layer.tiles.length; i++) {
+          const tl = layer.tiles[i];
+          const dx = ox + tl.x;
+          if (dx + tl.w < 0 || dx > W) continue;
+          c.drawImage(tl.c, dx, y, tl.w, layer.h);
+        }
+      }
+      return;
+    }
     for (; ox < W; ox += layer.w) c.drawImage(layer.c, ox, y, layer.w, layer.h);
+  }
+
+  /** Разбивает широкий параллакс-слой на безопасные для мобильных GPU тайлы (<= 1800px) */
+  function makeTiledLayer(PW, H, dpr, drawFn) {
+    const MAX_TILE = 1800;
+    const tiles = [];
+    for (let tx = 0; tx < PW; tx += MAX_TILE) {
+      const tw = Math.min(MAX_TILE, PW - tx);
+      const [c, x] = makeCanvas(tw, H, dpr);
+      x.save();
+      x.translate(-tx, 0);
+      drawFn(x, tx, tw, H, PW);
+      x.restore();
+      tiles.push({ c, x: tx, w: tw });
+    }
+    return { tiles, w: PW, h: H };
   }
 
   // ---------- Модульные спрайт-пропы для карты «🏢 Район» (city) ----------
@@ -700,160 +727,213 @@ const RaceScene = (() => {
     return w;
   }
 
-  function gradeLayer(ctx, W, H, rgba) {
+  function propW(name, targetH) {
+    const im = PROP_CACHE[name];
+    if (!im || !im.naturalHeight) return 0;
+    const h = Math.max(1, Math.round(targetH));
+    return Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight)));
+  }
+
+  function gradeTile(ctx, tx, tw, H, rgba) {
     if (!rgba) return;
     ctx.save();
     ctx.globalCompositeOperation = 'source-atop';
     ctx.fillStyle = rgba;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(tx, 0, tw, H);
     ctx.restore();
   }
 
-  function buildCityFarSprites(H, dpr, tod) {
+  function buildCityFarSprites(s, maxSkyH, dpr, tod) {
     const seq = [
-      ['panel_14', 0.95, 18], ['tree_poplar', 0.52, -16], ['panel_5', 0.56, -10],
-      ['boiler_house', 0.78, 22], ['tree_birch', 0.44, -12], ['panel_9', 0.80, -8],
-      ['school_2f', 0.48, 20], ['tree_poplar', 0.48, -10], ['fire_station', 0.64, 14],
-      ['house_2f_brick', 0.46, 22], ['panel_14', 0.92, 10], ['dk_cinema', 0.54, 18],
-      ['tree_birch', 0.42, -14], ['polyclinic', 0.58, 12], ['panel_5', 0.55, 18],
+      ['panel_14', 8.2, -10], ['panel_9', 6.8, -8], ['panel_14', 7.8, -6],
+      ['boiler_house', 6.8, -10], ['panel_9', 7.0, -8], ['panel_14', 8.4, -6],
+      ['fire_station', 5.4, -6], ['panel_9', 6.6, -10], ['panel_14', 8.0, -8],
+      ['panel_5', 5.2, -8], ['panel_9', 7.1, -6], ['panel_14', 8.3, -8],
+      ['panel_9', 6.7, -6],
     ];
-    let totalW = 14;
-    seq.forEach(([name, hf, gap]) => {
-      const im = PROP_CACHE[name];
-      const h = Math.max(1, Math.round(H * hf));
-      totalW += Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight))) + gap;
-    });
-    const PW = Math.max(1200, Math.round(totalW));
-    const [c, x] = makeCanvas(PW, H, dpr);
-    const r = rng(17);
-    const silCol = tod === 'day' ? '#a5b8ce' : tod === 'sunset' ? '#4a2468' : '#0e1428';
-    x.fillStyle = silCol;
-    for (let px = 0; px < PW;) {
-      const bw = 45 + r() * 75, bh = H * (0.24 + r() * 0.28);
-      x.fillRect(px, H - bh, bw + 1, bh);
-      px += bw;
-    }
-    const beacons = [];
-    const winBoxes = [];
-    let cx = 10;
-    seq.forEach(([name, hf, gap]) => {
-      const h = Math.round(H * hf);
-      const w = drawProp(x, name, cx, H, h);
-      if (name === 'boiler_house') beacons.push([cx + w * 0.82, H - h * 0.96]);
-      else if (name === 'panel_14' || name === 'panel_9' || name === 'panel_5' || name === 'polyclinic' || name === 'school_2f' || name === 'house_2f_brick') {
-        winBoxes.push([cx + w * 0.14, H - h * 0.86, w * 0.72, h * 0.66, name]);
-      }
+    const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(8.8 * s)));
+    const items = [];
+    let cx = 0;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.min(H, Math.round(hm * s));
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
       cx += w + gap;
     });
-    gradeLayer(x, PW, H, tod === 'day' ? 'rgba(180,205,232,0.20)' : tod === 'sunset' ? 'rgba(88,36,98,0.56)' : 'rgba(10,18,42,0.78)');
+    const PW = Math.max(900, Math.round(cx));
+    const silCol = tod === 'day' ? '#a2b8d0' : tod === 'sunset' ? '#462262' : '#0c1226';
+    const grade = tod === 'day' ? 'rgba(175,202,232,0.28)' : tod === 'sunset' ? 'rgba(84,34,96,0.60)' : 'rgba(10,18,42,0.80)';
 
-    if (tod !== 'day') {
-      const wr = rng(99);
-      const chance = tod === 'sunset' ? 0.26 : 0.42;
-      x.save();
-      x.globalCompositeOperation = 'source-atop';
-      x.fillStyle = tod === 'sunset' ? 'rgba(255,222,125,0.58)' : 'rgba(255,222,125,0.76)';
-      winBoxes.forEach(([bx, by, bw, bh, name]) => {
-        const sx = name === 'panel_14' ? 11 : 13;
-        for (let yy = by; yy < by + bh - 6; yy += 12) {
-          for (let xx = bx; xx < bx + bw - 6; xx += sx) {
-            if (wr() < chance) x.fillRect(Math.round(xx), Math.round(yy), 5, 6);
-          }
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      const r = rng(17);
+      x.fillStyle = silCol;
+      for (let px = 0; px < PW;) {
+        const bw = 40 + r() * 60, bh = H * (0.35 + r() * 0.28);
+        if (px + bw >= tx - 4 && px <= tx + tw + 4) x.fillRect(px, H - bh, bw + 1, bh);
+        px += bw;
+      }
+      const beacons = [];
+      const winBoxes = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'boiler_house') beacons.push([it.x + it.w * 0.82, H - it.h * 0.96]);
+        else if (it.name === 'panel_14' || it.name === 'panel_9' || it.name === 'panel_5') {
+          winBoxes.push([it.x + it.w * 0.14, H - it.h * 0.88, it.w * 0.72, it.h * 0.72, it.name]);
         }
       });
-      x.restore();
-      beacons.forEach(([bx, by]) => {
-        const bg = x.createRadialGradient(bx, by, 1, bx, by, 11);
-        bg.addColorStop(0, 'rgba(255,60,60,0.95)');
-        bg.addColorStop(0.45, 'rgba(255,40,48,0.38)');
-        bg.addColorStop(1, 'rgba(255,40,48,0)');
-        x.fillStyle = bg; x.beginPath(); x.arc(bx, by, 11, 0, TAU); x.fill();
-        x.fillStyle = '#ff5252'; x.beginPath(); x.arc(bx, by, 2.8, 0, TAU); x.fill();
-      });
-    }
-    return { c, w: PW, h: H };
+      gradeTile(x, tx, tw, H, grade);
+      if (tod !== 'day') {
+        const wr = rng(99);
+        const chance = tod === 'sunset' ? 0.24 : 0.40;
+        x.save();
+        x.globalCompositeOperation = 'source-atop';
+        x.fillStyle = tod === 'sunset' ? 'rgba(255,222,125,0.55)' : 'rgba(255,222,125,0.74)';
+        winBoxes.forEach(([bx, by, bw, bh, name]) => {
+          const sx = name === 'panel_14' ? 11 : 13;
+          for (let yy = by; yy < by + bh - 6; yy += 12) {
+            for (let xx = bx; xx < bx + bw - 6; xx += sx) {
+              if (wr() < chance) x.fillRect(Math.round(xx), Math.round(yy), 5, 6);
+            }
+          }
+        });
+        x.restore();
+        beacons.forEach(([bx, by]) => {
+          const bg = x.createRadialGradient(bx, by, 1, bx, by, 10);
+          bg.addColorStop(0, 'rgba(255,60,60,0.95)');
+          bg.addColorStop(0.45, 'rgba(255,40,48,0.38)');
+          bg.addColorStop(1, 'rgba(255,40,48,0)');
+          x.fillStyle = bg; x.beginPath(); x.arc(bx, by, 10, 0, TAU); x.fill();
+          x.fillStyle = '#ff5252'; x.beginPath(); x.arc(bx, by, 2.5, 0, TAU); x.fill();
+        });
+      }
+    });
   }
 
-  function buildCityMidSprites(H, dpr, tod) {
+  function buildCityMidSprites(s, maxSkyH, dpr, tod) {
+    // Плотная застройка: пятиэтажки + многоэтажки и спереди, минимум пустоты, соразмерные пропы 2-го плана
     const seq = [
-      ['tree_poplar', 0.92, 4], ['arch_courtyard', 0.74, -4], ['playground_rocket', 0.62, 18],
-      ['workout_bball', 0.60, 14], ['tree_birch', 0.86, -12], ['bush', 0.34, 8],
-      ['kiosk_shop', 0.56, 16], ['trash_shed', 0.50, 22], ['universam', 0.64, 24],
-      ['garages_brick3', 0.52, 8], ['garages_metal3', 0.46, 14], ['estakada', 0.48, 16],
-      ['shinomontazh', 0.60, 10], ['tires_stack', 0.28, 18], ['heat_pipe_arch', 0.78, 16],
-      ['transformer', 0.48, 10], ['fence_po2', 0.42, 8], ['mini_market', 0.60, 18],
-      ['kiosk_blue', 0.56, 14], ['billboard', 0.92, 18], ['gas_pylon', 0.78, 14],
-      ['garage_tires', 0.58, 16], ['kiosk_atm', 0.52, 14],
+      ['panel_5', 6.0, 4], ['tree_poplar', 4.3, -24], ['panel_5', 5.9, 6],
+      ['arch_courtyard', 2.5, 4], ['playground_rocket', 1.9, 8], ['tree_birch', 3.6, -16],
+      ['panel_9', 7.4, 4], ['kiosk_shop', 1.55, 6], ['universam', 2.2, 6],
+      ['house_2f_brick', 3.6, 4], ['garages_brick3', 1.55, 4], ['garages_metal3', 1.45, 6],
+      ['shinomontazh', 1.75, 4], ['tires_stack', 0.72, 6], ['panel_5', 6.0, 4],
+      ['trash_shed', 1.40, 6], ['workout_bball', 1.85, 6], ['school_2f', 3.4, 6],
+      ['tree_poplar', 4.4, -18], ['panel_14', 8.6, 6], ['mini_market', 1.85, 6],
+      ['kiosk_blue', 1.55, 6], ['polyclinic', 4.5, 6], ['heat_pipe_arch', 2.6, 4],
+      ['transformer', 1.55, 4], ['fence_po2', 1.35, 4], ['estakada', 1.30, 6],
+      ['garage_tires', 1.70, 6], ['dk_cinema', 4.2, 6], ['billboard', 3.1, 8],
+      ['kiosk_atm', 1.50, 6], ['gas_pylon', 2.7, 6], ['fire_station', 4.8, 6],
     ];
-    let totalW = 20;
-    seq.forEach(([name, hf, gap]) => {
-      const im = PROP_CACHE[name];
-      const h = Math.max(1, Math.round(H * hf));
-      totalW += Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight))) + gap;
-    });
-    const PW = Math.max(1200, Math.round(totalW));
-    const [c, x] = makeCanvas(PW, H, dpr);
-    let cx = 12;
-    seq.forEach(([name, hf, gap]) => {
-      cx += drawProp(x, name, cx, H, H * hf) + gap;
-    });
-    gradeLayer(x, PW, H, tod === 'sunset' ? 'rgba(92,40,86,0.42)' : tod === 'night' ? 'rgba(12,20,44,0.68)' : null);
-    return { c, w: PW, h: H };
-  }
-
-  function buildCityNearSprites(H, dpr, tod) {
-    const seq = [
-      ['street_lamp', 0.98, 210], ['bus_stop', 0.64, 48], ['fence_pedestrian', 0.32, 12],
-      ['fence_pedestrian', 0.32, 120], ['traffic_light', 0.94, 150], ['street_lamp', 0.98, 90],
-      ['road_signs', 0.72, 95], ['scooters_rack', 0.40, 110], ['lamp_camera', 0.96, 110],
-      ['barrier_gate', 0.46, 95], ['speed_camera', 0.78, 120], ['street_lamp', 0.98, 110],
-      ['bush', 0.36, 10], ['barrier_plastic', 0.28, 45],
-    ];
-    let totalW = 60;
-    seq.forEach(([name, hf, gap]) => {
-      const im = PROP_CACHE[name];
-      const h = Math.max(1, Math.round(H * hf));
-      totalW += Math.max(1, Math.round(im.naturalWidth * (h / im.naturalHeight))) + gap;
-    });
-    const PW = Math.max(1200, Math.round(totalW));
-    const [c, x] = makeCanvas(PW, H, dpr);
-    const bulbs = [];
-    const tlights = [];
-    let cx = 30;
-    seq.forEach(([name, hf, gap]) => {
-      const h = Math.round(H * hf);
-      const w = drawProp(x, name, cx, H, h);
-      if (name === 'street_lamp') bulbs.push([cx + w * 0.86, H - h + 6]);
-      else if (name === 'lamp_camera') bulbs.push([cx + w * 0.14, H - h + 6]);
-      else if (name === 'traffic_light') tlights.push([cx + w * 0.84, H - h * 0.80]);
+    const H = Math.max(120, Math.min(Math.round(maxSkyH), Math.round(8.8 * s)));
+    const items = [];
+    let cx = 4;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.min(H, Math.round(hm * s));
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
       cx += w + gap;
     });
-    gradeLayer(x, PW, H, tod === 'sunset' ? 'rgba(74,34,78,0.30)' : tod === 'night' ? 'rgba(14,22,46,0.56)' : null);
+    const PW = Math.max(1200, Math.round(cx));
+    const grade = tod === 'sunset' ? 'rgba(88,38,84,0.40)' : tod === 'night' ? 'rgba(12,20,44,0.66)' : null;
+    const LIT_SET = new Set(['panel_5', 'panel_9', 'panel_14', 'house_2f_brick', 'school_2f', 'polyclinic', 'dk_cinema']);
 
-    if (tod !== 'day') {
-      const coneA = tod === 'night' ? 0.30 : 0.18;
-      bulbs.forEach(([lx, ly]) => {
-        const lg = x.createLinearGradient(lx, ly, lx, H);
-        lg.addColorStop(0, `rgba(255,224,135,${coneA})`);
-        lg.addColorStop(1, 'rgba(255,224,135,0)');
-        x.fillStyle = lg;
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      const winBoxes = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 4 || it.x > tx + tw + 4) return;
+        drawProp(x, it.name, it.x, H, it.h);
+        if (LIT_SET.has(it.name)) {
+          winBoxes.push([it.x + it.w * 0.12, H - it.h * 0.86, it.w * 0.76, it.h * 0.66, it.name]);
+        }
+      });
+      gradeTile(x, tx, tw, H, grade);
+      if (tod !== 'day' && winBoxes.length) {
+        const wr = rng(141);
+        const chance = tod === 'sunset' ? 0.22 : 0.36;
+        x.save();
+        x.globalCompositeOperation = 'source-atop';
+        x.fillStyle = tod === 'sunset' ? 'rgba(255,222,125,0.52)' : 'rgba(255,222,125,0.72)';
+        winBoxes.forEach(([bx, by, bw, bh, name]) => {
+          const sx = name === 'panel_14' ? 12 : 15;
+          for (let yy = by; yy < by + bh - 8; yy += 14) {
+            for (let xx = bx; xx < bx + bw - 8; xx += sx) {
+              if (wr() < chance) x.fillRect(Math.round(xx), Math.round(yy), 6, 7);
+            }
+          }
+        });
+        x.restore();
+      }
+    });
+  }
+
+  function buildCityNearSprites(s, dpr, tod) {
+    // Передний план на тротуаре (чуть дальше бордюра): соразмерные пропы, регулярные фонари, редкая остановка (1 раз на ~4000px!)
+    const seq = [
+      ['street_lamp', 3.8, 130], ['fence_pedestrian', 0.70, 6], ['fence_pedestrian', 0.70, 145],
+      ['street_lamp', 3.8, 120], ['bus_stop', 1.85, 165],
+      ['street_lamp', 3.8, 175], ['road_signs', 2.15, 125],
+      ['street_lamp', 3.8, 140], ['scooters_rack', 0.82, 155],
+      ['street_lamp', 3.8, 155], ['traffic_light', 3.4, 165],
+      ['street_lamp', 3.8, 135], ['bush', 0.78, 10], ['fence_pedestrian', 0.70, 145],
+      ['lamp_camera', 3.8, 180], ['barrier_gate', 1.05, 130],
+      ['street_lamp', 3.8, 160], ['speed_camera', 2.5, 150],
+      ['street_lamp', 3.8, 125], ['road_signs', 2.15, 165],
+      ['street_lamp', 3.8, 150], ['barrier_plastic', 0.62, 150],
+    ];
+    const H = Math.max(90, Math.round(4.2 * s));
+    const items = [];
+    let cx = 40;
+    seq.forEach(([name, hm, gap]) => {
+      const h = Math.round(hm * s);
+      const w = propW(name, h);
+      items.push({ name, x: cx, w, h });
+      cx += w + gap;
+    });
+    const PW = Math.max(1600, Math.round(cx));
+    const grade = tod === 'sunset' ? 'rgba(72,32,76,0.28)' : tod === 'night' ? 'rgba(14,22,46,0.54)' : null;
+
+    return makeTiledLayer(PW, H, dpr, (x, tx, tw) => {
+      const bulbs = [];
+      const tlights = [];
+      items.forEach((it) => {
+        if (it.x + it.w < tx - 45 || it.x > tx + tw + 45) return;
+        // Мягкая контактная тень на тротуаре
+        x.fillStyle = 'rgba(0,0,0,0.24)';
         x.beginPath();
-        x.moveTo(lx - 5, ly); x.lineTo(lx + 5, ly);
-        x.lineTo(lx + 38, H); x.lineTo(lx - 38, H);
-        x.closePath(); x.fill();
-        x.fillStyle = '#fff5cc';
-        x.beginPath(); x.ellipse(lx, ly, 5.5, 3, 0, 0, TAU); x.fill();
+        x.ellipse(it.x + it.w * 0.5, H - 1.5, Math.max(6, it.w * 0.42), 2.5, 0, 0, TAU);
+        x.fill();
+        drawProp(x, it.name, it.x, H, it.h);
+        if (it.name === 'street_lamp') bulbs.push([it.x + it.w * 0.86, H - it.h + 4]);
+        else if (it.name === 'lamp_camera') bulbs.push([it.x + it.w * 0.14, H - it.h + 4]);
+        else if (it.name === 'traffic_light') tlights.push([it.x + it.w * 0.84, H - it.h * 0.80]);
       });
-      tlights.forEach(([tx, ty]) => {
-        const tg = x.createRadialGradient(tx, ty, 1, tx, ty, 11);
-        tg.addColorStop(0, 'rgba(70,255,140,0.95)');
-        tg.addColorStop(0.5, 'rgba(46,240,122,0.38)');
-        tg.addColorStop(1, 'rgba(46,240,122,0)');
-        x.fillStyle = tg; x.beginPath(); x.arc(tx, ty, 11, 0, TAU); x.fill();
-        x.fillStyle = '#80ffaa'; x.beginPath(); x.arc(tx, ty, 3.2, 0, TAU); x.fill();
-      });
-    }
-    return { c, w: PW, h: H };
+      gradeTile(x, tx, tw, H, grade);
+
+      if (tod !== 'day') {
+        const coneA = tod === 'night' ? 0.30 : 0.18;
+        bulbs.forEach(([lx, ly]) => {
+          const lg = x.createLinearGradient(lx, ly, lx, H);
+          lg.addColorStop(0, `rgba(255,224,135,${coneA})`);
+          lg.addColorStop(1, 'rgba(255,224,135,0)');
+          x.fillStyle = lg;
+          x.beginPath();
+          x.moveTo(lx - 4, ly); x.lineTo(lx + 4, ly);
+          x.lineTo(lx + 34, H); x.lineTo(lx - 34, H);
+          x.closePath(); x.fill();
+          x.fillStyle = '#fff5cc';
+          x.beginPath(); x.ellipse(lx, ly, 5, 2.8, 0, 0, TAU); x.fill();
+        });
+        tlights.forEach(([txp, typ]) => {
+          const tg = x.createRadialGradient(txp, typ, 1, txp, typ, 10);
+          tg.addColorStop(0, 'rgba(70,255,140,0.95)');
+          tg.addColorStop(0.5, 'rgba(46,240,122,0.38)');
+          tg.addColorStop(1, 'rgba(46,240,122,0)');
+          x.fillStyle = tg; x.beginPath(); x.arc(txp, typ, 10, 0, TAU); x.fill();
+          x.fillStyle = '#80ffaa'; x.beginPath(); x.arc(txp, typ, 3, 0, TAU); x.fill();
+        });
+      }
+    });
   }
 
   // ======================================================================
@@ -938,13 +1018,14 @@ const RaceScene = (() => {
       const sizeKey = `${W}x${H}x${dpr}x${this.env}x${this.tod}`;
       this.W = W; this.H = H;
       this.sceneH = Math.round(H * 0.6);
-      this.roadTop = Math.round(this.sceneH * 0.56);
-      const roadH = this.sceneH - this.roadTop;
-      this.farY = this.roadTop + roadH * 0.40;
-      this.nearY = this.roadTop + roadH * 0.93;
-      this.divY = this.roadTop + roadH * 0.58;
       const maxLen = Math.max(this.mySpec.length, this.oppSpec.length);
       this.scale = W / Math.max(12, maxLen * 2.05);
+      // Постоянная пропорциональная ширина дороги (не раздувается на вытянутых экранах!)
+      const roadH = Math.round(Math.max(106, Math.min(136, this.scale * 3.65, this.sceneH * 0.38)));
+      this.roadTop = this.sceneH - roadH;
+      this.farY = this.roadTop + roadH * 0.44;
+      this.divY = this.roadTop + roadH * 0.54;
+      this.nearY = this.roadTop + roadH * 0.90;
       this.playerX = W * 0.66;
       const hudH = H - this.sceneH;
       const tr = Math.min(W * 0.21, hudH * 0.36);
@@ -953,17 +1034,20 @@ const RaceScene = (() => {
       const sr = Math.max(28, Math.min(W * 0.125, availH * 0.44, (this.tacho.cx - tr - 18) * 0.50));
       this.speedo = { cx: 12 + sr, cy: this.sceneH + 20 + sr, r: sr };
       const useCitySprites = this.env === 'city' && cityPropsReady();
-      const bgKey = `${sizeKey}x${useCitySprites ? 'spr' : 'vec'}`;
+      const bgKey = `${sizeKey}x${Math.round(this.scale * 10)}x${useCitySprites ? 'spr' : 'vec'}`;
       if (this.sizeKey !== bgKey) {
         this.sizeKey = bgKey;
         if (useCitySprites) {
+          const maxSkyH = Math.max(120, this.roadTop - 20);
           this.bg = {
-            far: buildCityFarSprites(Math.round(this.roadTop * 0.90), dpr, this.tod),
-            mid: buildCityMidSprites(Math.round(this.roadTop * 0.68), dpr, this.tod),
-            near: buildCityNearSprites(Math.round(this.roadTop * 0.56), dpr, this.tod),
+            isCitySpr: true,
+            far: buildCityFarSprites(this.scale, maxSkyH, dpr, this.tod),
+            mid: buildCityMidSprites(this.scale, maxSkyH, dpr, this.tod),
+            near: buildCityNearSprites(this.scale, dpr, this.tod),
           };
         } else {
           this.bg = {
+            isCitySpr: false,
             far: buildFar(Math.round(this.roadTop * 0.78), dpr, this.env, this.tod),
             mid: buildMid(Math.round(this.roadTop * 0.62), dpr, this.env, this.tod),
             near: null,
@@ -1338,13 +1422,23 @@ const RaceScene = (() => {
       }
       this.drawClouds(c, camPx * 0.03 + performance.now() * 0.004, pal.cloud);
       this.drawRareSky(c, nowSec);
-      drawLayer(c, this.bg.far, camPx * 0.12, this.roadTop - this.bg.far.h - 6, W);
-      drawLayer(c, this.bg.mid, camPx * 0.38, this.roadTop - this.bg.mid.h - 4, W);
-      if (this.bg.near) drawLayer(c, this.bg.near, camPx * 0.78, this.roadTop - this.bg.near.h - 2, W);
-      this.drawRareRoadside(c, nowSec);
+      const swH = this.bg.isCitySpr ? 20 : 12;
+      if (this.bg.isCitySpr) {
+        drawLayer(c, this.bg.far, camPx * 0.16, this.roadTop - this.bg.far.h - swH, W);
+        drawLayer(c, this.bg.mid, camPx * 0.48, this.roadTop - this.bg.mid.h - (swH - 2), W);
+        // тротуар под ближним планом, чтобы фонари/остановка стояли НА тротуаре чуть дальше бордюра!
+        c.fillStyle = pal.sidewalk; c.fillRect(0, this.roadTop - swH, W, swH);
+        c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(0, this.roadTop - swH, W, 1.5);
+        if (this.bg.near) drawLayer(c, this.bg.near, camPx * 0.90, this.roadTop - this.bg.near.h - 11, W);
+        this.drawRareRoadside(c, nowSec);
+      } else {
+        drawLayer(c, this.bg.far, camPx * 0.12, this.roadTop - this.bg.far.h - 6, W);
+        drawLayer(c, this.bg.mid, camPx * 0.45, this.roadTop - this.bg.mid.h - 4, W);
+        this.drawRareRoadside(c, nowSec);
+        c.fillStyle = pal.sidewalk; c.fillRect(0, this.roadTop - swH, W, swH);
+      }
 
-      // тротуар + бордюр
-      c.fillStyle = pal.sidewalk; c.fillRect(0, this.roadTop - 12, W, 12);
+      // бордюр
       const leftM = this.camM - this.playerX / s, rightM = this.camM + (W - this.playerX) / s;
       for (let m = Math.floor(leftM / 2) * 2; m < rightM + 2; m += 2) {
         c.fillStyle = (Math.round(m / 2) % 2 === 0) ? pal.line : '#23232c';
