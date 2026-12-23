@@ -5,14 +5,20 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+LOCAL_OFFLINE: bool = os.getenv("LOCAL_OFFLINE", "0").lower() in ("1", "true", "yes")
+if not LOCAL_OFFLINE:
+    load_dotenv(BASE_DIR / ".env")
 
-BOT_TOKEN: str = os.getenv("BOT_TOKEN", "").strip()
+BOT_TOKEN: str = "" if LOCAL_OFFLINE else os.getenv("BOT_TOKEN", "").strip()
 BOT_USERNAME: str = os.getenv("BOT_USERNAME", "ColodkaProductionRacebot").strip().lstrip("@")
-WEBAPP_URL: str = os.getenv("WEBAPP_URL", "").strip()          # https://xxxx.ngrok-free.app
-DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{BASE_DIR / 'drag.db'}")
-DEV_MODE: bool = os.getenv("DEV_MODE", "true").lower() in ("1", "true", "yes")
-RUN_BOT: bool = os.getenv("RUN_BOT", "true").lower() in ("1", "true", "yes")
+WEBAPP_URL: str = "" if LOCAL_OFFLINE else os.getenv("WEBAPP_URL", "").strip()          # https://xxxx.ngrok-free.app
+DATABASE_URL: str = (
+    f"sqlite+aiosqlite:///{BASE_DIR / 'drag_local_dev.db'}"
+    if LOCAL_OFFLINE
+    else os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{BASE_DIR / 'drag.db'}")
+)
+DEV_MODE: bool = True if LOCAL_OFFLINE else (os.getenv("DEV_MODE", "true").lower() in ("1", "true", "yes"))
+RUN_BOT: bool = False if LOCAL_OFFLINE else (os.getenv("RUN_BOT", "true").lower() in ("1", "true", "yes"))
 DEV_SECRET_CODE: str = os.getenv("DEV_SECRET_CODE", "колодка777").strip()
 _admin_ids_raw: str = os.getenv("ADMIN_TELEGRAM_IDS", "1323655629")
 ADMIN_TELEGRAM_IDS: frozenset[int] = frozenset(

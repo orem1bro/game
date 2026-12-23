@@ -224,8 +224,11 @@ const CarArt = (() => {
       },
     },
     volga24: {
-      length: 4.735, wheelR: 0.33, wheels: [0.98, 3.78], rim: 'chrome', color: '#15171b', exhaustY: 0.27,
-      headlight: [4.71, 0.70], taillight: [0.02, 0.68], roof: [2.22, 1.47],
+      length: 4.735, wheelR: 0.355, wheels: [1.07, 4.01], rim: 'chrome', color: '#15171b', exhaustY: 0.27,
+      sprite: 'img/cars/volga24.webp',
+      spriteBox: { x: -0.08, y: 0.24, w: 4.89 },
+      spriteHue: [185, 236],
+      headlight: [4.61, 0.80], taillight: [0.00, 0.83], roof: [2.21, 1.58], spoilerPt: [0.28, 1.00],
       body: [[0.06, 0.34], [0, 0.5], [0, 0.84], [1.05, 0.92], [1.5, 1.45], [2.95, 1.47], [3.45, 0.96], [4.62, 0.9], [4.735, 0.78], [4.735, 0.42], [4.65, 0.32]],
       windows: [[[1.15, 0.96], [1.55, 1.39], [2.2, 1.41], [2.2, 0.96]], [[2.28, 0.96], [2.28, 1.41], [2.9, 1.42], [3.33, 0.98]]],
       extras(H, c) {
@@ -236,8 +239,11 @@ const CarArt = (() => {
       },
     },
     niva: {
-      length: 3.74, wheelR: 0.36, wheels: [0.68, 2.88], rim: 'steel', color: '#5a6b2e', exhaustY: 0.33,
-      headlight: [3.71, 0.84], taillight: [0.02, 0.88], roof: [1.15, 1.63],
+      length: 3.74, wheelR: 0.385, wheels: [0.80, 3.06], rim: 'steel', color: '#5a6b2e', exhaustY: 0.33,
+      sprite: 'img/cars/niva.webp',
+      spriteBox: { x: -0.06, y: 0.30, w: 3.86 },
+      spriteHue: [185, 236],
+      headlight: [3.65, 0.87], taillight: [0.09, 0.80], roof: [1.34, 1.65], spoilerPt: [0.46, 1.60],
       body: [[0.04, 0.42], [0, 0.55], [0, 1.05], [0.06, 1.58], [2.05, 1.62], [2.62, 1.06], [3.62, 1.0], [3.74, 0.86], [3.74, 0.5], [3.66, 0.42]],
       windows: [[[0.15, 1.12], [0.2, 1.52], [1.2, 1.54], [1.2, 1.12]], [[1.28, 1.12], [1.28, 1.54], [2.0, 1.55], [2.5, 1.1]]],
       extras(H, c) {
@@ -258,8 +264,11 @@ const CarArt = (() => {
       },
     },
     vaz2104: {
-      length: 4.11, wheelR: 0.29, wheels: [0.78, 3.22], rim: 'steel', color: '#6b7d52', exhaustY: 0.25,
-      headlight: [4.09, 0.68], taillight: [0.02, 0.68], roof: [1.80, 1.41], spoilerPt: [0.12, 1.38],
+      length: 4.11, wheelR: 0.315, wheels: [1.00, 3.48], rim: 'steel', color: '#6b7d52', exhaustY: 0.25,
+      sprite: 'img/cars/vaz2104.webp',
+      spriteBox: { x: -0.06, y: 0.23, w: 4.23 },
+      spriteHue: [185, 236],
+      headlight: [4.00, 0.78], taillight: [0.14, 0.79], roof: [1.44, 1.54], spoilerPt: [0.48, 1.50],
       body: [[0.04, 0.30], [0, 0.44], [0, 1.36], [2.52, 1.40], [3.05, 0.93], [4.00, 0.88], [4.11, 0.80], [4.11, 0.40], [4.04, 0.30]],
       windows: [
         [[0.16, 0.92], [0.18, 1.31], [0.95, 1.32], [0.95, 0.92]],
@@ -272,8 +281,11 @@ const CarArt = (() => {
       },
     },
     volga21: {
-      length: 4.81, wheelR: 0.33, wheels: [0.98, 3.82], rim: 'chrome', color: '#69a69b', exhaustY: 0.27,
-      headlight: [4.76, 0.78], taillight: [0.04, 0.76], roof: [2.25, 1.54], spoilerPt: [0.22, 0.90],
+      length: 4.81, wheelR: 0.355, wheels: [1.07, 4.02], rim: 'chrome', color: '#69a69b', exhaustY: 0.27,
+      sprite: 'img/cars/volga21.webp',
+      spriteBox: { x: -0.08, y: 0.27, w: 4.97 },
+      spriteHue: [185, 236],
+      headlight: [4.69, 0.89], taillight: [0.13, 0.92], roof: [2.26, 1.75], spoilerPt: [0.36, 1.06],
       body: [[0.06, 0.34], [0, 0.56], [0.06, 0.88], [1.05, 0.98], [1.55, 1.50], [2.95, 1.52], [3.48, 1.02], [4.55, 0.98], [4.81, 0.78], [4.80, 0.42], [4.68, 0.32]],
       windows: [[[1.18, 1.02], [1.60, 1.44], [2.22, 1.45], [2.22, 1.02]], [[2.30, 1.02], [2.30, 1.45], [2.90, 1.46], [3.34, 1.03]]],
       extras(H, c) {
@@ -330,8 +342,11 @@ const CarArt = (() => {
       },
     },
     vaz2114: {
-      length: 4.12, wheelR: 0.29, wheels: [0.80, 3.24], rim: 'steel', color: '#c4ccd6', exhaustY: 0.25,
-      headlight: [4.08, 0.66], taillight: [0.04, 0.76], roof: [1.80, 1.40], spoilerPt: [0.55, 1.37],
+      length: 4.12, wheelR: 0.325, wheels: [0.76, 3.33], rim: 'steel', color: '#c4ccd6', exhaustY: 0.25,
+      sprite: 'img/cars/vaz2114.webp',
+      spriteBox: { x: -0.05, y: 0.22, w: 4.22 },
+      spriteHue: [185, 236],
+      headlight: [4.00, 0.75], taillight: [0.11, 0.73], roof: [1.59, 1.48], spoilerPt: [0.58, 1.44],
       body: [[0.06, 0.30], [0, 0.46], [0.05, 0.86], [0.58, 1.36], [2.38, 1.40], [2.98, 0.92], [3.98, 0.82], [4.12, 0.66], [4.11, 0.34], [3.98, 0.28]],
       windows: [
         [[0.36, 0.94], [0.64, 1.30], [1.14, 1.31], [1.14, 0.93]],
@@ -351,8 +366,11 @@ const CarArt = (() => {
       },
     },
     vaz2115: {
-      length: 4.33, wheelR: 0.29, wheels: [0.88, 3.38], rim: 'steel', color: '#6b1d2e', exhaustY: 0.25,
-      headlight: [4.29, 0.66], taillight: [0.04, 0.76], roof: [1.98, 1.40], spoilerPt: [0.16, 0.90],
+      length: 4.33, wheelR: 0.325, wheels: [0.96, 3.53], rim: 'steel', color: '#6b1d2e', exhaustY: 0.25,
+      sprite: 'img/cars/vaz2115.webp',
+      spriteBox: { x: -0.05, y: 0.22, w: 4.43 },
+      spriteHue: [185, 236],
+      headlight: [4.20, 0.75], taillight: [0.10, 0.78], roof: [1.83, 1.48], spoilerPt: [0.26, 1.00],
       body: [[0.06, 0.30], [0, 0.46], [0.04, 0.86], [0.82, 0.92], [1.26, 1.38], [2.52, 1.40], [3.14, 0.92], [4.18, 0.82], [4.33, 0.66], [4.32, 0.34], [4.18, 0.28]],
       windows: [[[0.98, 0.94], [1.32, 1.32], [1.98, 1.33], [1.98, 0.93]], [[2.06, 0.93], [2.06, 1.33], [2.48, 1.34], [3.02, 0.93]]],
       extras(H, c) {
@@ -402,8 +420,11 @@ const CarArt = (() => {
       },
     },
     iskra: {
-      length: 4.33, wheelR: 0.31, wheels: [0.84, 3.44], rim: 'sport', color: '#d42626', exhaustY: 0.28,
-      headlight: [4.26, 0.74], taillight: [0.04, 0.86], roof: [1.96, 1.48], spoilerPt: [0.18, 0.99],
+      length: 4.33, wheelR: 0.36, wheels: [0.77, 3.63], rim: 'sport', color: '#d42626', exhaustY: 0.28,
+      sprite: 'img/cars/iskra.webp',
+      spriteBox: { x: -0.04, y: 0.22, w: 4.41 },
+      spriteHue: [185, 236],
+      headlight: [4.19, 0.82], taillight: [0.16, 1.09], roof: [1.76, 1.64], spoilerPt: [0.22, 1.12],
       body: [[0.06, 0.32], [0, 0.50], [0.03, 0.94], [0.72, 1.00], [1.24, 1.45], [2.56, 1.48], [3.22, 1.02], [4.14, 0.88], [4.33, 0.68], [4.32, 0.36], [4.18, 0.29]],
       windows: [[[0.95, 1.03], [1.30, 1.38], [2.00, 1.41], [2.00, 1.02]], [[2.08, 1.02], [2.08, 1.41], [2.52, 1.41], [3.10, 1.02]]],
       extras(H, c) {
@@ -619,8 +640,11 @@ const CarArt = (() => {
       },
     },
     bmw_e34: {
-      length: 4.72, wheelR: 0.32, wheels: [0.95, 3.74], rim: 'bbs_gold', color: '#15171e', exhaustY: 0.26,
-      headlight: [4.68, 0.68], taillight: [0.03, 0.76], roof: [2.15, 1.41], spoilerPt: [0.22, 0.90],
+      length: 4.72, wheelR: 0.36, wheels: [1.05, 3.90], rim: 'bbs_gold', color: '#15171e', exhaustY: 0.26,
+      sprite: 'img/cars/bmw_e34.webp',
+      spriteBox: { x: -0.05, y: 0.22, w: 4.82 },
+      spriteHue: [185, 236],
+      headlight: [4.58, 0.78], taillight: [0.08, 0.84], roof: [1.99, 1.55], spoilerPt: [0.22, 1.02],
       body: [[0.06, 0.30], [0, 0.48], [0.02, 0.88], [0.96, 0.92], [1.42, 1.39], [2.78, 1.41], [3.35, 0.92], [4.58, 0.84], [4.72, 0.72], [4.66, 0.36], [4.56, 0.28]],
       windows: [[[1.10, 0.96], [1.48, 1.33], [2.12, 1.35], [2.12, 0.96]], [[2.20, 0.96], [2.20, 1.35], [2.74, 1.35], [3.22, 0.96]]],
       extras(H, c) {
@@ -634,8 +658,11 @@ const CarArt = (() => {
       },
     },
     merc_w140: {
-      length: 5.11, wheelR: 0.34, wheels: [1.05, 4.08], rim: 'chrome_deep', color: '#181b22', exhaustY: 0.28,
-      headlight: [5.06, 0.74], taillight: [0.03, 0.80], roof: [2.40, 1.49], spoilerPt: [0.24, 0.96],
+      length: 5.11, wheelR: 0.375, wheels: [1.10, 4.29], rim: 'chrome_deep', color: '#181b22', exhaustY: 0.28,
+      sprite: 'img/cars/merc_w140.webp',
+      spriteBox: { x: -0.05, y: 0.23, w: 5.21 },
+      spriteHue: [185, 236],
+      headlight: [4.95, 0.82], taillight: [0.09, 0.90], roof: [2.15, 1.64], spoilerPt: [0.26, 1.06],
       body: [[0.06, 0.32], [0, 0.52], [0.03, 0.94], [1.06, 0.98], [1.56, 1.47], [3.14, 1.49], [3.74, 0.98], [4.98, 0.90], [5.11, 0.74], [5.08, 0.38], [4.95, 0.30]],
       windows: [[[1.20, 1.02], [1.62, 1.41], [2.36, 1.43], [2.36, 1.02]], [[2.44, 1.02], [2.44, 1.43], [3.08, 1.43], [3.62, 1.02]]],
       extras(H, c) {
@@ -664,8 +691,11 @@ const CarArt = (() => {
       },
     },
     subaru_sti: {
-      length: 4.46, wheelR: 0.31, wheels: [0.88, 3.52], rim: 'bbs_gold', color: '#1248b8', exhaustY: 0.26,
-      headlight: [4.40, 0.70], taillight: [0.04, 0.82], roof: [2.00, 1.43], spoilerPt: [0.22, 0.96],
+      length: 4.46, wheelR: 0.365, wheels: [0.88, 3.55], rim: 'bbs_gold', color: '#1248b8', exhaustY: 0.26,
+      sprite: 'img/cars/subaru_sti.webp',
+      spriteBox: { x: -0.05, y: 0.22, w: 4.56 },
+      spriteHue: [185, 236],
+      headlight: [4.33, 0.80], taillight: [0.18, 0.93], roof: [1.77, 1.61], spoilerPt: [0.24, 1.04],
       body: [[0.06, 0.29], [0, 0.46], [0.04, 0.90], [0.76, 0.96], [1.26, 1.41], [2.56, 1.43], [3.18, 0.96], [4.26, 0.84], [4.46, 0.64], [4.42, 0.32], [4.26, 0.27]],
       windows: [[[0.94, 1.00], [1.32, 1.35], [1.98, 1.37], [1.98, 0.99]], [[2.06, 0.99], [2.06, 1.37], [2.52, 1.37], [3.06, 0.99]]],
       extras(H, c) {
@@ -745,8 +775,11 @@ const CarArt = (() => {
       },
     },
     gtr_r35: {
-      length: 4.71, wheelR: 0.33, wheels: [0.94, 3.74], rim: 'sport_red', color: '#d4dae4', exhaustY: 0.25,
-      headlight: [4.64, 0.68], taillight: [0.04, 0.82], roof: [2.00, 1.37], spoilerPt: [0.18, 0.94],
+      length: 4.71, wheelR: 0.385, wheels: [0.94, 3.82], rim: 'sport_red', color: '#d4dae4', exhaustY: 0.25,
+      sprite: 'img/cars/gtr_r35.webp',
+      spriteBox: { x: -0.05, y: 0.21, w: 4.81 },
+      spriteHue: [185, 236],
+      headlight: [4.57, 0.78], taillight: [0.22, 0.65], roof: [2.05, 1.57], spoilerPt: [0.20, 1.06],
       body: [[0.06, 0.26], [0, 0.46], [0.04, 0.90], [0.68, 0.94], [1.34, 1.35], [2.56, 1.37], [3.28, 0.90], [4.50, 0.78], [4.71, 0.58], [4.68, 0.30], [4.50, 0.24]],
       windows: [[[0.94, 0.96], [1.38, 1.29], [2.52, 1.31], [3.18, 0.93]]],
       extras(H, c) {
@@ -908,9 +941,11 @@ const CarArt = (() => {
     },
 
     ufo: {
-      length: 4.20, wheelR: 0.28, wheels: [], rim: 'neon_rim', color: '#8ea0b8', exhaustY: 0.72,
-      hoverBase: 0.24, hoverAmp: 0.075,
-      headlight: [4.16, 0.74], taillight: [0.05, 0.74], roof: [2.10, 1.54], spoilerPt: [0.55, 0.94],
+      length: 4.20, wheelR: 0.29, wheels: [1.06, 3.13], rim: 'neon_rim', color: '#8ea0b8', exhaustY: 0.62,
+      sprite: 'img/cars/ufo.webp',
+      spriteBox: { x: -0.05, y: 0.24, w: 4.30 },
+      spriteHue: [185, 236],
+      headlight: [4.08, 0.81], taillight: [0.26, 0.86], roof: [2.09, 1.60], spoilerPt: [0.55, 0.94],
       body: [
         [0.02, 0.72], [0.34, 0.90], [1.05, 1.04], [3.15, 1.04], [3.86, 0.90], [4.18, 0.72],
         [3.80, 0.52], [3.00, 0.42], [1.20, 0.42], [0.40, 0.52],
@@ -1150,8 +1185,11 @@ const CarArt = (() => {
     },
 
     pazik: {
-      length: 6.40, wheelR: 0.44, wheels: [1.55, 4.90], rim: 'truck', color: '#f2f4f8', exhaustY: 0.44,
-      headlight: [6.34, 0.88], taillight: [0.04, 0.88], roof: [3.20, 2.74], spoilerPt: [0.22, 2.52],
+      length: 6.40, wheelR: 0.50, wheels: [1.86, 5.27], rim: 'truck', color: '#f2f4f8', exhaustY: 0.44,
+      sprite: 'img/cars/pazik.webp',
+      spriteBox: { x: -0.06, y: 0.30, w: 6.52 },
+      spriteHue: [185, 236],
+      headlight: [6.20, 1.32], taillight: [0.19, 0.98], roof: [3.21, 2.72], spoilerPt: [0.22, 2.52],
       body: [
         [0.08, 0.42], [0.04, 0.62], [0.04, 2.52], [0.28, 2.72],
         [5.85, 2.72], [6.16, 2.56], [6.36, 1.54], [6.38, 0.62], [6.28, 0.42],
@@ -1237,8 +1275,11 @@ const CarArt = (() => {
       },
     },
     shishiga: {
-      length: 5.82, wheelR: 0.52, wheels: [1.32, 4.68], rim: 'truck', color: '#465a36', exhaustY: 0.62,
-      headlight: [5.76, 1.18], taillight: [0.06, 1.18], roof: [4.85, 2.52], spoilerPt: [0.22, 2.66],
+      length: 5.82, wheelR: 0.58, wheels: [1.32, 4.76], rim: 'truck', color: '#465a36', exhaustY: 0.62,
+      sprite: 'img/cars/shishiga.webp',
+      spriteBox: { x: -0.08, y: 0.48, w: 5.98 },
+      spriteHue: [185, 236],
+      headlight: [5.66, 1.38], taillight: [0.27, 1.19], roof: [4.59, 2.62], spoilerPt: [0.22, 2.66],
       body: [
         // армейская кабина ГАЗ-66 бескапотная + стальная рама
         [0.08, 0.82], [0.08, 1.24], [3.64, 1.24], [3.68, 2.42], [4.00, 2.52],
@@ -1405,8 +1446,12 @@ const CarArt = (() => {
     },
 
     stels_pilot: {
-      length: 1.72, wheelR: 0.30, wheels: [0.34, 1.38], rim: 'bike', color: '#e11d48', exhaustY: 0.34,
-      headlight: [1.34, 0.90], taillight: [0.10, 0.66], roof: [0.88, 1.16], spoilerPt: [0.22, 0.72],
+      length: 1.72, wheelR: 0.295, wheels: [0.44, 1.67], rim: 'bike', color: '#e11d48', exhaustY: 0.34,
+      sprite: 'img/cars/stels_pilot.webp',
+      spriteBox: { x: 0.03, y: 0.18, w: 1.66 },
+      spriteHue: [185, 236],
+      spriteOverWheels: true,
+      headlight: [1.62, 0.63], taillight: [0.14, 0.68], roof: [1.27, 1.26], spoilerPt: [0.22, 0.72],
       noBody: true,
       body: [
         [0.10, 0.30], [0.10, 1.16], [1.62, 1.16], [1.62, 0.30],
@@ -1707,12 +1752,16 @@ const CarArt = (() => {
     ctx.translate(0, -suspY * s);
 
     const img = sp.sprite && loadSprite(sp.sprite);
-    if (img && img.complete && img.naturalWidth) {
-      const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
-      const sw = box.w * s;
-      const sh = sw * img.naturalHeight / img.naturalWidth;
-      const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
-      ctx.drawImage(drawImg, box.x * s, -(box.y * s + sh), sw, sh);
+    const hasSprite = Boolean(img && img.complete && img.naturalWidth);
+    const deferSprite = hasSprite && Boolean(sp.spriteOverWheels);
+    if (hasSprite) {
+      if (!deferSprite) {
+        const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
+        const sw = box.w * s;
+        const sh = sw * img.naturalHeight / img.naturalWidth;
+        const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
+        ctx.drawImage(drawImg, box.x * s, -(box.y * s + sh), sw, sh);
+      }
     } else {
       if (sp.pre) sp.pre(H, color, o, now);
       if (!sp.noBody) {
@@ -2070,6 +2119,17 @@ const CarArt = (() => {
         ctx.restore();
       }
     });
+    if (deferSprite) {
+      ctx.save();
+      ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);
+      ctx.translate(0, -suspY * s);
+      const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
+      const sw = box.w * s;
+      const sh = sw * img.naturalHeight / img.naturalWidth;
+      const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
+      ctx.drawImage(drawImg, box.x * s, -(box.y * s + sh), sw, sh);
+      ctx.restore();
+    }
     ctx.restore();
   }
 
