@@ -1124,7 +1124,7 @@ const RaceScene = (() => {
           const powerK = Math.min(1, (p.rpmX - 0.45) / 0.45);
           this.burnRot += dt * (28 + 38 * powerK);
           const sp = this.mySpec;
-          const driveWheels = this.car.drive_factor >= 1 ? sp.wheels : [sp.wheels[0]];
+          const driveWheels = CarArt.driveWheels(this.car.code, this.car.drive_factor);
           driveWheels.forEach((wx) => {
             const worldW = p.d - sp.length + wx;
             this.smoke(worldW - 0.08, this.nearY - 3, -1.6 - powerK * 2.2, powerK > 0.5 ? 3 : 2, 0.55 + powerK * 0.25);
@@ -1181,7 +1181,10 @@ const RaceScene = (() => {
           if (this.liveState.sguTimer > 0) this.liveState.sguTimer -= dt;
           if (this.liveState.spin && Math.random() < 0.7) {
             const os = this.oppSpec;
-            this.smoke(this.ghostD - os.length * 0.88 + os.wheels[0] * 0.88, this.farY - 2, this.liveState.v, 1, 0.35);
+            const oppDW = CarArt.driveWheels(this.oppCar.code, this.oppCar.drive_factor);
+            oppDW.forEach((wx) => {
+              this.smoke(this.ghostD - os.length * 0.88 + wx * 0.88, this.farY - 2, this.liveState.v, 1, 0.35);
+            });
           }
           if (this.liveState.nitro) {
             const os = this.oppSpec;
@@ -1198,7 +1201,7 @@ const RaceScene = (() => {
         if (p.spinning || (p.launch === 'spin' && p.gripPenalty > 0)) {
           this.burnRot += dt * 34;
           EngineAudio.tireScreech(0.75);
-          const driveWheels = this.car.drive_factor >= 1 ? sp.wheels : [sp.wheels[0]];
+          const driveWheels = CarArt.driveWheels(this.car.code, this.car.drive_factor);
           driveWheels.forEach((wx) => {
             const worldW = p.d - sp.length + wx;
             this.smoke(worldW, this.nearY - 3, p.v, 2, 0.65);
@@ -1210,7 +1213,10 @@ const RaceScene = (() => {
         this.updateNitroBtn();
         if (!this.isLive && p.t < 0.9 && Math.random() < 0.6) {
           const os = this.oppSpec;
-          this.smoke(this.ghostD - os.length * 0.88 + os.wheels[0] * 0.88, this.farY - 2, this.ghost.speedAt(p.t), 1, 0.3);
+          const oppDW = CarArt.driveWheels(this.oppCar.code, this.oppCar.drive_factor);
+          oppDW.forEach((wx) => {
+            this.smoke(this.ghostD - os.length * 0.88 + wx * 0.88, this.farY - 2, this.ghost.speedAt(p.t), 1, 0.3);
+          });
         }
         const maxSec = this.distance >= 4000 ? 600 : (this.distance >= 800 ? 95 : 60);
         if (!p.finished && p.t > maxSec) { this.end(false); return; }
@@ -1451,7 +1457,8 @@ const RaceScene = (() => {
       // машина игрока
       const ms = this.mySpec;
       CarArt.draw(c, this.car.code, this.playerX - ms.length * s, this.nearY, s, {
-        rot: p.d / ms.wheelR + this.burnRot, pitch: this.pitch, blur: Math.min(1, p.v / 25 + (!p.started && this.gas && p.rpmX > 0.5 ? 0.7 : 0)),
+        rot: p.d / ms.wheelR, driveBurnRot: this.burnRot, driveFactor: this.car.drive_factor,
+        pitch: this.pitch, blur: Math.min(1, p.v / 25 + (!p.started && this.gas && p.rpmX > 0.5 ? 0.7 : 0)),
         tuning: this.car.tuning, lights: pal.lights, time: nowSec, sirenFast: this.sguTimer > 0,
       });
       if (this.myPlate) {
