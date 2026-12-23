@@ -9,8 +9,125 @@ const CarArt = (() => {
   const CHROME = '#e3e8ee';
   const spriteCache = {};
   const tintedSpriteCache = new Map();
+  const winMaskCache = new Map();
   const wellMaskCache = new Map();
   const fenderOverlayCache = new Map();
+
+  function getSpriteKey(sp) {
+    if (!sp || !sp.sprite) return '';
+    const file = sp.sprite.split('/').pop() || '';
+    const dot = file.lastIndexOf('.');
+    return dot > 0 ? file.slice(0, dot) : file;
+  }
+
+  function getWindowPolys(sp) {
+    if (typeof CAR_WINDOWS === 'undefined') return null;
+    const k = getSpriteKey(sp);
+    const p = k && CAR_WINDOWS[k];
+    return (Array.isArray(p) && p.length) ? p : null;
+  }
+
+  function getWindowMask(w, h, sp, winPolys) {
+    if (!winPolys || !winPolys.length) return null;
+    const ck = `${sp.sprite}|${w}x${h}`;
+    if (winMaskCache.has(ck)) return winMaskCache.get(ck);
+    const mcv = document.createElement('canvas');
+    mcv.width = w; mcv.height = h;
+    const mctx = mcv.getContext('2d', { willReadFrequently: true });
+    mctx.fillStyle = '#fff';
+    mctx.beginPath();
+    for (let pi = 0; pi < winPolys.length; pi++) {
+      const p = winPolys[pi];
+      for (let i = 0; i < p.length; i += 2) {
+        const px = p[i] * w * 0.001;
+        const py = p[i + 1] * h * 0.001;
+        if (i === 0) mctx.moveTo(px, py);
+        else mctx.lineTo(px, py);
+      }
+      mctx.closePath();
+    }
+    mctx.fill();
+    let mask = null;
+    try {
+      const md = mctx.getImageData(0, 0, w, h).data;
+      mask = new Uint8Array(w * h);
+      for (let i = 0, len = w * h; i < len; i++) mask[i] = md[i * 4 + 3];
+    } catch (_) {
+      mask = null;
+    }
+    winMaskCache.set(ck, mask);
+    return mask;
+  }
+
+  function applyWindowTintOverlay(cctx, w, h, winPolys, tint) {
+    cctx.save();
+    cctx.beginPath();
+    let minX = w, maxX = 0, minY = h, maxY = 0;
+    for (let pi = 0; pi < winPolys.length; pi++) {
+      const p = winPolys[pi];
+      for (let i = 0; i < p.length; i += 2) {
+        const px = p[i] * w * 0.001;
+        const py = p[i + 1] * h * 0.001;
+        if (i === 0) cctx.moveTo(px, py);
+        else cctx.lineTo(px, py);
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+      cctx.closePath();
+    }
+    cctx.clip();
+    // Строго по альфе спрайта — тонировка никогда не выйдет за силуэт машины
+    cctx.globalCompositeOperation = 'source-atop';
+
+    const spanW = Math.max(40, maxX - minX);
+    const spanH = Math.max(16, maxY - minY);
+
+    // 1) Ровная плёнка тонировки без пятен и непрокрашенных бликов
+    const tg = cctx.createLinearGradient(0, minY, 0, maxY);
+    if (tint === 'bunker') {
+      tg.addColorStop(0, 'rgba(20, 25, 34, 0.90)');
+      tg.addColorStop(0.45, 'rgba(9, 12, 18, 0.93)');
+      tg.addColorStop(1, 'rgba(5, 7, 11, 0.96)');
+    } else {
+      tg.addColorStop(0, 'rgba(22, 30, 42, 0.56)');
+      tg.addColorStop(0.5, 'rgba(12, 17, 26, 0.62)');
+      tg.addColorStop(1, 'rgba(7, 10, 16, 0.68)');
+    }
+    cctx.fillStyle = tg;
+    cctx.fillRect(minX - 2, minY - 2, spanW + 4, spanH + 4);
+
+    // 2) Аккуратные диагональные блики глянцевого тонированного стекла
+    const sheenAlpha = tint === 'bunker' ? 0.13 : 0.15;
+    cctx.fillStyle = `rgba(255, 255, 255, ${sheenAlpha})`;
+    const streaks = [
+      [minX + spanW * 0.22, spanW * 0.055],
+      [minX + spanW * 0.30, spanW * 0.022],
+      [minX + spanW * 0.66, spanW * 0.048],
+    ];
+    const slant = spanH * 0.48;
+    for (let si = 0; si < streaks.length; si++) {
+      const sx = streaks[si][0], sw = streaks[si][1];
+      cctx.beginPath();
+      cctx.moveTo(sx + slant, minY - 4);
+      cctx.lineTo(sx + slant + sw, minY - 4);
+      cctx.lineTo(sx + sw, maxY + 4);
+      cctx.lineTo(sx, maxY + 4);
+      cctx.closePath();
+      cctx.fill();
+    }
+
+    // 3) Мягкая тень у верхнего уплотнителя для объёма
+    const rimH = Math.max(6, spanH * 0.18);
+    const rim = cctx.createLinearGradient(0, minY, 0, minY + rimH);
+    rim.addColorStop(0, 'rgba(0, 0, 0, 0.36)');
+    rim.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    cctx.fillStyle = rim;
+    cctx.fillRect(minX - 2, minY - 2, spanW + 4, rimH + 2);
+
+    cctx.restore();
+  }
 
   function rgbToHsv(r, g, b) {
     r /= 255; g /= 255; b /= 255;
@@ -67,69 +184,86 @@ const CarArt = (() => {
     cv.width = w; cv.height = h;
     const cctx = cv.getContext('2d', { willReadFrequently: true });
     cctx.drawImage(img, 0, 0);
-    let id;
-    try {
-      id = cctx.getImageData(0, 0, w, h);
-    } catch (_) {
-      return img;
-    }
-    const d = id.data;
-    const [tr, tg, tb] = parseHexRgb(targetHex);
-    const [tHueBase, tSat, tVal] = rgbToHsv(tr, tg, tb);
-    const [hLo, hHi] = hasHue ? sp.spriteHue : [0, -1];
-    const winCutY = Math.floor(h * 0.48);
 
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        const a = d[idx + 3];
-        if (a < 12) continue;
-        const r = d[idx], g = d[idx + 1], b = d[idx + 2];
-        const [h0, s0, v0] = rgbToHsv(r, g, b);
+    const winPolys = getWindowPolys(sp);
+    const needPixelLoop = hasHue || (needTint && !winPolys);
 
-        // 1) Покраска кузова (включая светлые блики на крыше/капоте, но без стёкол, хрома и фар)
-        const isPaint = hasHue && h0 >= hLo && h0 <= hHi && v0 > 0.32 && (
-          s0 > 0.44 ||
-          (y >= winCutY && s0 > 0.28) ||
-          (v0 > 0.70 && s0 > 0.24)
-        );
-        if (isPaint) {
-          const sBase = (y >= winCutY || v0 > 0.70) ? 0.24 : 0.44;
-          const k = Math.min(1, (s0 - sBase) / 0.16);
-          const relV = v0 / 0.84;
-          let th = tHueBase, ns = tSat, nv = tVal;
-          if (extraMode === 'rainbow') {
-            th = (rbStep + (x / w) * 260) % 360;
-            ns = 0.88;
-            nv = Math.max(0.18, Math.min(1, 0.92 * (0.28 + 0.72 * relV)));
-          } else if (extraMode === 'chrome') {
-            ns = 0.08;
-            nv = Math.max(0.18, Math.min(1, 0.30 + 0.82 * Math.pow(relV, 1.35)));
-          } else if (extraMode === 'gold') {
-            th = 43;
-            ns = Math.max(0.35, 0.84 - Math.max(0, relV - 0.95) * 1.1);
-            nv = Math.max(0.15, Math.min(1, 0.22 + 0.86 * Math.pow(relV, 1.2)));
-          } else if (tSat < 0.12) {
-            ns = tSat;
-            nv = Math.max(0.04, Math.min(1, tVal * (0.26 + 0.74 * relV) + Math.max(0, v0 - 0.86) * 0.55));
-          } else {
-            ns = Math.min(1, tSat * (0.65 + 0.35 * s0));
-            nv = Math.max(0.06, Math.min(1, tVal * (0.22 + 0.78 * relV)));
+    if (needPixelLoop) {
+      let id;
+      try {
+        id = cctx.getImageData(0, 0, w, h);
+      } catch (_) {
+        if (needTint && winPolys) applyWindowTintOverlay(cctx, w, h, winPolys, tint);
+        return cv;
+      }
+      const d = id.data;
+      const winMask = winPolys ? getWindowMask(w, h, sp, winPolys) : null;
+      const [tr, tg, tb] = parseHexRgb(targetHex);
+      const [tHueBase, tSat, tVal] = rgbToHsv(tr, tg, tb);
+      const [hLo, hHi] = hasHue ? sp.spriteHue : [0, -1];
+      const winCutY = Math.floor(h * 0.48);
+
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const pi = row + x;
+          // Защищаем стёкла от случайной покраски бликов в цвет кузова
+          if (winMask && winMask[pi] >= 128) continue;
+          const idx = pi * 4;
+          const a = d[idx + 3];
+          if (a < 12) continue;
+          const r = d[idx], g = d[idx + 1], b = d[idx + 2];
+          const [h0, s0, v0] = rgbToHsv(r, g, b);
+
+          // 1) Покраска кузова (включая светлые блики на крыше/капоте, но без стёкол, хрома и фар)
+          const isPaint = hasHue && h0 >= hLo && h0 <= hHi && v0 > 0.32 && (
+            s0 > 0.44 ||
+            (y >= winCutY && s0 > 0.28) ||
+            (v0 > 0.70 && s0 > 0.24)
+          );
+          if (isPaint) {
+            const sBase = (y >= winCutY || v0 > 0.70) ? 0.24 : 0.44;
+            const k = Math.min(1, (s0 - sBase) / 0.16);
+            const relV = v0 / 0.84;
+            let th = tHueBase, ns = tSat, nv = tVal;
+            if (extraMode === 'rainbow') {
+              th = (rbStep + (x / w) * 260) % 360;
+              ns = 0.88;
+              nv = Math.max(0.18, Math.min(1, 0.92 * (0.28 + 0.72 * relV)));
+            } else if (extraMode === 'chrome') {
+              ns = 0.08;
+              nv = Math.max(0.18, Math.min(1, 0.30 + 0.82 * Math.pow(relV, 1.35)));
+            } else if (extraMode === 'gold') {
+              th = 43;
+              ns = Math.max(0.35, 0.84 - Math.max(0, relV - 0.95) * 1.1);
+              nv = Math.max(0.15, Math.min(1, 0.22 + 0.86 * Math.pow(relV, 1.2)));
+            } else if (tSat < 0.12) {
+              ns = tSat;
+              nv = Math.max(0.04, Math.min(1, tVal * (0.26 + 0.74 * relV) + Math.max(0, v0 - 0.86) * 0.55));
+            } else {
+              ns = Math.min(1, tSat * (0.65 + 0.35 * s0));
+              nv = Math.max(0.06, Math.min(1, tVal * (0.22 + 0.78 * relV)));
+            }
+            const [nr, ng, nb] = hsvToRgb(th, ns, nv);
+            d[idx] = Math.round(r * (1 - k) + nr * k);
+            d[idx + 1] = Math.round(g * (1 - k) + ng * k);
+            d[idx + 2] = Math.round(b * (1 - k) + nb * k);
+          } else if (!winPolys && needTint && y < winCutY && s0 >= 0.06 && s0 <= 0.43 && h0 >= 180 && h0 <= 238 && v0 > 0.14 && v0 < 0.86) {
+            // Запасной вариант тонировки для будущих спрайтов без CAR_WINDOWS
+            const mult = tint === 'bunker' ? 0.16 : 0.52;
+            d[idx] = Math.round(r * mult);
+            d[idx + 1] = Math.round(g * mult);
+            d[idx + 2] = Math.round(b * mult);
           }
-          const [nr, ng, nb] = hsvToRgb(th, ns, nv);
-          d[idx] = Math.round(r * (1 - k) + nr * k);
-          d[idx + 1] = Math.round(g * (1 - k) + ng * k);
-          d[idx + 2] = Math.round(b * (1 - k) + nb * k);
-        } else if (needTint && y < winCutY && s0 >= 0.14 && s0 <= 0.43 && h0 >= 180 && h0 <= 235 && v0 > 0.14 && v0 < 0.68) {
-          // 2) Тонировка стёкол (сине-серые стёкла S=0.14..0.43, не трогает нейтральный хром рамок S<0.14)
-          const mult = tint === 'bunker' ? 0.22 : 0.58;
-          d[idx] = Math.round(r * mult);
-          d[idx + 1] = Math.round(g * mult);
-          d[idx + 2] = Math.round(b * mult);
         }
       }
+      cctx.putImageData(id, 0, 0);
     }
-    cctx.putImageData(id, 0, 0);
+
+    // 2) Точная векторная тонировка стёкол по полигонам CAR_WINDOWS (сглаженные края, 0 пропущенных пикселей)
+    if (needTint && winPolys) {
+      applyWindowTintOverlay(cctx, w, h, winPolys, tint);
+    }
     if (tintedSpriteCache.size >= 28) {
       const oldest = tintedSpriteCache.keys().next().value;
       tintedSpriteCache.delete(oldest);
