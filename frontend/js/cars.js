@@ -1506,7 +1506,7 @@ const CarArt = (() => {
       sprite: 'img/cars/pazik.webp',
       spriteBox: { x: -0.06, y: 0.30, w: 6.52 },
       spriteHue: [185, 236],
-      headlight: [6.20, 1.32], taillight: [0.19, 0.98], roof: [3.21, 2.72], spoilerPt: [0.22, 2.52],
+      headlight: [6.28, 0.88], taillight: [0.19, 0.98], roof: [3.21, 2.72], spoilerPt: [0.22, 2.52],
       body: [
         [0.08, 0.42], [0.04, 0.62], [0.04, 2.52], [0.28, 2.72],
         [5.85, 2.72], [6.16, 2.56], [6.36, 1.54], [6.38, 0.62], [6.28, 0.42],
@@ -2002,6 +2002,22 @@ const CarArt = (() => {
     blue: '75,166,255', pink: '255,94,196', green: '56,255,122', red: '255,46,61',
   };
 
+  function suspOffset(code, tuning, now) {
+    const sp = spec(code);
+    const t = tuning || {};
+    const offLift = (Number(t.off_susp) || 0) * 0.048;
+    const tSec = now != null ? now : performance.now() / 1000;
+    const hoverY = sp.hoverBase ? sp.hoverBase + Math.sin(tSec * 3.8) * (sp.hoverAmp || 0.06) : 0;
+    const bodyBotY = sp.spriteBox ? sp.spriteBox.y : Math.min(...sp.body.map((p) => p[1]));
+    const targetClear = sp.wheelR > 0.45 ? 0.08 : 0.025;
+    const slamMax = Math.max(0.08, Math.min(sp.wheelR * 0.82, bodyBotY - targetClear));
+    let suspDrop = 0;
+    if (t.suspension === 'low2') suspDrop = sp.spriteOverWheels ? -0.04 : -slamMax;
+    else if (t.suspension === 'low1') suspDrop = sp.spriteOverWheels ? -0.02 : -slamMax * 0.48;
+    else suspDrop = (SUSP_OFF[t.suspension] || 0) * (sp.wheelR > 0.5 ? 1.6 : 1.0);
+    return suspDrop + offLift * (sp.wheelR > 0.5 ? 1.6 : 1.0) + hoverY;
+  }
+
   /**
    * x — экранная X заднего бампера, groundY — экранная Y земли, s — пикселей на метр.
    * o: { rot, pitch, alpha, blur, color, shadow, tuning, lights, time }
@@ -2010,17 +2026,8 @@ const CarArt = (() => {
     const sp = spec(code);
     const t = o.tuning || {};
     const color = o.color || (t.color && t.color !== 'stock' ? t.color : sp.color);
-    const offLift = (Number(t.off_susp) || 0) * 0.048;
     const now = o.time != null ? o.time : performance.now() / 1000;
-    const hoverY = sp.hoverBase ? sp.hoverBase + Math.sin(now * 3.8) * (sp.hoverAmp || 0.06) : 0;
-    const bodyBotY = sp.spriteBox ? sp.spriteBox.y : Math.min(...sp.body.map((p) => p[1]));
-    const targetClear = sp.wheelR > 0.45 ? 0.08 : 0.025;
-    const slamMax = Math.max(0.08, Math.min(sp.wheelR * 0.82, bodyBotY - targetClear));
-    let suspDrop = 0;
-    if (t.suspension === 'low2') suspDrop = sp.spriteOverWheels ? -0.04 : -slamMax;
-    else if (t.suspension === 'low1') suspDrop = sp.spriteOverWheels ? -0.02 : -slamMax * 0.48;
-    else suspDrop = (SUSP_OFF[t.suspension] || 0) * (sp.wheelR > 0.5 ? 1.6 : 1.0);
-    const suspY = suspDrop + offLift * (sp.wheelR > 0.5 ? 1.6 : 1.0) + hoverY; // смещение кузова в метрах (+ вверх, - вниз)
+    const suspY = suspOffset(code, t, now); // смещение кузова в метрах (+ вверх, - вниз)
     const lights = o.lights || 0;
     const lw = Math.max(1.1, s * 0.045);
     const H = makeH(ctx, s, lw);
@@ -2050,12 +2057,20 @@ const CarArt = (() => {
       ctx.restore();
     }
 
-    // свет фар (конус на дорогу — с учётом выбранного цвета фар; в оффроаде рисуется отдельно с обрезкой по рельефу)
     const hlRgb = HEADLIGHT_RGB[t.headlights] || HEADLIGHT_RGB.stock;
+
+    // кузов (с тангажом вокруг задней оси + занижение/завышение)
+    ctx.save();
+    const px = (sp.wheels.length ? sp.wheels[0] : sp.length * 0.35) * s, py = -sp.wheelR * s;
+    ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);
+    ctx.translate(0, -suspY * s);
+
+    // свет фар (рисуется в системе координат кузова — строго привязан к фарам при БПАН/лифте/тангаже!)
     if (lights > 0.05 && sp.headlight && !o.noBeam) {
-      const hx = sp.headlight[0] * s, hy = -(sp.headlight[1] + suspY) * s;
+      const hx = sp.headlight[0] * s, hy = -sp.headlight[1] * s;
       const beamLen = (6.5 + lights * 3.0) * s;
       const spread = (1.1 + lights * 0.4) * s;
+      const maxGroundY = (suspY + 0.15) * s;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const bg = ctx.createLinearGradient(hx, hy, hx + beamLen, hy);
@@ -2066,18 +2081,12 @@ const CarArt = (() => {
       ctx.beginPath();
       ctx.moveTo(hx, hy - s * 0.06);
       ctx.lineTo(hx + beamLen, hy - spread * 0.42);
-      ctx.lineTo(hx + beamLen, Math.min(s * 0.15, hy + spread * 0.72));
+      ctx.lineTo(hx + beamLen, Math.min(maxGroundY, hy + spread * 0.72));
       ctx.lineTo(hx, hy + s * 0.08);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
-
-    // кузов (с тангажом вокруг задней оси + занижение/завышение)
-    ctx.save();
-    const px = (sp.wheels.length ? sp.wheels[0] : sp.length * 0.35) * s, py = -sp.wheelR * s;
-    ctx.translate(px, py); ctx.rotate(-(o.pitch || 0)); ctx.translate(-px, -py);
-    ctx.translate(0, -suspY * s);
 
     const img = sp.sprite && loadSprite(sp.sprite);
     const hasSprite = Boolean(img && img.complete && img.naturalWidth);
@@ -2489,5 +2498,5 @@ const CarArt = (() => {
 
   function headlightRgb(key) { return HEADLIGHT_RGB[key] || HEADLIGHT_RGB.stock; }
 
-  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, SPECS };
+  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, SPECS };
 })();

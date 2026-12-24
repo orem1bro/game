@@ -1153,8 +1153,7 @@ class OffroadGame {
     const localBackX = -this.carLen * 0.5 * S;
     if (offLights > 0.05 && this.sp.headlight) {
       const t = this.car.tuning || {};
-      const suspMap = { low2: -0.11, low1: -0.055, stock: 0, high1: 0.09, high2: 0.16 };
-      const suspY = (suspMap[t.suspension] || 0) + (Number(t.off_susp) || 0) * 0.055;
+      const suspY = CarArt.suspOffset ? CarArt.suspOffset(this.car.code, t, this.time) : 0;
       const hlRgb = CarArt.headlightRgb ? CarArt.headlightRgb(t.headlights) : '255,244,200';
       ctx.save();
       // Клиппинг: только область неба/воздуха НАД поверхностью земли!

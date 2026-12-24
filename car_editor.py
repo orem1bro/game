@@ -1,0 +1,840 @@
+"""Визуальный редактор точек крепления (фары/пучок света, габариты, мигалки, спойлер, выхлоп, колёса)
+с прямым сохранением в frontend/js/cars.js.
+
+Запуск: python car_editor.py  (или двойной клик по Открыть_Редактор_Точек.bat)
+Адрес:  http://127.0.0.1:8089
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import re
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+ROOT = Path(__file__).resolve().parent
+FRONTEND_DIR = ROOT / "frontend"
+CARS_JS = FRONTEND_DIR / "js" / "cars.js"
+INDEX_HTML = FRONTEND_DIR / "index.html"
+PORT = int(os.environ.get("CAR_EDITOR_PORT", "8089"))
+
+
+def check_js_brackets(src: str) -> tuple[bool, str]:
+    i, n = 0, len(src)
+    counts = {"{": 0, "(": 0, "[": 0}
+    pairs = {"}": "{", ")": "(", "]": "["}
+    state = "code"
+    while i < n:
+        c = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if c == "/" and nxt == "/":
+                state = "line_comment"
+                i += 2
+                continue
+            elif c == "/" and nxt == "*":
+                state = "block_comment"
+                i += 2
+                continue
+            elif c in ("'", '"', "`"):
+                state = c
+                i += 1
+                continue
+            elif c in counts:
+                counts[c] += 1
+            elif c in pairs:
+                counts[pairs[c]] -= 1
+        elif state == "line_comment":
+            if c == "\n":
+                state = "code"
+        elif state == "block_comment":
+            if c == "*" and nxt == "/":
+                state = "code"
+                i += 2
+                continue
+        else:
+            if c == "\\":
+                i += 2
+                continue
+            if c == state:
+                state = "code"
+        i += 1
+    ok = all(v == 0 for v in counts.values()) and state == "code"
+    return ok, f"brackets={counts}, end={state}"
+
+
+def fmt_num(val: float, digits: int = 2) -> str:
+    v = round(float(val), digits)
+    if abs(v) < 1e-9:
+        v = 0.0
+    s = f"{v:.{digits}f}"
+    if digits > 2:
+        s = s.rstrip("0").rstrip(".")
+    return s
+
+
+def fmt_pair(arr: list) -> str:
+    return f"[{fmt_num(arr[0], 2)}, {fmt_num(arr[1], 2)}]"
+
+
+def patch_car_in_cars_js(code: str, payload: dict, bump_cache: bool = True) -> dict:
+    if not re.fullmatch(r"[a-z0-9_]+", code):
+        raise ValueError(f"Некорректный код машины: {code}")
+
+    src = CARS_JS.read_text(encoding="utf-8")
+    specs_start = src.index("const SPECS = {")
+    specs_end = src.index("\n  };\n", specs_start)
+    body = src[specs_start:specs_end]
+
+    # Ищем блок конкретной машины в SPECS
+    m = re.search(
+        rf"(^    {re.escape(code)}:\s*\{{)(.*?)(?=^    [a-z0-9_]+:\s*\{{|\Z)",
+        body,
+        re.M | re.S,
+    )
+    if not m:
+        raise ValueError(f"Машина '{code}' не найдена в SPECS ({CARS_JS.name})")
+
+    car_head, car_blk = m.group(1), m.group(2)
+    updated_fields: list[str] = []
+
+    def replace_pair(blk: str, field: str, val: list | None) -> str:
+        if not isinstance(val, list) or len(val) != 2:
+            return blk
+        pat = re.compile(rf"(\b{field}:\s*)\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\]")
+        new_val = fmt_pair(val)
+        if pat.search(blk):
+            updated_fields.append(field)
+            return pat.sub(rf"\g<1>{new_val}", blk, count=1)
+        # Если поля не было (например, spoilerPt у kamaz) — вставляем после roof: [...]
+        if field == "spoilerPt":
+            rm = re.search(r"(\broof:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", blk)
+            if rm:
+                updated_fields.append(field)
+                return blk[: rm.end()] + f", spoilerPt: {new_val}" + blk[rm.end() :]
+        return blk
+
+    for pair_field in ("headlight", "taillight", "roof", "spoilerPt"):
+        if pair_field in payload:
+            car_blk = replace_pair(car_blk, pair_field, payload[pair_field])
+
+    if "exhaustY" in payload and payload["exhaustY"] is not None:
+        pat = re.compile(r"(\bexhaustY:\s*)[-0-9.]+")
+        if pat.search(car_blk):
+            car_blk = pat.sub(rf"\g<1>{fmt_num(payload['exhaustY'], 2)}", car_blk, count=1)
+            updated_fields.append("exhaustY")
+
+    if "wheelR" in payload and payload["wheelR"] is not None:
+        pat = re.compile(r"(\bwheelR:\s*)[-0-9.]+")
+        if pat.search(car_blk):
+            car_blk = pat.sub(rf"\g<1>{fmt_num(payload['wheelR'], 3)}", car_blk, count=1)
+            updated_fields.append("wheelR")
+
+    if "wheels" in payload and isinstance(payload["wheels"], list) and len(payload["wheels"]) >= 1:
+        pat = re.compile(r"(\bwheels:\s*)\[[^\]]*\]")
+        if pat.search(car_blk):
+            w_str = "[" + ", ".join(fmt_num(w, 2) for w in payload["wheels"]) + "]"
+            car_blk = pat.sub(rf"\g<1>{w_str}", car_blk, count=1)
+            updated_fields.append("wheels")
+
+    if "spriteBox" in payload and isinstance(payload["spriteBox"], dict):
+        sb = payload["spriteBox"]
+        pat = re.compile(
+            r"(\bspriteBox:\s*\{\s*x:\s*)[-0-9.]+(\s*,\s*y:\s*)[-0-9.]+(\s*,\s*w:\s*)[-0-9.]+(\s*\})"
+        )
+        if pat.search(car_blk) and all(k in sb for k in ("x", "y", "w")):
+            car_blk = pat.sub(
+                rf"\g<1>{fmt_num(sb['x'], 2)}\g<2>{fmt_num(sb['y'], 2)}\g<3>{fmt_num(sb['w'], 2)}\g<4>",
+                car_blk,
+                count=1,
+            )
+            updated_fields.append("spriteBox")
+
+    new_body = body[: m.start()] + car_head + car_blk + body[m.end() :]
+    new_src = src[:specs_start] + new_body + src[specs_end:]
+
+    ok, diag = check_js_brackets(new_src)
+    if not ok:
+        raise RuntimeError(f"Отмена сохранения — нарушен баланс скобок JS ({diag})")
+
+    CARS_JS.write_text(new_src, encoding="utf-8", newline="\n")
+
+    new_ver = None
+    if bump_cache and INDEX_HTML.exists():
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        vm = re.search(r"(js/cars\.js\?v=)(\d+)", html)
+        if vm:
+            new_ver = int(vm.group(2)) + 1
+            html = html[: vm.start(2)] + str(new_ver) + html[vm.end(2) :]
+            INDEX_HTML.write_text(html, encoding="utf-8", newline="\n")
+
+    return {"ok": True, "code": code, "updated": updated_fields, "cars_js_v": new_ver}
+
+
+EDITOR_HTML = r"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Редактор точек машин — Драг на районе</title>
+<style>
+  :root {
+    --bg: #11131b; --panel: #191c28; --panel2: #222638; --border: #2f354d;
+    --text: #eef1f8; --muted: #8f96b0; --accent: #ff5b36; --green: #2ee07a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Arial, sans-serif; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+  header { height: 50px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 12px; flex-shrink: 0; }
+  header h1 { font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+  .btn { border: 1px solid var(--border); background: var(--panel2); color: var(--text); border-radius: 9px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+  .btn:hover { border-color: #56608a; }
+  .btn.primary { background: linear-gradient(180deg, #ff6b3d, #e43b1d); border-color: #ff784d; color: #fff; }
+  .btn.save-ok { background: linear-gradient(180deg, #2ee07a, #1ca657); border-color: #4bf292; color: #091c11; }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .btn.active { border-color: var(--accent); background: #332029; color: #fff; }
+  .layout { flex: 1; display: grid; grid-template-columns: 230px 1fr 290px; min-height: 0; }
+  .sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .search-wrap { padding: 10px; border-bottom: 1px solid var(--border); }
+  .search-wrap input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; }
+  .car-list { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .car-item { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px; border-radius: 8px; cursor: pointer; font-size: 13px; border: 1px solid transparent; }
+  .car-item:hover { background: var(--panel2); }
+  .car-item.active { background: #2d1e28; border-color: var(--accent); font-weight: 700; }
+  .car-item .tag { font-size: 10px; padding: 1px 5px; border-radius: 5px; background: #262c42; color: var(--muted); }
+  .car-item .dot { width: 7px; height: 7px; border-radius: 50%; background: #ffb400; display: inline-block; margin-right: 5px; }
+  .center { display: flex; flex-direction: column; min-height: 0; background: #0c0e14; position: relative; }
+  .toolbar { background: var(--panel); border-bottom: 1px solid var(--border); padding: 7px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+  .tb-group { display: inline-flex; align-items: center; gap: 4px; background: var(--bg); padding: 3px 6px; border-radius: 8px; border: 1px solid #262b3f; }
+  .tb-group label { color: var(--muted); font-size: 11px; margin-right: 2px; }
+  .tb-group select, .tb-group input[type="color"] { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 5px; font-size: 12px; }
+  .canvas-wrap { flex: 1; position: relative; overflow: hidden; }
+  #cv { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .hint-bar { position: absolute; left: 12px; bottom: 10px; background: rgba(15, 18, 28, 0.86); border: 1px solid var(--border); border-radius: 9px; padding: 6px 10px; font-size: 11.5px; color: var(--muted); pointer-events: none; }
+  .hint-bar b { color: var(--text); }
+  .inspector { background: var(--panel); border-left: 1px solid var(--border); padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(255, 91, 54, 0.3); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+  .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+  .field { display: flex; flex-direction: column; gap: 2px; }
+  .field span { font-size: 10.5px; color: var(--muted); }
+  .field input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 4px 6px; font-size: 12.5px; font-family: Consolas, monospace; }
+  .field input:focus { outline: none; border-color: var(--accent); }
+  .chk-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+  #toast { position: fixed; right: 16px; bottom: 16px; background: #182a20; border: 1px solid var(--green); color: #dfffe9; padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; box-shadow: 0 8px 26px rgba(0,0,0,0.45); opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none; z-index: 99; }
+  #toast.show { opacity: 1; transform: translateY(0); }
+  #toast.err { background: #33161b; border-color: #ff4455; color: #ffd9de; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛠️ Редактор точек машин <span id="cur-car-badge" style="color:#ff9468;font-weight:700"></span></h1>
+  <div class="top-actions">
+    <button class="btn sm" id="btn-prev">◀ Пред</button>
+    <button class="btn sm" id="btn-next">След ▶</button>
+    <button class="btn sm" id="btn-reset">↩️ Сбросить</button>
+    <label class="chk-row" title="Автоматически поднимает ?v=N у cars.js в index.html"><input type="checkbox" id="chk-bump" checked> Обновить ?v=</label>
+    <button class="btn primary" id="btn-save">💾 Сохранить в cars.js (Ctrl+S)</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="search-wrap"><input id="search" type="text" placeholder="Поиск машины (pazik, vesta...)"></div>
+    <div class="car-list" id="car-list"></div>
+  </aside>
+
+  <main class="center">
+    <div class="toolbar">
+      <div class="tb-group">
+        <label>Свет:</label>
+        <select id="opt-tod">
+          <option value="night" selected>🌙 Ночь (видно пучок)</option>
+          <option value="sunset">🌇 Закат</option>
+          <option value="day">☀️ День</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Подвеска:</label>
+        <select id="opt-susp">
+          <option value="stock">Сток</option>
+          <option value="low1">⬇️ Занижение</option>
+          <option value="low2">⬇️ БПАН (в пол)</option>
+          <option value="high2">⬆️ Лифт</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Мигалка:</label>
+        <select id="opt-siren">
+          <option value="police" selected>🚓 ДПС</option>
+          <option value="amber">🟠 Маяк</option>
+          <option value="vip">👑 ФСО</option>
+          <option value="none">Выкл</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Превью спойлера:</label>
+        <select id="opt-spoiler">
+          <option value="gt" selected>GT-крыло</option>
+          <option value="lip">Лип</option>
+          <option value="none">Выкл</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Цвет:</label>
+        <input type="color" id="opt-color" value="#e8ecf2">
+        <select id="opt-tint">
+          <option value="none">Без тонера</option>
+          <option value="dark">Тёмная</option>
+          <option value="bunker" selected>Бункер</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Зум:</label>
+        <input type="range" id="opt-zoom" min="0.8" max="2.6" step="0.1" value="1.25" style="width:78px">
+        <span id="zoom-lbl">1.25×</span>
+      </div>
+      <label class="chk-row"><input type="checkbox" id="chk-wheels"> Колёса</label>
+      <label class="chk-row"><input type="checkbox" id="chk-grid" checked> Сетка</label>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="cv"></canvas>
+      <div class="hint-bar">
+        <b>Мышью</b> тяни цветные точки прямо на машине · <b>Стрелки ↑↓←→</b> сдвиг на 0.01 м (с <b>Shift</b> — 0.05 м) · <b>Ctrl+S</b> сохранить в <code>frontend/js/cars.js</code>
+      </div>
+    </div>
+  </main>
+
+  <aside class="inspector" id="inspector"></aside>
+</div>
+
+<div id="toast"></div>
+
+<script src="/js/car_windows.js"></script>
+<script src="/js/cars.js"></script>
+<script>
+'use strict';
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const CODES = Object.keys(CarArt.SPECS);
+  const originals = {};
+  const dirty = new Set();
+
+  function cloneSpecData(sp) {
+    return {
+      headlight: sp.headlight ? [...sp.headlight] : [sp.length - 0.1, 0.75],
+      taillight: sp.taillight ? [...sp.taillight] : [0.05, 0.75],
+      roof: sp.roof ? [...sp.roof] : [sp.length * 0.45, 1.5],
+      spoilerPt: sp.spoilerPt ? [...sp.spoilerPt] : [0.22, 0.95],
+      exhaustY: sp.exhaustY != null ? Number(sp.exhaustY) : 0.25,
+      wheelR: Number(sp.wheelR),
+      wheels: [...sp.wheels],
+      spriteBox: sp.spriteBox ? { ...sp.spriteBox } : null,
+    };
+  }
+  CODES.forEach((c) => { originals[c] = cloneSpecData(CarArt.SPECS[c]); });
+
+  let curCode = CODES.includes('pazik') ? 'pazik' : CODES[0];
+  let selectedHandle = 'headlight';
+  let dragHandle = null;
+  let lastView = { x: 0, groundY: 0, s: 100, suspY: 0 };
+
+  const HANDLES_META = [
+    { id: 'headlight', label: '🟡 Фара / пучок света', color: '#ffd54a' },
+    { id: 'taillight', label: '🔴 Задний габарит', color: '#ff4757' },
+    { id: 'roof',      label: '🔵 Мигалка (крыша)', color: '#38bdf8' },
+    { id: 'spoilerPt', label: '🟢 Спойлер', color: '#2ee07a' },
+    { id: 'exhaust',   label: '🟣 Выхлоп (Y)', color: '#c084fc' },
+  ];
+
+  function toast(msg, isErr = false) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.toggle('err', isErr);
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+  function renderCarList() {
+    const q = ($('search').value || '').trim().toLowerCase();
+    const box = $('car-list');
+    box.innerHTML = '';
+    CODES.filter((c) => !q || c.toLowerCase().includes(q)).forEach((c) => {
+      const sp = CarArt.SPECS[c];
+      const div = document.createElement('div');
+      div.className = 'car-item' + (c === curCode ? ' active' : '');
+      const dot = dirty.has(c) ? '<span class="dot" title="Есть несохранённые правки"></span>' : '';
+      div.innerHTML = `<span>${dot}${c}</span><span class="tag">${sp.sprite ? '2D' : 'VEC'}</span>`;
+      div.onclick = () => selectCar(c);
+      box.appendChild(div);
+    });
+  }
+
+  function selectCar(code) {
+    curCode = code;
+    const sp = CarArt.SPECS[code];
+    if (!sp.spoilerPt) sp.spoilerPt = [...originals[code].spoilerPt];
+    $('cur-car-badge').textContent = `· ${code} (${sp.length.toFixed(2)} м)`;
+    renderCarList();
+    renderInspector();
+  }
+
+  function markDirty() {
+    dirty.add(curCode);
+    renderCarList();
+  }
+
+  function round2(v) { return Math.round(v * 100) / 100; }
+  function round3(v) { return Math.round(v * 1000) / 1000; }
+
+  function renderInspector() {
+    const sp = CarArt.SPECS[curCode];
+    const box = $('inspector');
+    box.innerHTML = '';
+
+    const makePairCard = (id, title, color, arr, onChange) => {
+      const card = document.createElement('div');
+      card.className = 'card' + (selectedHandle === id ? ' selected' : '');
+      card.innerHTML = `
+        <div class="card-head"><span><i class="swatch" style="background:${color}"></i>${title}</span></div>
+        <div class="grid2">
+          <label class="field"><span>X (вперёд, м)</span><input type="number" step="0.01" value="${arr[0].toFixed(2)}" data-ax="0"></label>
+          <label class="field"><span>Y (вверх, м)</span><input type="number" step="0.01" value="${arr[1].toFixed(2)}" data-ax="1"></label>
+        </div>`;
+      card.querySelector('.card-head').onclick = () => { selectedHandle = id; renderInspector(); };
+      card.querySelectorAll('input').forEach((inp) => {
+        inp.onfocus = () => { selectedHandle = id; };
+        inp.oninput = () => {
+          const v = parseFloat(inp.value);
+          if (Number.isFinite(v)) { onChange(Number(inp.dataset.ax), round2(v)); markDirty(); }
+        };
+      });
+      box.appendChild(card);
+    };
+
+    makePairCard('headlight', 'Фара / пучок света', '#ffd54a', sp.headlight, (ax, v) => { sp.headlight[ax] = v; });
+    makePairCard('taillight', 'Задний фонарь', '#ff4757', sp.taillight, (ax, v) => { sp.taillight[ax] = v; });
+    makePairCard('roof', 'Мигалка (крыша)', '#38bdf8', sp.roof, (ax, v) => { sp.roof[ax] = v; });
+    makePairCard('spoilerPt', 'Спойлер (багажник)', '#2ee07a', sp.spoilerPt, (ax, v) => { sp.spoilerPt[ax] = v; });
+
+    // Выхлоп
+    const exCard = document.createElement('div');
+    exCard.className = 'card' + (selectedHandle === 'exhaust' ? ' selected' : '');
+    exCard.innerHTML = `
+      <div class="card-head"><span><i class="swatch" style="background:#c084fc"></i>Выхлоп (пламя)</span></div>
+      <label class="field"><span>exhaustY (высота от земли, м)</span><input type="number" step="0.01" value="${(sp.exhaustY || 0.25).toFixed(2)}"></label>`;
+    exCard.querySelector('.card-head').onclick = () => { selectedHandle = 'exhaust'; renderInspector(); };
+    exCard.querySelector('input').oninput = (e) => {
+      const v = parseFloat(e.target.value);
+      if (Number.isFinite(v)) { sp.exhaustY = round2(v); markDirty(); }
+    };
+    box.appendChild(exCard);
+
+    // Колёса
+    const wCard = document.createElement('div');
+    wCard.className = 'card';
+    const wInputs = sp.wheels.map((wx, i) =>
+      `<label class="field"><span>Колесо ${i + 1} X</span><input type="number" step="0.01" data-wi="${i}" value="${wx.toFixed(2)}"></label>`
+    ).join('');
+    wCard.innerHTML = `
+      <div class="card-head"><span><i class="swatch" style="background:#fb923c"></i>Колёса и радиус</span></div>
+      <div class="grid2">${wInputs}</div>
+      <label class="field"><span>wheelR (радиус, м)</span><input type="number" step="0.005" id="inp-wr" value="${sp.wheelR.toFixed(3)}"></label>`;
+    wCard.querySelectorAll('input[data-wi]').forEach((inp) => {
+      inp.oninput = () => {
+        const v = parseFloat(inp.value);
+        if (Number.isFinite(v)) { sp.wheels[Number(inp.dataset.wi)] = round2(v); markDirty(); }
+      };
+    });
+    wCard.querySelector('#inp-wr').oninput = (e) => {
+      const v = parseFloat(e.target.value);
+      if (Number.isFinite(v) && v > 0.1) { sp.wheelR = round3(v); markDirty(); }
+    };
+    box.appendChild(wCard);
+
+    // spriteBox (если спрайтовая)
+    if (sp.spriteBox) {
+      const sbCard = document.createElement('div');
+      sbCard.className = 'card';
+      sbCard.innerHTML = `
+        <div class="card-head"><span><i class="swatch" style="background:#94a3b8"></i>Позиция спрайта (spriteBox)</span></div>
+        <div class="grid3">
+          <label class="field"><span>x</span><input type="number" step="0.01" data-sb="x" value="${sp.spriteBox.x.toFixed(2)}"></label>
+          <label class="field"><span>y</span><input type="number" step="0.01" data-sb="y" value="${sp.spriteBox.y.toFixed(2)}"></label>
+          <label class="field"><span>w</span><input type="number" step="0.01" data-sb="w" value="${sp.spriteBox.w.toFixed(2)}"></label>
+        </div>`;
+      sbCard.querySelectorAll('input').forEach((inp) => {
+        inp.oninput = () => {
+          const v = parseFloat(inp.value);
+          if (Number.isFinite(v)) { sp.spriteBox[inp.dataset.sb] = round2(v); markDirty(); }
+        };
+      });
+      box.appendChild(sbCard);
+    }
+  }
+
+  function currentTuning() {
+    const sirenSel = $('opt-siren').value;
+    return {
+      color: $('opt-color').value,
+      tint: $('opt-tint').value,
+      suspension: $('opt-susp').value,
+      siren: (sirenSel === 'police' || sirenSel === 'amber') ? sirenSel : 'none',
+      admin_roof: sirenSel === 'vip' ? 'vip_siren' : 'none',
+      headlights: 'stock',
+    };
+  }
+
+  function bodyToScreen(mx, my) {
+    return [lastView.x + mx * lastView.s, lastView.groundY - (my + lastView.suspY) * lastView.s];
+  }
+  function screenToBody(sx, sy) {
+    return [(sx - lastView.x) / lastView.s, (lastView.groundY - sy) / lastView.s - lastView.suspY];
+  }
+  function wheelToScreen(wx, wy) {
+    return [lastView.x + wx * lastView.s, lastView.groundY - wy * lastView.s];
+  }
+
+  function getActiveHandles() {
+    const sp = CarArt.SPECS[curCode];
+    const exX = sp.exhaustX != null ? sp.exhaustX : -0.10;
+    const list = [
+      { id: 'headlight', color: '#ffd54a', label: 'Фара', ...toPt(bodyToScreen(sp.headlight[0], sp.headlight[1])) },
+      { id: 'taillight', color: '#ff4757', label: 'Стоп', ...toPt(bodyToScreen(sp.taillight[0], sp.taillight[1])) },
+      { id: 'roof',      color: '#38bdf8', label: 'Мигалка', ...toPt(bodyToScreen(sp.roof[0], sp.roof[1])) },
+      { id: 'spoilerPt', color: '#2ee07a', label: 'Спойлер', ...toPt(bodyToScreen(sp.spoilerPt[0], sp.spoilerPt[1])) },
+      { id: 'exhaust',   color: '#c084fc', label: 'Выхлоп', ...toPt(bodyToScreen(exX, sp.exhaustY || 0.25)) },
+    ];
+    if ($('chk-wheels').checked) {
+      sp.wheels.forEach((wx, idx) => {
+        list.push({ id: `wheel_${idx}`, color: '#fb923c', label: `W${idx + 1}`, ...toPt(wheelToScreen(wx, sp.wheelR)) });
+      });
+    }
+    return list;
+  }
+  function toPt(a) { return { sx: a[0], sy: a[1] }; }
+
+  function drawSpoilerPreview(ctx, sp, s, suspY) {
+    const mode = $('opt-spoiler').value;
+    if (mode === 'none' || !sp.spoilerPt) return;
+    const [sx, sy] = sp.spoilerPt;
+    const px = lastView.x + sx * s;
+    const py = lastView.groundY - (sy + suspY) * s;
+    ctx.save();
+    ctx.strokeStyle = '#2ee07a';
+    ctx.fillStyle = 'rgba(22, 26, 36, 0.90)';
+    ctx.lineWidth = 2;
+    if (mode === 'lip') {
+      ctx.beginPath();
+      ctx.moveTo(px - 0.18 * s, py);
+      ctx.lineTo(px + 0.22 * s, py);
+      ctx.lineTo(px + 0.14 * s, py - 0.08 * s);
+      ctx.lineTo(px - 0.22 * s, py - 0.09 * s);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else {
+      ctx.lineWidth = Math.max(2, s * 0.055);
+      ctx.strokeStyle = '#181b24';
+      ctx.beginPath();
+      ctx.moveTo(px - 0.06 * s, py); ctx.lineTo(px - 0.14 * s, py - 0.26 * s);
+      ctx.moveTo(px + 0.08 * s, py); ctx.lineTo(px + 0.02 * s, py - 0.26 * s);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px - 0.34 * s, py - 0.26 * s);
+      ctx.lineTo(px + 0.22 * s, py - 0.22 * s);
+      ctx.lineTo(px + 0.20 * s, py - 0.30 * s);
+      ctx.lineTo(px - 0.36 * s, py - 0.34 * s);
+      ctx.closePath();
+      ctx.fillStyle = '#1e222e'; ctx.fill();
+      ctx.strokeStyle = '#2ee07a'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function renderFrame() {
+    const cv = $('cv');
+    const r = cv.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) {
+      cv.width = Math.round(r.width * dpr);
+      cv.height = Math.round(r.height * dpr);
+    }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const W = r.width, H = r.height;
+
+    const tod = $('opt-tod').value;
+    const lights = tod === 'night' ? 1.0 : (tod === 'sunset' ? 0.65 : 0);
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    if (tod === 'night') { bg.addColorStop(0, '#070b18'); bg.addColorStop(0.72, '#111930'); bg.addColorStop(0.72, '#1b1f2c'); bg.addColorStop(1, '#10131b'); }
+    else if (tod === 'sunset') { bg.addColorStop(0, '#271346'); bg.addColorStop(0.72, '#99477c'); bg.addColorStop(0.72, '#2b2036'); bg.addColorStop(1, '#181320'); }
+    else { bg.addColorStop(0, '#4f86ba'); bg.addColorStop(0.72, '#a7cde8'); bg.addColorStop(0.72, '#474a54'); bg.addColorStop(1, '#2b2d34'); }
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+    const sp = CarArt.SPECS[curCode];
+    const ht = CarArt.height(curCode);
+    const zoom = parseFloat($('opt-zoom').value) || 1.25;
+    const baseS = Math.min((W * 0.56) / Math.max(4.0, sp.length), (H * 0.46) / Math.max(1.5, ht));
+    const s = baseS * zoom;
+    const groundY = H * 0.72;
+    const x = W * 0.42 - sp.length * s * 0.5;
+    const t = currentTuning();
+    const now = performance.now() / 1000;
+    const suspY = CarArt.suspOffset(curCode, t, now);
+    lastView = { x, groundY, s, suspY };
+
+    // Сетка 0.5 м + линия земли
+    if ($('chk-grid').checked) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      for (let m = -2; m <= sp.length + 5; m += 0.5) {
+        const gx = x + m * s;
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+      }
+      for (let m = -1; m <= 5; m += 0.5) {
+        const gy = groundY - m * s;
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255,213,74,0.35)';
+      ctx.beginPath(); ctx.moveTo(0, groundY); ctx.lineTo(W, groundY); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Реальный рендер машины из cars.js!
+    CarArt.draw(ctx, curCode, x, groundY, s, { tuning: t, lights, time: now });
+    drawSpoilerPreview(ctx, sp, s, suspY);
+
+    // Рисуем интерактивные ручки
+    const handles = getActiveHandles();
+    for (const h of handles) {
+      const isSel = selectedHandle === h.id || dragHandle === h.id;
+      ctx.save();
+      ctx.strokeStyle = h.color;
+      ctx.lineWidth = isSel ? 2.4 : 1.6;
+      // прицел-крест
+      ctx.beginPath();
+      ctx.moveTo(h.sx - 12, h.sy); ctx.lineTo(h.sx + 12, h.sy);
+      ctx.moveTo(h.sx, h.sy - 12); ctx.lineTo(h.sx, h.sy + 12);
+      ctx.stroke();
+      // кружок
+      ctx.fillStyle = isSel ? h.color : 'rgba(15,18,28,0.82)';
+      ctx.beginPath(); ctx.arc(h.sx, h.sy, isSel ? 7.5 : 6, 0, Math.PI * 2); ctx.fill();
+      ctx.stroke();
+      // подпись
+      ctx.font = '700 11px system-ui, Arial';
+      ctx.fillStyle = 'rgba(12,14,22,0.84)';
+      const tw = ctx.measureText(h.label).width + 10;
+      ctx.fillRect(h.sx + 10, h.sy - 18, tw, 16);
+      ctx.fillStyle = h.color;
+      ctx.fillText(h.label, h.sx + 15, h.sy - 6);
+      ctx.restore();
+    }
+
+    requestAnimationFrame(renderFrame);
+  }
+
+  // Перетаскивание точек мышью
+  const cv = $('cv');
+  function canvasXY(e) {
+    const r = cv.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    const [mx, my] = canvasXY(e);
+    const handles = getActiveHandles();
+    let best = null, bestD = 22;
+    for (const h of handles) {
+      const d = Math.hypot(h.sx - mx, h.sy - my);
+      if (d < bestD) { bestD = d; best = h; }
+    }
+    if (best) {
+      dragHandle = best.id;
+      selectedHandle = best.id;
+      cv.setPointerCapture(e.pointerId);
+      renderInspector();
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!dragHandle) return;
+    const [mx, my] = canvasXY(e);
+    const sp = CarArt.SPECS[curCode];
+    if (dragHandle.startsWith('wheel_')) {
+      const wi = Number(dragHandle.split('_')[1]);
+      sp.wheels[wi] = round2((mx - lastView.x) / lastView.s);
+    } else {
+      const [bx, by] = screenToBody(mx, my);
+      if (dragHandle === 'exhaust') sp.exhaustY = round2(by);
+      else if (sp[dragHandle]) { sp[dragHandle][0] = round2(bx); sp[dragHandle][1] = round2(by); }
+    }
+    markDirty();
+    renderInspector();
+  });
+  cv.addEventListener('pointerup', () => { dragHandle = null; });
+  cv.addEventListener('pointercancel', () => { dragHandle = null; });
+
+  // Стрелки клавиатуры для точной подгонки по 0.01 м + Ctrl+S
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
+      e.preventDefault();
+      saveCurrentCar();
+      return;
+    }
+    if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
+    e.preventDefault();
+    const step = e.shiftKey ? 0.05 : 0.01;
+    const dx = e.code === 'ArrowRight' ? step : (e.code === 'ArrowLeft' ? -step : 0);
+    const dy = e.code === 'ArrowUp' ? step : (e.code === 'ArrowDown' ? -step : 0);
+    const sp = CarArt.SPECS[curCode];
+    if (selectedHandle === 'exhaust') {
+      sp.exhaustY = round2((sp.exhaustY || 0.25) + dy);
+    } else if (selectedHandle.startsWith('wheel_')) {
+      const wi = Number(selectedHandle.split('_')[1]);
+      sp.wheels[wi] = round2(sp.wheels[wi] + dx);
+    } else if (sp[selectedHandle]) {
+      sp[selectedHandle][0] = round2(sp[selectedHandle][0] + dx);
+      sp[selectedHandle][1] = round2(sp[selectedHandle][1] + dy);
+    }
+    markDirty();
+    renderInspector();
+  });
+
+  async function saveCurrentCar() {
+    const sp = CarArt.SPECS[curCode];
+    const btn = $('btn-save');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: curCode,
+          bump_cache: $('chk-bump').checked,
+          data: cloneSpecData(sp),
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok || !j.ok) throw new Error(j.error || 'Ошибка сохранения');
+      originals[curCode] = cloneSpecData(sp);
+      dirty.delete(curCode);
+      renderCarList();
+      btn.classList.add('save-ok');
+      setTimeout(() => btn.classList.remove('save-ok'), 900);
+      toast(`✅ ${curCode} сохранён в cars.js (${j.updated.join(', ')})` + (j.cars_js_v ? ` · ?v=${j.cars_js_v}` : ''));
+    } catch (err) {
+      toast('❌ ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('btn-save').onclick = saveCurrentCar;
+  $('btn-reset').onclick = () => {
+    const orig = originals[curCode];
+    const sp = CarArt.SPECS[curCode];
+    sp.headlight = [...orig.headlight];
+    sp.taillight = [...orig.taillight];
+    sp.roof = [...orig.roof];
+    sp.spoilerPt = [...orig.spoilerPt];
+    sp.exhaustY = orig.exhaustY;
+    sp.wheelR = orig.wheelR;
+    sp.wheels = [...orig.wheels];
+    if (orig.spriteBox && sp.spriteBox) Object.assign(sp.spriteBox, orig.spriteBox);
+    dirty.delete(curCode);
+    renderCarList();
+    renderInspector();
+    toast(`↩️ Правки для ${curCode} сброшены`);
+  };
+  $('btn-prev').onclick = () => selectCar(CODES[(CODES.indexOf(curCode) - 1 + CODES.length) % CODES.length]);
+  $('btn-next').onclick = () => selectCar(CODES[(CODES.indexOf(curCode) + 1) % CODES.length]);
+  $('search').oninput = renderCarList;
+  $('opt-zoom').oninput = (e) => { $('zoom-lbl').textContent = `${Number(e.target.value).toFixed(2)}×`; };
+
+  selectCar(curCode);
+  requestAnimationFrame(renderFrame);
+})();
+</script>
+</body>
+</html>
+"""
+
+
+class EditorHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass  # чистая консоль без спама по каждой картинке
+
+    def _send_bytes(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            self._send_bytes(200, EDITOR_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            return
+        # Отдаём статику напрямую из frontend/ (js/cars.js, img/cars/*.webp и т.д.)
+        rel = path.lstrip("/")
+        target = (FRONTEND_DIR / rel).resolve()
+        if not str(target).startswith(str(FRONTEND_DIR.resolve())) or not target.is_file():
+            self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
+            return
+        ctype, _ = mimetypes.guess_type(str(target))
+        if target.suffix == ".webp":
+            ctype = "image/webp"
+        elif target.suffix == ".js":
+            ctype = "application/javascript; charset=utf-8"
+        self._send_bytes(200, target.read_bytes(), ctype or "application/octet-stream")
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if path != "/api/save":
+            self._send_bytes(404, b'{"ok":false,"error":"Not found"}', "application/json")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            body = json.loads(raw.decode("utf-8"))
+            res = patch_car_in_cars_js(
+                str(body.get("code", "")),
+                body.get("data") or {},
+                bump_cache=bool(body.get("bump_cache", True)),
+            )
+            self._send_bytes(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+        except Exception as e:
+            err = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False).encode("utf-8")
+            self._send_bytes(400, err, "application/json; charset=utf-8")
+
+
+def main():
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), EditorHandler)
+    url = f"http://127.0.0.1:{PORT}/"
+    print(f"====================================================")
+    print(f"  Редактор точек машин запущен: {url}")
+    print(f"  Сохраняет правки напрямую в: {CARS_JS}")
+    print(f"====================================================")
+    if not os.environ.get("NO_OPEN_BROWSER"):
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()
