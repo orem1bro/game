@@ -693,7 +693,11 @@
       const sHl1 = document.createElement('input');
       sHl1.type = 'range'; sHl1.className = 'slider-input'; sHl1.min = '-18'; sHl1.max = '18'; sHl1.step = '1'; sHl1.value = String(hlPitch);
       sHl1.oninput = () => { const v = Number(sHl1.value); state.previewHlPitch = v; updPitchUI(v); drawTunePreview(); };
-      sHl1.onchange = () => { state.previewHlPitch = null; doTune(car.id, 'hl_pitch', sHl1.value, 0); };
+      sHl1.onchange = async () => {
+        const v = sHl1.value;
+        state.previewHlPitch = Number(v);
+        await doTune(car.id, 'hl_pitch', v, 0, 'rub', true);
+      };
       const scHl1 = document.createElement('div'); scHl1.className = 'slider-scale';
       scHl1.innerHTML = '<span>−18° (вниз)</span><span>0°</span><span>+18° (вверх)</span>';
       wHl1.append(vrHl1, sHl1, scHl1);
@@ -707,7 +711,11 @@
       const sHl2 = document.createElement('input');
       sHl2.type = 'range'; sHl2.className = 'slider-input'; sHl2.min = '0.6'; sHl2.max = '2.2'; sHl2.step = '0.05'; sHl2.value = String(hlSpread);
       sHl2.oninput = () => { const v = Number(sHl2.value); state.previewHlSpread = v; updSpreadUI(v); drawTunePreview(); };
-      sHl2.onchange = () => { state.previewHlSpread = null; doTune(car.id, 'hl_spread', sHl2.value, 0); };
+      sHl2.onchange = async () => {
+        const v = sHl2.value;
+        state.previewHlSpread = Number(v);
+        await doTune(car.id, 'hl_spread', v, 0, 'rub', true);
+      };
       const scHl2 = document.createElement('div'); scHl2.className = 'slider-scale';
       scHl2.innerHTML = '<span>×0.6 (узкий)</span><span>×1.0 (сток)</span><span>×2.2 (широкий)</span>';
       wHl2.append(vrHl2, sHl2, scHl2);
@@ -865,8 +873,16 @@
     }
   }
 
-  async function doTune(carId, part, value, price, currency = 'rub') {
-    if (state.busy) return;
+  async function doTune(carId, part, value, price, currency = 'rub', queueIfBusy = false) {
+    if (state.busy) {
+      if (!queueIfBusy) return;
+      let tries = 0;
+      while (state.busy && tries < 30) {
+        await new Promise((r) => setTimeout(r, 60));
+        tries++;
+      }
+      if (state.busy) return;
+    }
     if (price > 0) {
       if (currency === 'crystals' && (state.user.crystals || 0) < price) {
         TG.haptic('notify', 'error');
@@ -881,7 +897,10 @@
     }
     state.busy = true;
     try {
-      applyGarage(await API.tuneCar(carId, part, value));
+      const res = await API.tuneCar(carId, part, value);
+      if (part === 'hl_pitch') state.previewHlPitch = null;
+      if (part === 'hl_spread') state.previewHlSpread = null;
+      applyGarage(res);
       TG.haptic('notify', 'success');
       if (part === 'turbo') EngineAudio.blowoff(2);
     } catch (e) { toast(e.message); }
@@ -944,6 +963,8 @@
     const owned = ownedCars();
     if (owned.length <= 1) return;
     state.previewColor = null;
+    state.previewHlPitch = null;
+    state.previewHlSpread = null;
     state.idx = (state.idx + d + owned.length) % owned.length;
     TG.haptic('select');
     renderCar();

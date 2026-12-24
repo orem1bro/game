@@ -505,7 +505,7 @@ const CarArt = (() => {
       },
     },
     niva: {
-      length: 3.74, wheelR: 0.385, wheels: [0.80, 3.16], rim: 'steel', color: '#5a6b2e', exhaustY: 0.33,
+      length: 3.74, wheelR: 0.37, wheels: [0.80, 3.07], rim: 'steel', color: '#5a6b2e', exhaustY: 0.33,
       sprite: 'img/cars/niva.webp',
       spriteBox: { x: -0.06, y: 0.30, w: 3.86 },
       spriteHue: [185, 236],
@@ -741,7 +741,7 @@ const CarArt = (() => {
       },
     },
     chaika: {
-      length: 5.63, wheelR: 0.345, wheels: [1.34, 4.82], rim: 'chrome', color: '#111318', exhaustY: 0.30, slamCap: 0.10,
+      length: 5.63, wheelR: 0.405, wheels: [1.37, 4.82], rim: 'chrome', color: '#111318', exhaustY: 0.30, slamCap: 0.10,
       sprite: 'img/cars/chaika.webp',
       spriteBox: { x: -0.06, y: 0.24, w: 5.75 },
       spriteHue: [185, 236],
