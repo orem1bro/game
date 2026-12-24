@@ -17,7 +17,7 @@ from .database import get_session
 from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES, BOSSES,
                          BOSSES_BY_ID, CHASE_BET_PCT, CHASE_ENERGY_COST, CHASE_MAX_BET,
                          ENERGY_REFILL_CRYSTALS, ENERGY_REGEN_SEC, MAX_CAR_WEAR, MAX_ENERGY,
-                         OFFROAD_BIOMES, OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, PROMO_CODES,
+                         NO_SPOILER_CARS, OFFROAD_BIOMES, OFFROAD_ENERGY_COST, POWER_LOCKED_PARTS, PROMO_CODES,
                          REPAIR_CRYSTALS, STAGE_CONFLICTS, STAR_PACKS, TRACKS, TUNING_CATALOG,
                          XP_BOOSTER_STARS, PLATE_STORAGE_UPGRADES,
                          adaptive_bot_run, apply_tuning, best_time, boss_run, build_wheel_segments,
@@ -752,6 +752,8 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
             if part == "off_susp" and t.get("suspension") in ("low1", "low2"):
                 t["suspension"] = "stock"
     elif part in TUNING_CATALOG["options"]:
+        if part == "spoiler" and str(body.value or "none") != "none" and car and car.code in NO_SPOILER_CARS:
+            raise HTTPException(400, "На этой машине уже есть заводской спойлер")
         meta = TUNING_CATALOG["options"][part]
         owned_list = list(t["owned"].get(part, []))
         item = next((it for it in meta["items"] if it["id"] == body.value), None)

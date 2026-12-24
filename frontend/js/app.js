@@ -771,7 +771,9 @@
       list.append(c3);
     } else {
       const owned = t.owned || {};
+      const carSp = CarArt.spec(car.code);
       Object.entries(state.catalog.options).forEach(([key, meta]) => {
+        if (key === 'spoiler' && carSp && carSp.noSpoiler) return;
         const curVal = t[key];
         const ownedArr = owned[key] || [];
         const isCryst = meta.currency === 'crystals';

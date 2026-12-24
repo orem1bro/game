@@ -2002,6 +2002,111 @@ const CarArt = (() => {
     blue: '75,166,255', pink: '255,94,196', green: '56,255,122', red: '255,46,61',
   };
 
+  // Машины, на 2D-спрайтах которых уже есть заводской спойлер
+  const NO_SPOILER_CARS = new Set([
+    'gtr_r35', 'mark2', 'skyline_r34', 'subaru_sti', 'supra_mk4',
+    'vaz2112', 'vaz2113', 'vaz2114', 'vaz2115', 'vesta_sport',
+  ]);
+  // Авто с вертикальной стойкой лобового стекла (для автоподбора формы шноркеля ур. 2)
+  const STEEP_SNORKEL_CARS = new Set([
+    'niva', 'buhanka', 'g63_amg', 'shishiga', 'ural', 'karakat',
+    'pazik', 'kamaz', 'kamaz_old', 'kamaz_new', 'freightliner',
+  ]);
+
+  // 2D-спрайты визуального тюнинга (чёрный карбон / мигалки / балки света / шноркели)
+  // w — базовая ширина в метрах (или h — базовая высота для шноркелей), ax/ay — опорная точка крепления (0..1)
+  const TUNING_SPRITES = {
+    // Спойлеры (привязка к низу крепления на багажнике)
+    spoiler_ducktail: { src: 'img/tuning/spoiler_ducktail.webp', w: 0.50, ax: 0.45, ay: 0.88 },
+    spoiler_lip:      { src: 'img/tuning/spoiler_lip.webp',      w: 0.54, ax: 0.48, ay: 0.88 },
+    spoiler_sport:    { src: 'img/tuning/spoiler_sport.webp',    w: 0.56, ax: 0.52, ay: 0.94 },
+    spoiler_gt_mid:   { src: 'img/tuning/spoiler_gt_mid.webp',   w: 0.60, ax: 0.58, ay: 0.96 },
+    spoiler_gt_tall:  { src: 'img/tuning/spoiler_gt_tall.webp',  w: 0.64, ax: 0.66, ay: 0.96 },
+    // Мигалки (привязка к низу основания по центру)
+    siren_dps:        { src: 'img/tuning/siren_dps.webp',        w: 0.56, ax: 0.50, ay: 0.96 },
+    siren_blue_dome:  { src: 'img/tuning/siren_blue_dome.webp',  w: 0.24, ax: 0.50, ay: 0.96 },
+    siren_amber_bar:  { src: 'img/tuning/siren_amber_bar.webp',  w: 0.54, ax: 0.50, ay: 0.96 },
+    siren_amber_dome: { src: 'img/tuning/siren_amber_dome.webp', w: 0.24, ax: 0.50, ay: 0.96 },
+    // Балки света (привязка к опорам на крыше)
+    lightbar_led:     { src: 'img/tuning/lightbar_led.webp',     w: 0.26, ax: 0.50, ay: 0.95, lensX: 0.92, lensY: 0.42 },
+    lightbar_rack:    { src: 'img/tuning/lightbar_rack.webp',    w: 1.18, ax: 0.50, ay: 0.95, lensX: 0.96, lensY: 0.34 },
+    // Шноркели (привязка к верхней головке у верха стойки лобового)
+    snorkel_classic:  { src: 'img/tuning/snorkel_classic.webp',  h: 0.80, ax: 0.28, ay: 0.14 },
+    snorkel_sloped:   { src: 'img/tuning/snorkel_sloped.webp',   h: 0.78, ax: 0.26, ay: 0.14 },
+    snorkel_cyclone:  { src: 'img/tuning/snorkel_cyclone.webp',  h: 0.84, ax: 0.38, ay: 0.18 },
+    snorkel_rally:    { src: 'img/tuning/snorkel_rally.webp',    h: 0.70, ax: 0.28, ay: 0.14 },
+  };
+  const SPOILER_MAP = {
+    ducktail: 'spoiler_ducktail',
+    lip: 'spoiler_lip',
+    sport: 'spoiler_sport',
+    gt: 'spoiler_gt_mid',
+    gt_mid: 'spoiler_gt_mid',
+    gt_tall: 'spoiler_gt_tall',
+  };
+  const SIREN_MAP = {
+    police: 'siren_dps',
+    police_dome: 'siren_blue_dome',
+    amber: 'siren_amber_bar',
+    amber_dome: 'siren_amber_dome',
+  };
+  const LIGHTBAR_MAP = {
+    led: 'lightbar_led',
+    rack: 'lightbar_rack',
+  };
+
+  function resolveSnorkelKey(code, lvl, overrideKey) {
+    if (overrideKey && TUNING_SPRITES[overrideKey]) return overrideKey;
+    const n = Number(lvl) || 0;
+    if (n <= 0) return null;
+    if (n === 1) return 'snorkel_rally';
+    if (n >= 3) return 'snorkel_cyclone';
+    return STEEP_SNORKEL_CARS.has(code) ? 'snorkel_classic' : 'snorkel_sloped';
+  }
+
+  function drawTuningSprite(ctx, key, mx, my, s, deg = 0, scale = 1.0) {
+    const cfg = TUNING_SPRITES[key];
+    if (!cfg) return null;
+    const im = loadSprite(cfg.src);
+    if (!im || !im.complete || !im.naturalWidth) return null;
+    const asp = im.naturalWidth / im.naturalHeight;
+    let dw, dh;
+    if (cfg.h) {
+      dh = cfg.h * scale * s;
+      dw = dh * asp;
+    } else {
+      dw = cfg.w * scale * s;
+      dh = dw / asp;
+    }
+    const px = mx * s, py = -my * s;
+    const rad = -(Number(deg) || 0) * Math.PI / 180;
+    ctx.save();
+    ctx.translate(px, py);
+    if (rad) ctx.rotate(rad);
+    ctx.drawImage(im, -dw * cfg.ax, -dh * cfg.ay, dw, dh);
+    ctx.restore();
+    return { cfg, dw, dh, px, py, rad };
+  }
+
+  function lightbarBeamOrigin(sp, lbKey) {
+    const cfg = TUNING_SPRITES[lbKey];
+    if (!cfg) return null;
+    const pt = sp.roofRackPt || (sp.roof ? [sp.roof[0] + 0.14, sp.roof[1]] : null);
+    if (!pt) return null;
+    const scale = sp.roofRackScale != null ? Number(sp.roofRackScale) : 1.0;
+    const angDeg = Number(sp.roofRackAng) || 0;
+    const rad = -angDeg * Math.PI / 180;
+    const im = loadSprite(cfg.src);
+    const asp = (im && im.complete && im.naturalWidth) ? (im.naturalWidth / im.naturalHeight) : (lbKey === 'lightbar_rack' ? 2.5 : 1.1);
+    const dw = cfg.w * scale;
+    const dh = dw / asp;
+    const lx = ((cfg.lensX || 0.94) - cfg.ax) * dw;
+    const ly = (cfg.ay - (cfg.lensY || 0.38)) * dh; // вверх в метрах
+    const rx = lx * Math.cos(-rad) - ly * Math.sin(-rad);
+    const ry = lx * Math.sin(-rad) + ly * Math.cos(-rad);
+    return { x: pt[0] + rx, y: pt[1] + ry, angDeg };
+  }
+
   function suspOffset(code, tuning, now) {
     const sp = spec(code);
     const t = tuning || {};
@@ -2116,6 +2221,37 @@ const CarArt = (() => {
       ctx.restore();
     }
 
+    // Дополнительный яркий LED-луч с крыши от Балки света (lightbar: led / rack)
+    const lbKeyBeam = LIGHTBAR_MAP[t.lightbar];
+    if (lights > 0.05 && lbKeyBeam && !o.noBeam) {
+      const orig = lightbarBeamOrigin(sp, lbKeyBeam);
+      if (orig) {
+        const lx = orig.x * s, ly = -orig.y * s;
+        const pitchDeg = orig.angDeg + (Number(sp.beamPitch) || 0) * 0.5 + (Number(t.hl_pitch) || 0) * 0.6 - 7;
+        const spreadK = Math.max(0.6, (Number(sp.beamSpread) || 1.0) * (Number(t.hl_spread) || 1.0));
+        const isRack = t.lightbar === 'rack';
+        const beamLen = ((isRack ? 8.2 : 6.4) + lights * 3.2) * s;
+        const spread = ((isRack ? 1.45 : 1.05) + lights * 0.45) * spreadK * s;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(lx, ly);
+        ctx.rotate(-pitchDeg * Math.PI / 180);
+        const lg = ctx.createLinearGradient(0, 0, beamLen, 0);
+        lg.addColorStop(0, `rgba(225,246,255, ${0.58 * lights})`);
+        lg.addColorStop(0.45, `rgba(215,242,255, ${0.24 * lights})`);
+        lg.addColorStop(1, 'rgba(215,242,255, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.moveTo(0, -s * 0.05);
+        ctx.lineTo(beamLen, -spread * 0.36);
+        ctx.lineTo(beamLen, spread * 0.72);
+        ctx.lineTo(0, s * 0.07);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     const img = sp.sprite && loadSprite(sp.sprite);
     const hasSprite = Boolean(img && img.complete && img.naturalWidth);
     const deferSprite = hasSprite && Boolean(sp.spriteOverWheels);
@@ -2209,58 +2345,109 @@ const CarArt = (() => {
     }
 
     const drawBodyAddons = () => {
-      // Навесные векторные детали (обвесы, спойлеры, кенгурятники, шноркели, декор крыши)
-      // отключены, чтобы не перекрывать детальные 2D-спрайты. Оставлены только мигалки и свет фар.
+      const hasBuiltInSpoiler = sp.noSpoiler != null ? Boolean(sp.noSpoiler) : NO_SPOILER_CARS.has(code);
 
-      // мигалки на крыше
-      if (t.siren && t.siren !== 'none' && sp.roof) {
+      // 1) Карбоновый спойлер (НЕ рисуем на машинах со встроенным заводским спойлером!)
+      const spKey = !hasBuiltInSpoiler ? SPOILER_MAP[t.spoiler] : null;
+      if (spKey && sp.spoilerPt) {
+        drawTuningSprite(
+          ctx, spKey, sp.spoilerPt[0], sp.spoilerPt[1], s,
+          sp.spoilerAng || 0, sp.spoilerScale != null ? sp.spoilerScale : 1.0
+        );
+      }
+
+      // 2) Карбоновый шноркель (при установленном off_snorkel >= 1 или в превью редактора)
+      const snKey = resolveSnorkelKey(code, t.off_snorkel, o.previewSnorkel);
+      if (snKey) {
+        const sPt = sp.snorkelPt || (sp.roof ? [sp.roof[0] + 0.62, sp.roof[1] - 0.06] : [sp.length * 0.66, 1.32]);
+        drawTuningSprite(
+          ctx, snKey, sPt[0], sPt[1], s,
+          sp.snorkelAng || 0, sp.snorkelScale != null ? sp.snorkelScale : 1.0
+        );
+      }
+
+      // 3) Балка света на крышу (LED-фара / экспедиционная люстра)
+      const lbKey = LIGHTBAR_MAP[t.lightbar];
+      if (lbKey) {
+        const rPt = sp.roofRackPt || (sp.roof ? [sp.roof[0] + 0.14, sp.roof[1]] : null);
+        if (rPt) {
+          drawTuningSprite(
+            ctx, lbKey, rPt[0], rPt[1], s,
+            sp.roofRackAng || 0, sp.roofRackScale != null ? sp.roofRackScale : 1.0
+          );
+          if (lights > 0.05) {
+            const orig = lightbarBeamOrigin(sp, lbKey);
+            if (orig) {
+              const lx = orig.x * s, ly = -orig.y * s, lr = s * (0.26 + lights * 0.24);
+              ctx.save();
+              ctx.globalCompositeOperation = 'lighter';
+              const g = ctx.createRadialGradient(lx, ly, 1, lx, ly, lr);
+              g.addColorStop(0, `rgba(235,248,255,${0.95 * lights})`);
+              g.addColorStop(1, 'rgba(210,240,255,0)');
+              ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lx, ly, lr, 0, TAU); ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+      }
+
+      // 4) Мигалки на крыше (2D-спрайты + живые вспышки света)
+      const sirKey = SIREN_MAP[t.siren];
+      if (sirKey && sp.roof) {
         const [rx, ry] = sp.roof;
+        const rAng = sp.roofAng || 0;
+        const rScale = sp.roofScale != null ? sp.roofScale : 1.0;
+        const info = drawTuningSprite(ctx, sirKey, rx, ry, s, rAng, rScale);
         const phase = Math.floor(now * (o.sirenFast ? 18 : 9)) % 2;
+        const barH = info ? info.dh / s : 0.18;
         if (t.siren === 'police') {
-          H.rect(rx - 0.26, ry, rx + 0.26, ry + 0.05, '#222');
-          H.rect(rx - 0.24, ry + 0.05, rx, ry + 0.16, phase === 0 ? '#ff2a3c' : '#6e141d');
-          H.rect(rx, ry + 0.05, rx + 0.24, ry + 0.16, phase === 1 ? '#1e90ff' : '#103568');
-          // вспышка света
-          const fx = (phase === 0 ? rx - 0.12 : rx + 0.12) * s, fy = -(ry + 0.11) * s;
-          const fcol = phase === 0 ? '255,40,60' : '30,144,255';
+          const fx = (phase === 0 ? rx - 0.13 * rScale : rx + 0.13 * rScale) * s;
+          const fy = -(ry + barH * 0.62) * s;
+          const fcol = phase === 0 ? '30,144,255' : '255,40,60'; // слева синий, справа красный как на спрайте!
           const fr = s * (0.65 + lights * 0.75);
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
+          ctx.save(); ctx.globalCompositeOperation = 'lighter';
           const sg = ctx.createRadialGradient(fx, fy, 1, fx, fy, fr);
-          sg.addColorStop(0, `rgba(${fcol}, ${0.85})`);
+          sg.addColorStop(0, `rgba(${fcol}, 0.85)`);
           sg.addColorStop(0.4, `rgba(${fcol}, ${0.35 + lights * 0.25})`);
           sg.addColorStop(1, `rgba(${fcol}, 0)`);
           ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, TAU); ctx.fill();
           ctx.restore();
-        } else if (t.siren === 'amber') {
-          H.rect(rx - 0.11, ry, rx + 0.11, ry + 0.05, '#222');
-          H.rect(rx - 0.09, ry + 0.05, rx + 0.09, ry + 0.17, phase === 0 ? '#ffb700' : '#8a5d00');
+        } else if (t.siren === 'police_dome') {
           if (phase === 0) {
-            const fx = rx * s, fy = -(ry + 0.11) * s, fr = s * (0.55 + lights * 0.6);
+            const fx = rx * s, fy = -(ry + barH * 0.58) * s, fr = s * (0.62 + lights * 0.7);
             ctx.save(); ctx.globalCompositeOperation = 'lighter';
             const sg = ctx.createRadialGradient(fx, fy, 1, fx, fy, fr);
-            sg.addColorStop(0, 'rgba(255,190,0,0.85)'); sg.addColorStop(1, 'rgba(255,190,0,0)');
+            sg.addColorStop(0, 'rgba(40,150,255,0.9)'); sg.addColorStop(0.45, 'rgba(30,130,255,0.35)'); sg.addColorStop(1, 'rgba(30,130,255,0)');
+            ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, TAU); ctx.fill();
+            ctx.restore();
+          }
+        } else if (t.siren === 'amber' || t.siren === 'amber_dome') {
+          if (phase === 0) {
+            const fx = rx * s, fy = -(ry + barH * 0.58) * s, fr = s * (0.58 + lights * 0.62);
+            ctx.save(); ctx.globalCompositeOperation = 'lighter';
+            const sg = ctx.createRadialGradient(fx, fy, 1, fx, fy, fr);
+            sg.addColorStop(0, 'rgba(255,185,0,0.88)'); sg.addColorStop(1, 'rgba(255,185,0,0)');
             ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, TAU); ctx.fill();
             ctx.restore();
           }
         }
       }
 
-      // Админ-эксклюзив: VIP-балка ФСО (мигалка)
+      // Админ-эксклюзив: VIP-балка ФСО (спрайт ДПС + стробоскопы в решётке)
       if (t.admin_roof === 'vip_siren' && sp.roof) {
         const [rx, ry] = sp.roof;
+        const rAng = sp.roofAng || 0;
+        const rScale = (sp.roofScale != null ? sp.roofScale : 1.0) * 1.15;
+        const info = drawTuningSprite(ctx, 'siren_dps', rx, ry, s, rAng, rScale);
+        const barH = info ? info.dh / s : 0.22;
         const ph = Math.floor(now * 16) % 3;
-        H.rect(rx - 0.36, ry, rx + 0.36, ry + 0.06, '#151820');
-        H.rect(rx - 0.34, ry + 0.06, rx - 0.10, ry + 0.18, ph === 0 ? '#ff2a3c' : '#5a101a');
-        H.rect(rx - 0.10, ry + 0.06, rx + 0.10, ry + 0.18, ph === 1 ? '#ffffff' : '#6a7488');
-        H.rect(rx + 0.10, ry + 0.06, rx + 0.34, ry + 0.18, ph === 2 ? '#1e90ff' : '#102e5e');
-        const cols = ['255,40,60', '255,255,255', '30,144,255'];
-        const fx = (ph === 0 ? rx - 0.22 : ph === 1 ? rx : rx + 0.22) * s, fy = -(ry + 0.12) * s;
+        const cols = ['30,144,255', '255,255,255', '255,40,60'];
+        const fx = (ph === 0 ? rx - 0.16 * rScale : ph === 1 ? rx : rx + 0.16 * rScale) * s;
+        const fy = -(ry + barH * 0.62) * s;
         ctx.save(); ctx.globalCompositeOperation = 'lighter';
         const vg = ctx.createRadialGradient(fx, fy, 1, fx, fy, s * 1.15);
         vg.addColorStop(0, `rgba(${cols[ph]},0.95)`); vg.addColorStop(1, `rgba(${cols[ph]},0)`);
         ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(fx, fy, s * 1.15, 0, TAU); ctx.fill();
-        // стробоскопы ФСО в передней решётке
         if (sp.headlight && ph !== 1) {
           const gx = (sp.headlight[0] - 0.04) * s, gy = -(sp.headlight[1] - 0.10) * s;
           const fg = ctx.createRadialGradient(gx, gy, 1, gx, gy, s * 0.65);
@@ -2466,8 +2653,10 @@ const CarArt = (() => {
     }
     return spriteCache[src];
   }
-  // Предзагрузка спрайтов, чтобы в гараже/заезде открывались мгновенно
+  // Предзагрузка спрайтов машин и тюнинга, чтобы в гараже/заезде открывались мгновенно
   Object.values(SPECS).forEach((s) => { if (s.sprite) loadSprite(s.sprite); });
+  Object.values(TUNING_SPRITES).forEach((ts) => { if (ts.src) loadSprite(ts.src); });
+  NO_SPOILER_CARS.forEach((c) => { if (SPECS[c] && SPECS[c].noSpoiler == null) SPECS[c].noSpoiler = true; });
 
   function height(code) {
     const sp = spec(code);
@@ -2526,5 +2715,5 @@ const CarArt = (() => {
 
   function headlightRgb(key) { return HEADLIGHT_RGB[key] || HEADLIGHT_RGB.stock; }
 
-  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, SPECS };
+  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, lightbarBeamOrigin, SPECS, NO_SPOILER_CARS, TUNING_SPRITES };
 })();

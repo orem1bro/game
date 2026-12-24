@@ -1207,6 +1207,34 @@ class OffroadGame {
         ctx.closePath();
         ctx.fill();
       }
+      // Дополнительный верхний LED-луч от Балки света на крыше
+      const lbKey = t.lightbar === 'rack' ? 'lightbar_rack' : (t.lightbar === 'led' ? 'lightbar_led' : null);
+      if (lbKey && CarArt.lightbarBeamOrigin) {
+        const orig = CarArt.lightbarBeamOrigin(this.sp, lbKey);
+        if (orig) {
+          const lx = orig.x * S, ly = -(orig.y + suspY) * S;
+          const isRack = t.lightbar === 'rack';
+          const lbLen = ((isRack ? 8.6 : 6.8) + offLights * 3.4) * S;
+          const lbSp = ((isRack ? 1.50 : 1.10) + offLights * 0.45) * spreadK * S;
+          const lbPitch = orig.angDeg + (Number(this.sp.beamPitch) || 0) * 0.5 + (Number(t.hl_pitch) || 0) * 0.6 - 7;
+          ctx.save();
+          ctx.translate(lx, ly);
+          ctx.rotate(-lbPitch * Math.PI / 180);
+          const lg = ctx.createLinearGradient(0, 0, lbLen, 0);
+          lg.addColorStop(0, `rgba(225,246,255, ${0.62 * offLights})`);
+          lg.addColorStop(0.45, `rgba(215,242,255, ${0.26 * offLights})`);
+          lg.addColorStop(1, 'rgba(215,242,255, 0)');
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.moveTo(0, -S * 0.05);
+          ctx.lineTo(lbLen, -lbSp * 0.36);
+          ctx.lineTo(lbLen, lbSp * 0.72);
+          ctx.lineTo(0, S * 0.07);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
       ctx.restore();
     }
 

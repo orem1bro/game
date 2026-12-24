@@ -486,19 +486,32 @@ TUNING_CATALOG = {
             ],
         },
         "spoiler": {
-            "name": "Спойлер", "icon": "🪽",
+            "name": "Спойлер (карбон)", "icon": "🪽",
             "items": [
                 {"id": "none", "label": "Нет", "price": 0},
-                {"id": "lip", "label": "Лип-спойлер", "price": 650},
-                {"id": "gt", "label": "GT-крыло карбон", "price": 1600},
+                {"id": "ducktail", "label": "Дактейл карбон", "price": 550},
+                {"id": "lip", "label": "Лип-спойлер карбон", "price": 750},
+                {"id": "sport", "label": "Спорт-крыло карбон", "price": 1200},
+                {"id": "gt", "label": "GT-крыло карбон", "price": 1700},
+                {"id": "gt_tall", "label": "GT-скамейка карбон", "price": 2400},
             ],
         },
         "siren": {
             "name": "Мигалки", "icon": "🚨",
             "items": [
                 {"id": "none", "label": "Нет", "price": 0},
-                {"id": "police", "label": "ДПС (СГУ)", "price": 1800},
-                {"id": "amber", "label": "Жёлтая", "price": 900},
+                {"id": "amber_dome", "label": "Жёлтый маяк", "price": 800},
+                {"id": "amber", "label": "Жёлтая балка", "price": 1100},
+                {"id": "police_dome", "label": "Синий маяк ДПС", "price": 1500},
+                {"id": "police", "label": "Балка ДПС (СГУ)", "price": 2000},
+            ],
+        },
+        "lightbar": {
+            "name": "Балка света", "icon": "🔦",
+            "items": [
+                {"id": "none", "label": "Нет", "price": 0},
+                {"id": "led", "label": "LED-фара на крышу", "price": 1200},
+                {"id": "rack", "label": "Экспедиционная люстра", "price": 2200},
             ],
         },
         "neon": {
@@ -606,6 +619,12 @@ REPAIR_CRYSTALS = 1
 
 POWER_LOCKED_PARTS = {"engine", "turbo", "intake", "exhaust", "ecu", "nitro"}
 
+# Машины, на 2D-спрайтах которых спойлер уже нарисован с завода — дополнительный спойлер им недоступен
+NO_SPOILER_CARS = {
+    "gtr_r35", "mark2", "skyline_r34", "subaru_sti", "supra_mk4",
+    "vaz2112", "vaz2113", "vaz2114", "vaz2115", "vesta_sport",
+}
+
 DEFAULT_TUNING = {
     "engine": 0, "turbo": 0, "gearbox": 0, "tires": 0, "weight": 0,
     "intake": 0, "exhaust": 0, "ecu": 0, "nitro": 0,
@@ -613,7 +632,7 @@ DEFAULT_TUNING = {
     "tire_psi": 2.2, "final_mult": 1.0, "hl_pitch": 0.0, "hl_spread": 1.0,
     "engine_car_id": None,
     "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
-    "spoiler": "none", "siren": "none", "neon": "none", "tint": "none", "color": "stock",
+    "spoiler": "none", "siren": "none", "lightbar": "none", "neon": "none", "tint": "none", "color": "stock",
     "tire_smoke": "stock",
     "admin_paint": "none", "admin_aura": "none", "admin_roof": "none", "admin_wheels": "none",
     "admin_power": None,

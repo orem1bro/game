@@ -149,6 +149,27 @@ def patch_car_in_cars_js(code: str, payload: dict, bump_cache: bool = True) -> d
     if "beamDown" in payload and payload["beamDown"] is not None:
         car_blk = replace_scalar(car_blk, "beamDown", float(payload["beamDown"]), 2, default_val=0.55)
 
+    for ang_field in ("spoilerAng", "roofAng", "roofRackAng", "snorkelAng"):
+        if ang_field in payload and payload[ang_field] is not None:
+            car_blk = replace_scalar(car_blk, ang_field, float(payload[ang_field]), 1, default_val=0.0)
+    for sc_field in ("spoilerScale", "roofScale", "roofRackScale", "snorkelScale"):
+        if sc_field in payload and payload[sc_field] is not None:
+            car_blk = replace_scalar(car_blk, sc_field, float(payload[sc_field]), 2, default_val=1.0)
+
+    if "noSpoiler" in payload and payload["noSpoiler"] is not None:
+        val_b = "true" if bool(payload["noSpoiler"]) else "false"
+        pat_b = re.compile(r"(\bnoSpoiler:\s*)(?:true|false)")
+        if pat_b.search(car_blk):
+            car_blk = pat_b.sub(rf"\g<1>{val_b}", car_blk, count=1)
+            updated_fields.append("noSpoiler")
+        elif bool(payload["noSpoiler"]):
+            anchor = re.search(r"(\bspoilerPt:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", car_blk) or re.search(
+                r"(\broof:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", car_blk
+            )
+            if anchor:
+                car_blk = car_blk[: anchor.end()] + ", noSpoiler: true" + car_blk[anchor.end() :]
+                updated_fields.append("noSpoiler")
+
     if "exhaustY" in payload and payload["exhaustY"] is not None:
         pat = re.compile(r"(\bexhaustY:\s*)[-0-9.]+")
         if pat.search(car_blk):
@@ -300,18 +321,41 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       <div class="tb-group">
         <label>Мигалка:</label>
         <select id="opt-siren">
-          <option value="police" selected>🚓 ДПС</option>
-          <option value="amber">🟠 Маяк</option>
-          <option value="vip">👑 ФСО</option>
+          <option value="police" selected>🚓 Балка ДПС</option>
+          <option value="police_dome">🔵 Синий маяк</option>
+          <option value="amber">🟠 Жёлтая балка</option>
+          <option value="amber_dome">🟡 Жёлтый маяк</option>
+          <option value="vip">👑 VIP ФСО</option>
           <option value="none">Выкл</option>
         </select>
       </div>
       <div class="tb-group">
-        <label>Превью спойлера:</label>
+        <label>Балка света:</label>
+        <select id="opt-lightbar">
+          <option value="none" selected>Выкл</option>
+          <option value="led">🔦 LED-фара</option>
+          <option value="rack">🏔️ Люстра / балка</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Спойлер:</label>
         <select id="opt-spoiler">
-          <option value="gt" selected>GT-крыло</option>
+          <option value="gt_tall" selected>GT-скамейка</option>
+          <option value="gt">GT средний</option>
+          <option value="sport">Спорт STI</option>
           <option value="lip">Лип</option>
+          <option value="ducktail">Дактейл</option>
           <option value="none">Выкл</option>
+        </select>
+      </div>
+      <div class="tb-group">
+        <label>Шноркель:</label>
+        <select id="opt-snorkel">
+          <option value="none" selected>Выкл</option>
+          <option value="snorkel_classic">Классик (Нива)</option>
+          <option value="snorkel_sloped">Наклонный</option>
+          <option value="snorkel_cyclone">Циклон (Safari)</option>
+          <option value="snorkel_rally">Ралли</option>
         </select>
       </div>
       <div class="tb-group">
@@ -336,7 +380,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     <div class="canvas-wrap">
       <canvas id="cv"></canvas>
       <div class="hint-bar">
-        <b>Мышью</b> тяни цветные точки прямо на машине · <b>Стрелки ↑↓←→</b> сдвиг на 0.01 м (с <b>Shift</b> — 0.05 м) · <b>Ctrl+S</b> сохранить в <code>frontend/js/cars.js</code>
+        <b>Мышью</b> тяни точки · <b>↑↓←→</b> сдвиг 0.01 м · <b>Q / E</b> наклон выбранного предмета (±1°, с <b>Shift</b> ±5°) · <b>Ctrl+S</b> сохранить
       </div>
     </div>
   </main>
@@ -373,6 +417,15 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       beamPitch: sp.beamPitch != null ? Number(sp.beamPitch) : 0,
       beamSpread: sp.beamSpread != null ? Number(sp.beamSpread) : 1.0,
       beamDown: sp.beamDown != null ? Number(sp.beamDown) : 0.55,
+      spoilerAng: sp.spoilerAng != null ? Number(sp.spoilerAng) : 0,
+      spoilerScale: sp.spoilerScale != null ? Number(sp.spoilerScale) : 1.0,
+      noSpoiler: Boolean(sp.noSpoiler),
+      roofAng: sp.roofAng != null ? Number(sp.roofAng) : 0,
+      roofScale: sp.roofScale != null ? Number(sp.roofScale) : 1.0,
+      roofRackAng: sp.roofRackAng != null ? Number(sp.roofRackAng) : 0,
+      roofRackScale: sp.roofRackScale != null ? Number(sp.roofRackScale) : 1.0,
+      snorkelAng: sp.snorkelAng != null ? Number(sp.snorkelAng) : 0,
+      snorkelScale: sp.snorkelScale != null ? Number(sp.snorkelScale) : 1.0,
       exhaustY: sp.exhaustY != null ? Number(sp.exhaustY) : 0.25,
       wheelR: Number(sp.wheelR),
       wheels: [...sp.wheels],
@@ -444,23 +497,71 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     const box = $('inspector');
     box.innerHTML = '';
 
-    const makePairCard = (id, title, color, arr, onChange) => {
+    const makePairCard = (id, title, color, arr, onChange, opts = null) => {
       const card = document.createElement('div');
       card.className = 'card' + (selectedHandle === id ? ' selected' : '');
+      let extraHtml = '';
+      if (opts && opts.angKey) {
+        const angV = sp[opts.angKey] != null ? Number(sp[opts.angKey]) : 0;
+        const scV = sp[opts.scaleKey] != null ? Number(sp[opts.scaleKey]) : 1.0;
+        extraHtml += `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px">
+            <label class="field" style="flex:1"><span>Наклон: <b class="lbl-ang">${angV > 0 ? '+' : ''}${angV.toFixed(0)}°</b></span>
+              <input type="range" class="rng-ang" min="-60" max="60" step="1" value="${angV}">
+            </label>
+            <button type="button" class="btn sm btn-ang0" style="padding:2px 6px;margin-top:12px" title="Сбросить наклон">0°</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <label class="field" style="flex:1"><span>Размер: <b class="lbl-sc">×${scV.toFixed(2)}</b></span>
+              <input type="range" class="rng-sc" min="0.50" max="1.80" step="0.05" value="${scV}">
+            </label>
+            <button type="button" class="btn sm btn-sc1" style="padding:2px 6px;margin-top:12px" title="Сбросить размер">×1</button>
+          </div>`;
+      }
+      if (opts && opts.noSpoilerToggle) {
+        extraHtml += `<label class="chk-row" style="margin-top:3px;color:#fca5a5"><input type="checkbox" class="chk-nosp" ${sp.noSpoiler ? 'checked' : ''}> 🚫 Спойлер уже есть на картинке</label>`;
+      }
       card.innerHTML = `
         <div class="card-head"><span><i class="swatch" style="background:${color}"></i>${title}</span></div>
         <div class="grid2">
           <label class="field"><span>X (вперёд, м)</span><input type="number" step="0.01" value="${arr[0].toFixed(2)}" data-ax="0"></label>
           <label class="field"><span>Y (вверх, м)</span><input type="number" step="0.01" value="${arr[1].toFixed(2)}" data-ax="1"></label>
-        </div>`;
+        </div>${extraHtml}`;
       card.querySelector('.card-head').onclick = () => { selectedHandle = id; renderInspector(); };
-      card.querySelectorAll('input').forEach((inp) => {
+      card.querySelectorAll('input[data-ax]').forEach((inp) => {
         inp.onfocus = () => { selectedHandle = id; };
         inp.oninput = () => {
           const v = parseFloat(inp.value);
           if (Number.isFinite(v)) { onChange(Number(inp.dataset.ax), round2(v)); markDirty(); }
         };
       });
+      if (opts && opts.angKey) {
+        const rngA = card.querySelector('.rng-ang');
+        const lblA = card.querySelector('.lbl-ang');
+        rngA.oninput = () => {
+          selectedHandle = id;
+          const v = parseFloat(rngA.value);
+          sp[opts.angKey] = v; lblA.textContent = `${v > 0 ? '+' : ''}${v.toFixed(0)}°`; markDirty();
+        };
+        card.querySelector('.btn-ang0').onclick = () => {
+          sp[opts.angKey] = 0; rngA.value = '0'; lblA.textContent = '0°'; markDirty();
+        };
+        const rngS = card.querySelector('.rng-sc');
+        const lblS = card.querySelector('.lbl-sc');
+        rngS.oninput = () => {
+          selectedHandle = id;
+          const v = round2(parseFloat(rngS.value));
+          sp[opts.scaleKey] = v; lblS.textContent = `×${v.toFixed(2)}`; markDirty();
+        };
+        card.querySelector('.btn-sc1').onclick = () => {
+          sp[opts.scaleKey] = 1.0; rngS.value = '1'; lblS.textContent = '×1.00'; markDirty();
+        };
+      }
+      if (opts && opts.noSpoilerToggle) {
+        card.querySelector('.chk-nosp').onchange = (e) => {
+          sp.noSpoiler = e.target.checked; markDirty();
+        };
+      }
       box.appendChild(card);
     };
 
@@ -498,11 +599,23 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     box.appendChild(bmCard);
 
     makePairCard('taillight', 'Задний фонарь', '#ff4757', sp.taillight, (ax, v) => { sp.taillight[ax] = v; });
-    makePairCard('roof', 'Мигалка (крыша)', '#38bdf8', sp.roof, (ax, v) => { sp.roof[ax] = v; });
-    makePairCard('spoilerPt', 'Спойлер (багажник)', '#2ee07a', sp.spoilerPt, (ax, v) => { sp.spoilerPt[ax] = v; });
+    makePairCard('roof', 'Мигалка (крыша)', '#38bdf8', sp.roof, (ax, v) => { sp.roof[ax] = v; }, { angKey: 'roofAng', scaleKey: 'roofScale' });
+    makePairCard('spoilerPt', 'Спойлер (багажник)', '#2ee07a', sp.spoilerPt, (ax, v) => { sp.spoilerPt[ax] = v; }, { angKey: 'spoilerAng', scaleKey: 'spoilerScale', noSpoilerToggle: true });
 
+    const showRack = $('chk-future').checked || $('opt-lightbar').value !== 'none';
+    const showSnork = $('chk-future').checked || $('opt-snorkel').value !== 'none';
+    if (showRack) {
+      const fk = FUTURE_KEYS.find((x) => x.id === 'roofRackPt');
+      if (!Array.isArray(sp.roofRackPt) || sp.roofRackPt.length !== 2) sp.roofRackPt = fk.def(sp);
+      makePairCard('roofRackPt', 'Балка света / люстра', fk.color, sp.roofRackPt, (ax, v) => { sp.roofRackPt[ax] = v; }, { angKey: 'roofRackAng', scaleKey: 'roofRackScale' });
+    }
+    if (showSnork) {
+      const fk = FUTURE_KEYS.find((x) => x.id === 'snorkelPt');
+      if (!Array.isArray(sp.snorkelPt) || sp.snorkelPt.length !== 2) sp.snorkelPt = fk.def(sp);
+      makePairCard('snorkelPt', 'Шноркель', fk.color, sp.snorkelPt, (ax, v) => { sp.snorkelPt[ax] = v; }, { angKey: 'snorkelAng', scaleKey: 'snorkelScale' });
+    }
     if ($('chk-future').checked) {
-      FUTURE_KEYS.forEach((fk) => {
+      FUTURE_KEYS.filter((fk) => fk.id !== 'roofRackPt' && fk.id !== 'snorkelPt').forEach((fk) => {
         if (!Array.isArray(sp[fk.id]) || sp[fk.id].length !== 2) sp[fk.id] = fk.def(sp);
         makePairCard(fk.id, fk.title, fk.color, sp[fk.id], (ax, v) => { sp[fk.id][ax] = v; });
       });
@@ -566,11 +679,14 @@ EDITOR_HTML = r"""<!DOCTYPE html>
 
   function currentTuning() {
     const sirenSel = $('opt-siren').value;
+    const isSiren = ['police', 'police_dome', 'amber', 'amber_dome'].includes(sirenSel);
     return {
       color: $('opt-color').value,
       tint: $('opt-tint').value,
       suspension: $('opt-susp').value,
-      siren: (sirenSel === 'police' || sirenSel === 'amber') ? sirenSel : 'none',
+      siren: isSiren ? sirenSel : 'none',
+      lightbar: $('opt-lightbar').value || 'none',
+      spoiler: $('opt-spoiler').value || 'none',
       admin_roof: sirenSel === 'vip' ? 'vip_siren' : 'none',
       headlights: 'stock',
     };
@@ -596,8 +712,20 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       { id: 'spoilerPt', color: '#2ee07a', label: 'Спойлер', ...toPt(bodyToScreen(sp.spoilerPt[0], sp.spoilerPt[1])) },
       { id: 'exhaust',   color: '#c084fc', label: 'Выхлоп', ...toPt(bodyToScreen(exX, sp.exhaustY || 0.25)) },
     ];
+    const showRackH = $('chk-future').checked || $('opt-lightbar').value !== 'none';
+    const showSnorkH = $('chk-future').checked || $('opt-snorkel').value !== 'none';
+    if (showRackH) {
+      const fk = FUTURE_KEYS.find((x) => x.id === 'roofRackPt');
+      if (!Array.isArray(sp.roofRackPt) || sp.roofRackPt.length !== 2) sp.roofRackPt = fk.def(sp);
+      list.push({ id: 'roofRackPt', color: fk.color, label: 'Балка', ...toPt(bodyToScreen(sp.roofRackPt[0], sp.roofRackPt[1])) });
+    }
+    if (showSnorkH) {
+      const fk = FUTURE_KEYS.find((x) => x.id === 'snorkelPt');
+      if (!Array.isArray(sp.snorkelPt) || sp.snorkelPt.length !== 2) sp.snorkelPt = fk.def(sp);
+      list.push({ id: 'snorkelPt', color: fk.color, label: 'Шноркель', ...toPt(bodyToScreen(sp.snorkelPt[0], sp.snorkelPt[1])) });
+    }
     if ($('chk-future').checked) {
-      FUTURE_KEYS.forEach((fk) => {
+      FUTURE_KEYS.filter((fk) => fk.id !== 'roofRackPt' && fk.id !== 'snorkelPt').forEach((fk) => {
         if (!Array.isArray(sp[fk.id]) || sp[fk.id].length !== 2) sp[fk.id] = fk.def(sp);
         list.push({ id: fk.id, color: fk.color, label: fk.short, ...toPt(bodyToScreen(sp[fk.id][0], sp[fk.id][1])) });
       });
@@ -611,60 +739,11 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   function toPt(a) { return { sx: a[0], sy: a[1] }; }
 
-  function drawSpoilerPreview(ctx, sp, s, suspY) {
-    const mode = $('opt-spoiler').value;
-    if (mode === 'none' || !sp.spoilerPt) return;
-    const [sx, sy] = sp.spoilerPt;
-    const px = lastView.x + sx * s;
-    const py = lastView.groundY - (sy + suspY) * s;
-    ctx.save();
-    ctx.strokeStyle = '#2ee07a';
-    ctx.fillStyle = 'rgba(22, 26, 36, 0.90)';
-    ctx.lineWidth = 2;
-    if (mode === 'lip') {
-      ctx.beginPath();
-      ctx.moveTo(px - 0.18 * s, py);
-      ctx.lineTo(px + 0.22 * s, py);
-      ctx.lineTo(px + 0.14 * s, py - 0.08 * s);
-      ctx.lineTo(px - 0.22 * s, py - 0.09 * s);
-      ctx.closePath();
-      ctx.fill(); ctx.stroke();
-    } else {
-      ctx.lineWidth = Math.max(2, s * 0.055);
-      ctx.strokeStyle = '#181b24';
-      ctx.beginPath();
-      ctx.moveTo(px - 0.06 * s, py); ctx.lineTo(px - 0.14 * s, py - 0.26 * s);
-      ctx.moveTo(px + 0.08 * s, py); ctx.lineTo(px + 0.02 * s, py - 0.26 * s);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(px - 0.34 * s, py - 0.26 * s);
-      ctx.lineTo(px + 0.22 * s, py - 0.22 * s);
-      ctx.lineTo(px + 0.20 * s, py - 0.30 * s);
-      ctx.lineTo(px - 0.36 * s, py - 0.34 * s);
-      ctx.closePath();
-      ctx.fillStyle = '#1e222e'; ctx.fill();
-      ctx.strokeStyle = '#2ee07a'; ctx.lineWidth = 1.5; ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   function drawFuturePreviews(ctx, sp, s, suspY) {
     if (!$('chk-future').checked) return;
     const toP = (mx, my) => [lastView.x + mx * s, lastView.groundY - (my + suspY) * s];
     ctx.save();
-    // 1) Шноркель (труба вдоль стойки + голова-циклон)
-    if (sp.snorkelPt) {
-      const [sx, sy] = sp.snorkelPt;
-      const [x1, y1] = toP(sx + 0.32, sy - 0.55);
-      const [x2, y2] = toP(sx + 0.12, sy - 0.48);
-      const [x3, y3] = toP(sx, sy);
-      ctx.strokeStyle = '#1e222d'; ctx.lineWidth = Math.max(4, s * 0.085); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.stroke();
-      ctx.fillStyle = '#d97706'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5;
-      ctx.fillRect(x3 - 0.09 * s, y3 - 0.11 * s, 0.18 * s, 0.12 * s);
-      ctx.strokeRect(x3 - 0.09 * s, y3 - 0.11 * s, 0.18 * s, 0.12 * s);
-    }
-    // 2) Кенгурятник (силовая дуга спереди)
+    // 1) Кенгурятник (силовая дуга спереди)
     if (sp.bullbarPt) {
       const [bx, by] = sp.bullbarPt;
       const [p1x, p1y] = toP(bx - 0.08, by - 0.22);
@@ -675,7 +754,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       ctx.beginPath(); ctx.moveTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.lineTo(p3x, p3y); ctx.lineTo(p4x, p4y); ctx.stroke();
       ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 1.5; ctx.stroke();
     }
-    // 3) Ковш на капоте
+    // 2) Ковш на капоте
     if (sp.hoodPt) {
       const [hx, hy] = sp.hoodPt;
       const [x0, y0] = toP(hx, hy);
@@ -685,7 +764,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       ctx.lineTo(x0 + 0.18 * s, y0 - 0.13 * s); ctx.lineTo(x0 - 0.20 * s, y0 - 0.11 * s);
       ctx.closePath(); ctx.fill(); ctx.stroke();
     }
-    // 4) Драг-хвост (вилли-бар + контейнер парашюта)
+    // 3) Драг-хвост (вилли-бар + контейнер парашюта)
     if (sp.dragPt) {
       const [dx, dy] = sp.dragPt;
       const [x0, y0] = toP(dx, dy);
@@ -696,15 +775,6 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       ctx.fillStyle = '#242733'; ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 1.5;
       ctx.fillRect(x0 - 0.24 * s, y0 - 0.26 * s, 0.22 * s, 0.24 * s);
       ctx.strokeRect(x0 - 0.24 * s, y0 - 0.26 * s, 0.22 * s, 0.24 * s);
-    }
-    // 5) Экспедиционный багажник / люстра
-    if (sp.roofRackPt) {
-      const [rx, ry] = sp.roofRackPt;
-      const [x0, y0] = toP(rx, ry);
-      ctx.fillStyle = 'rgba(20,24,34,0.85)'; ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 1.8;
-      ctx.fillRect(x0 - 0.55 * s, y0 - 0.12 * s, 1.10 * s, 0.10 * s);
-      ctx.strokeRect(x0 - 0.55 * s, y0 - 0.12 * s, 1.10 * s, 0.10 * s);
-      ctx.fillStyle = '#fff5b8'; ctx.beginPath(); ctx.arc(x0 + 0.56 * s, y0 - 0.07 * s, 0.05 * s, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -759,9 +829,12 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       ctx.restore();
     }
 
-    // Реальный рендер машины из cars.js!
-    CarArt.draw(ctx, curCode, x, groundY, s, { tuning: t, lights, time: now });
-    drawSpoilerPreview(ctx, sp, s, suspY);
+    // Реальный рендер машины и 2D-тюнинга из cars.js!
+    const snSel = $('opt-snorkel').value;
+    CarArt.draw(ctx, curCode, x, groundY, s, {
+      tuning: t, lights, time: now,
+      previewSnorkel: snSel && snSel !== 'none' ? snSel : null,
+    });
     drawFuturePreviews(ctx, sp, s, suspY);
 
     // Рисуем интерактивные ручки
@@ -832,7 +905,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   cv.addEventListener('pointerup', () => { dragHandle = null; });
   cv.addEventListener('pointercancel', () => { dragHandle = null; });
 
-  // Стрелки клавиатуры для точной подгонки по 0.01 м + Ctrl+S
+  // Стрелки клавиатуры (сдвиг 0.01 м) + Q/E (наклон выбранного предмета) + Ctrl+S
+  const ANG_FOR_HANDLE = { spoilerPt: 'spoilerAng', roof: 'roofAng', roofRackPt: 'roofRackAng', snorkelPt: 'snorkelAng' };
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
       e.preventDefault();
@@ -840,12 +914,22 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       return;
     }
     if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    const sp = CarArt.SPECS[curCode];
+    if (['KeyQ', 'KeyE', 'BracketLeft', 'BracketRight'].includes(e.code)) {
+      const aKey = ANG_FOR_HANDLE[selectedHandle];
+      if (!aKey) return;
+      e.preventDefault();
+      const dAng = (e.code === 'KeyQ' || e.code === 'BracketLeft' ? 1 : -1) * (e.shiftKey ? 5 : 1);
+      sp[aKey] = Math.max(-60, Math.min(60, Math.round(((sp[aKey] || 0) + dAng) * 10) / 10));
+      markDirty();
+      renderInspector();
+      return;
+    }
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
     e.preventDefault();
     const step = e.shiftKey ? 0.05 : 0.01;
     const dx = e.code === 'ArrowRight' ? step : (e.code === 'ArrowLeft' ? -step : 0);
     const dy = e.code === 'ArrowUp' ? step : (e.code === 'ArrowDown' ? -step : 0);
-    const sp = CarArt.SPECS[curCode];
     if (selectedHandle === 'exhaust') {
       sp.exhaustY = round2((sp.exhaustY || 0.25) + dy);
     } else if (selectedHandle.startsWith('wheel_')) {
@@ -899,6 +983,15 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     sp.beamPitch = orig.beamPitch;
     sp.beamSpread = orig.beamSpread;
     sp.beamDown = orig.beamDown;
+    sp.spoilerAng = orig.spoilerAng;
+    sp.spoilerScale = orig.spoilerScale;
+    sp.noSpoiler = orig.noSpoiler;
+    sp.roofAng = orig.roofAng;
+    sp.roofScale = orig.roofScale;
+    sp.roofRackAng = orig.roofRackAng;
+    sp.roofRackScale = orig.roofRackScale;
+    sp.snorkelAng = orig.snorkelAng;
+    sp.snorkelScale = orig.snorkelScale;
     sp.exhaustY = orig.exhaustY;
     sp.wheelR = orig.wheelR;
     sp.wheels = [...orig.wheels];
@@ -935,6 +1028,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   $('chk-future').onchange = () => { savePrefs(); renderInspector(); };
   $('chk-wheels').onchange = savePrefs;
   $('chk-grid').onchange = savePrefs;
+  $('opt-lightbar').onchange = renderInspector;
+  $('opt-snorkel').onchange = renderInspector;
   $('opt-zoom').oninput = (e) => { $('zoom-lbl').textContent = `${Number(e.target.value).toFixed(2)}×`; };
 
   selectCar(curCode);
