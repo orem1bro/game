@@ -747,10 +747,12 @@ const RaceScene = (() => {
   function indPropsReady() { return propsListReady(IND_PROPS); }
   function hwPropsReady() { return propsListReady(HW_PROPS); }
 
-  // Предзагрузка спрайтов Района, Промзоны и Трассы в фоне
-  CITY_PROPS.forEach((n) => loadProp(n));
-  IND_PROPS.forEach((n) => loadProp(n));
-  HW_PROPS.forEach((n) => loadProp(n));
+  // Ленивая загрузка пропов ТОЛЬКО нужной карты (экономит ~50 МБ RAM на телефоне!)
+  const ENV_PROP_LISTS = { city: CITY_PROPS, industrial: IND_PROPS, highway: HW_PROPS };
+  function preloadEnvProps(env) {
+    const list = ENV_PROP_LISTS[env];
+    if (list) list.forEach((n) => loadProp(n));
+  }
 
   function drawProp(ctx, name, x, H, targetH) {
     const im = loadProp(name);
@@ -1399,7 +1401,7 @@ const RaceScene = (() => {
         if (sx0 < -160 || sx0 > W + 160) continue;
         const sy0 = layerY + em.y;
         const isCool = em.kind === 'cooling';
-        const nPuffs = isCool ? 8 : 7;
+        const nPuffs = isCool ? 6 : 5;
         const speed = isCool ? 0.18 : 0.25;
         for (let k = 0; k < nPuffs; k++) {
           const p = (nowSec * speed + k / nPuffs + ei * 0.17) % 1;
@@ -1436,10 +1438,12 @@ const RaceScene = (() => {
       this.gas = false;
       this._loop = this.loop.bind(this);
       this.clouds = Array.from({ length: 6 }, (_, i) => ({ x: i * 170 + Math.random() * 80, y: 0.08 + Math.random() * 0.3, k: 0.6 + Math.random() * 0.7 }));
-      this.stars = Array.from({ length: 48 }, () => ({ x: Math.random(), y: Math.random() * 0.62, r: 0.7 + Math.random() * 1.4, p: Math.random() * 6 }));
-      this.precip = Array.from({ length: 85 }, () => ({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.8, sz: 1 + Math.random() * 2 }));
+      this.stars = Array.from({ length: 42 }, () => ({ x: Math.random(), y: Math.random() * 0.62, r: 0.7 + Math.random() * 1.4, p: Math.random() * 6 }));
+      this.precip = Array.from({ length: 58 }, () => ({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.8, sz: 1 + Math.random() * 2 }));
       this.env = 'city'; this.tod = 'day'; this.weather = 'clear'; this.distance = 402; this.track = PHYS.TRACK;
       this.nitro = false;
+      this.grad = null;
+      this.dials = null;
       this.bindControls();
       window.addEventListener('resize', () => { if (this.running) this.resize(); });
       propsLoadListeners.push(() => {
@@ -1503,12 +1507,15 @@ const RaceScene = (() => {
     }
 
     resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Ограничиваем DPR до 1.5 на мобильных: картинка остаётся чёткой, а нагрузка на GPU падает на ~44%!
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      // Слои фона запекаем в DPR=1 — на движущемся параллаксе разницы не видно, а VRAM и время сборки в 4× меньше!
+      const bgDpr = 1;
       const rect = this.cv.getBoundingClientRect();
       const W = Math.max(320, rect.width), H = Math.max(480, rect.height);
       this.cv.width = Math.round(W * dpr); this.cv.height = Math.round(H * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const sizeKey = `${W}x${H}x${dpr}x${this.env}x${this.tod}`;
+      const sizeKey = `${W}x${H}x${bgDpr}x${this.env}x${this.tod}`;
       this.W = W; this.H = H;
       this.sceneH = Math.round(H * 0.6);
       const maxLen = Math.max(this.mySpec.length, this.oppSpec.length);
@@ -1536,35 +1543,162 @@ const RaceScene = (() => {
           const maxSkyH = Math.max(120, this.roadTop - 10);
           this.bg = {
             isSprMap: true,
-            far: buildCityFarSprites(this.scale, maxSkyH, dpr, this.tod),
-            mid: buildCityMidSprites(this.scale, maxSkyH, dpr, this.tod),
-            near: buildCityNearSprites(this.scale, dpr, this.tod),
+            far: buildCityFarSprites(this.scale, maxSkyH, bgDpr, this.tod),
+            mid: buildCityMidSprites(this.scale, maxSkyH, bgDpr, this.tod),
+            near: buildCityNearSprites(this.scale, bgDpr, this.tod),
           };
         } else if (useSprMap && this.env === 'industrial') {
           const maxSkyH = Math.max(120, this.roadTop - 10);
           this.bg = {
             isSprMap: true,
-            far: buildIndFarSprites(this.scale, maxSkyH, dpr, this.tod),
-            mid: buildIndMidSprites(this.scale, maxSkyH, dpr, this.tod),
-            near: buildIndNearSprites(this.scale, dpr, this.tod),
+            far: buildIndFarSprites(this.scale, maxSkyH, bgDpr, this.tod),
+            mid: buildIndMidSprites(this.scale, maxSkyH, bgDpr, this.tod),
+            near: buildIndNearSprites(this.scale, bgDpr, this.tod),
           };
         } else if (useSprMap && this.env === 'highway') {
           const maxSkyH = Math.max(120, this.roadTop - 10);
           this.bg = {
             isSprMap: true,
-            far: buildHwFarSprites(this.scale, maxSkyH, dpr, this.tod),
-            mid: buildHwMidSprites(this.scale, maxSkyH, dpr, this.tod),
-            near: buildHwNearSprites(this.scale, dpr, this.tod),
+            far: buildHwFarSprites(this.scale, maxSkyH, bgDpr, this.tod),
+            mid: buildHwMidSprites(this.scale, maxSkyH, bgDpr, this.tod),
+            near: buildHwNearSprites(this.scale, bgDpr, this.tod),
           };
         } else {
           this.bg = {
             isSprMap: false,
-            far: buildFar(Math.round(this.roadTop * 0.78), dpr, this.env, this.tod),
-            mid: buildMid(Math.round(this.roadTop * 0.62), dpr, this.env, this.tod),
+            far: buildFar(Math.round(this.roadTop * 0.78), bgDpr, this.env, this.tod),
+            mid: buildMid(Math.round(this.roadTop * 0.62), bgDpr, this.env, this.tod),
             near: null,
           };
         }
       }
+      this.buildGradCache();
+      this.buildDialCaches(dpr);
+    }
+
+    buildGradCache() {
+      const c = this.ctx, W = this.W, H = this.H, pal = this.pal || TIME_PAL.day;
+      const swH = this.bg && this.bg.isSprMap ? 15 : 12;
+      const sky = c.createLinearGradient(0, 0, 0, this.roadTop);
+      pal.sky.forEach((col, idx) => sky.addColorStop(idx / (pal.sky.length - 1), col));
+
+      const ground = c.createLinearGradient(0, this.roadTop - swH, 0, this.roadTop);
+      if (this.env === 'highway') {
+        if (this.tod === 'day') { ground.addColorStop(0, '#446f35'); ground.addColorStop(0.55, '#597a40'); ground.addColorStop(1, '#787866'); }
+        else if (this.tod === 'sunset') { ground.addColorStop(0, '#2a2236'); ground.addColorStop(0.6, '#392d42'); ground.addColorStop(1, '#4a384f'); }
+        else { ground.addColorStop(0, '#101d17'); ground.addColorStop(0.6, '#172420'); ground.addColorStop(1, '#222830'); }
+      } else if (this.env === 'industrial') {
+        if (this.tod === 'day') { ground.addColorStop(0, '#6e7075'); ground.addColorStop(1, '#8c8d92'); }
+        else if (this.tod === 'sunset') { ground.addColorStop(0, '#3a2b42'); ground.addColorStop(1, '#4e3a54'); }
+        else { ground.addColorStop(0, '#1a1e29'); ground.addColorStop(1, '#262b38'); }
+      } else {
+        if (this.tod === 'day') { ground.addColorStop(0, '#85827b'); ground.addColorStop(1, '#a9a49b'); }
+        else if (this.tod === 'sunset') { ground.addColorStop(0, '#3e2d48'); ground.addColorStop(1, '#523b59'); }
+        else { ground.addColorStop(0, '#1d202b'); ground.addColorStop(1, '#292d38'); }
+      }
+
+      const road = c.createLinearGradient(0, this.roadTop, 0, this.sceneH);
+      road.addColorStop(0, this.weather === 'snow' ? '#586270' : pal.roadTop);
+      road.addColorStop(1, this.weather === 'rain' ? '#181c28' : pal.roadBot);
+
+      const hud = c.createLinearGradient(0, this.sceneH, 0, H);
+      hud.addColorStop(0, '#24242f'); hud.addColorStop(1, '#0d0d14');
+
+      const mx = W * 0.82, my = this.roadTop * 0.24;
+      const moon = c.createRadialGradient(mx, my, 8, mx, my, 46);
+      moon.addColorStop(0, 'rgba(220,235,255,0.45)'); moon.addColorStop(1, 'rgba(220,235,255,0)');
+
+      const sx = W * 0.76, sy = this.roadTop * 0.52;
+      const sun = c.createRadialGradient(sx, sy, 12, sx, sy, 85);
+      sun.addColorStop(0, 'rgba(255,210,150,0.9)');
+      sun.addColorStop(0.4, 'rgba(255,110,165,0.45)');
+      sun.addColorStop(1, 'rgba(180,60,160,0)');
+
+      this.grad = { sky, ground, road, hud, moon, sun, mx, my, sx, sy };
+    }
+
+    /** Запекает статичные шкалы и подписи спидометра и тахометра 1 раз вместо 60 раз/сек */
+    buildDialCaches(dpr) {
+      if (!this.car || !this.phys || !this.tacho || !this.speedo) return;
+      const pwr = this.car.power || 100;
+      const sMax = pwr >= 1200 ? 500 : pwr >= 550 ? 400 : pwr >= 260 ? 320 : pwr >= 130 ? 260 : 200;
+      const tMax = this.phys.maxRpm;
+      const tScaleMax = Math.ceil(tMax * 1.08 / 1000) * 1000;
+      const dKey = `${this.speedo.r.toFixed(1)}x${this.tacho.r.toFixed(1)}x${dpr}x${sMax}x${tMax}x${this.phys.greenLo.toFixed(2)}x${this.phys.greenHi.toFixed(2)}`;
+      if (this.dials && this.dials.key === dKey) return;
+
+      const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
+
+      // 1) Спидометр
+      const sr = this.speedo.r, sPad = 6, sSz = Math.ceil((sr + sPad) * 2);
+      const [sCv, sc] = makeCanvas(sSz, sSz, dpr);
+      const scx = sSz * 0.5, scy = sSz * 0.5;
+      const sAng = (v) => a0 + sweep * Math.min(1.04, Math.max(0, v / sMax));
+      const sbz = sc.createLinearGradient(scx, scy - sr, scx, scy + sr);
+      sbz.addColorStop(0, '#d9dde3'); sbz.addColorStop(1, '#5d6168');
+      sc.fillStyle = sbz; sc.beginPath(); sc.arc(scx, scy, sr + 4, 0, TAU); sc.fill();
+      sc.fillStyle = '#0b0b12'; sc.beginPath(); sc.arc(scx, scy, sr, 0, TAU); sc.fill();
+      sc.lineWidth = Math.max(3, sr * 0.10); sc.lineCap = 'butt';
+      sc.beginPath(); sc.arc(scx, scy, sr * 0.85, sAng(sMax * 0.75), sAng(sMax));
+      sc.strokeStyle = '#ff6a3d'; sc.stroke();
+      const sMaj = sMax >= 400 ? 100 : sMax >= 260 ? 60 : 40, sMin = sMaj / 2;
+      sc.strokeStyle = '#e8e8ee'; sc.fillStyle = '#d4d8e6';
+      sc.textAlign = 'center'; sc.textBaseline = 'middle';
+      sc.font = `800 ${Math.max(7, Math.round(sr * 0.18))}px Arial`;
+      for (let v = 0; v <= sMax; v += sMin) {
+        const a = sAng(v), isMaj = v % sMaj === 0;
+        const r1 = sr * (isMaj ? 0.66 : 0.73), r2 = sr * 0.80;
+        sc.lineWidth = isMaj ? 2 : 1;
+        sc.beginPath();
+        sc.moveTo(scx + Math.cos(a) * r1, scy + Math.sin(a) * r1);
+        sc.lineTo(scx + Math.cos(a) * r2, scy + Math.sin(a) * r2);
+        sc.stroke();
+        if (isMaj && v < sMax) sc.fillText(String(v), scx + Math.cos(a) * sr * 0.48, scy + Math.sin(a) * sr * 0.48);
+      }
+      sc.fillStyle = '#7d7d92'; sc.font = `700 ${Math.max(7, Math.round(sr * 0.14))}px Arial`;
+      sc.fillText('КМ/Ч', scx, scy - sr * 0.20);
+
+      // 2) Тахометр (2 готовых циферблата: лаунч + гонка)
+      const tr = this.tacho.r, tPad = 8, tSz = Math.ceil((tr + tPad) * 2);
+      const tcx = tSz * 0.5, tcy = tSz * 0.5;
+      const tAng = (v) => a0 + sweep * Math.min(1.03, Math.max(0, v / tScaleMax));
+      const makeTachoFace = (isLaunch) => {
+        const [tCv, tc] = makeCanvas(tSz, tSz, dpr);
+        const tbz = tc.createLinearGradient(tcx, tcy - tr, tcx, tcy + tr);
+        tbz.addColorStop(0, '#d9dde3'); tbz.addColorStop(1, '#5d6168');
+        tc.fillStyle = tbz; tc.beginPath(); tc.arc(tcx, tcy, tr + 6, 0, TAU); tc.fill();
+        tc.fillStyle = '#0b0b12'; tc.beginPath(); tc.arc(tcx, tcy, tr, 0, TAU); tc.fill();
+        const zr = tr * 0.85;
+        tc.lineWidth = tr * 0.12; tc.lineCap = 'butt';
+        const zone = (lo, hi, col) => { tc.beginPath(); tc.arc(tcx, tcy, zr, tAng(lo), tAng(hi)); tc.strokeStyle = col; tc.stroke(); };
+        if (isLaunch) zone(PHYS.LAUNCH_LO * tMax, PHYS.LAUNCH_HI * tMax, '#20d5d2');
+        else zone(this.phys.greenLo * tMax, this.phys.greenHi * tMax, '#2ee07a');
+        zone(this.phys.greenHi * tMax, tScaleMax, '#ff3b3b');
+        const minor = tScaleMax <= 4000 ? 250 : 500, major = minor * 2;
+        tc.strokeStyle = '#e8e8ee'; tc.fillStyle = '#e8e8ee';
+        tc.textAlign = 'center'; tc.textBaseline = 'middle';
+        tc.font = `800 ${Math.round(tr * 0.14)}px Arial`;
+        for (let v = 0; v <= tScaleMax; v += minor) {
+          const a = tAng(v), isMaj = v % major === 0, r1 = tr * (isMaj ? 0.66 : 0.72), r2 = tr * 0.78;
+          tc.lineWidth = isMaj ? 2.5 : 1.2;
+          tc.beginPath(); tc.moveTo(tcx + Math.cos(a) * r1, tcy + Math.sin(a) * r1); tc.lineTo(tcx + Math.cos(a) * r2, tcy + Math.sin(a) * r2); tc.stroke();
+          if (isMaj) {
+            const lbl = v % 1000 === 0 ? String(v / 1000) : (v / 1000).toFixed(1);
+            tc.fillText(lbl, tcx + Math.cos(a) * tr * 0.52, tcy + Math.sin(a) * tr * 0.52);
+          }
+        }
+        tc.fillStyle = '#7d7d92'; tc.font = `700 ${Math.round(tr * 0.09)}px Arial`;
+        tc.fillText('x1000 об/мин', tcx, tcy - tr * 0.28);
+        return tCv;
+      };
+
+      this.dials = {
+        key: dKey,
+        speedoCv: sCv, sSz, sMax,
+        tachoLaunchCv: makeTachoFace(true),
+        tachoRaceCv: makeTachoFace(false),
+        tSz, tScaleMax,
+      };
     }
 
     /** opts: { car, oppCar, ghost:{telemetry, finish_time}, live, onLiveState, onLiveSgu, onLocalFinish, oppName, myPlate, oppPlate, env, tod, distance, weather } */
@@ -1572,6 +1706,7 @@ const RaceScene = (() => {
       this.car = opts.car; this.oppCar = opts.oppCar; this.oppName = opts.oppName || 'Соперник';
       this.myPlate = opts.myPlate || null; this.oppPlate = opts.oppPlate || null;
       this.env = opts.env || 'city'; this.tod = opts.tod || 'day';
+      preloadEnvProps(this.env);
       this.distance = [402, 800, 4000].includes(opts.distance) ? opts.distance : 402;
       this.weather = opts.weather || 'clear';
       this.isLive = Boolean(opts.live);
@@ -1694,7 +1829,7 @@ const RaceScene = (() => {
     // ---------- частицы ----------
     smoke(worldX, y, v, n, alpha = 0.5) {
       for (let i = 0; i < n; i++) {
-        if (this.parts.length > 180) this.parts.shift();
+        if (this.parts.length > 100) this.parts.shift();
         this.parts.push({ k: 's', x: worldX, y, vx: v * 0.35 + (Math.random() - 0.5) * 2, vy: -(12 + Math.random() * 28),
           r: 4 + Math.random() * 6, life: 0, max: 0.8 + Math.random() * 0.8, a: alpha });
       }
@@ -1900,12 +2035,11 @@ const RaceScene = (() => {
         c.translate((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh);
       }
 
-      // небо
+      // небо (кэшированные градиенты — 0 аллокаций на кадр)
       const pal = this.pal || TIME_PAL.day;
+      const gr = this.grad;
       const nowSec = performance.now() / 1000;
-      const g = c.createLinearGradient(0, 0, 0, this.roadTop);
-      pal.sky.forEach((col, idx) => g.addColorStop(idx / (pal.sky.length - 1), col));
-      c.fillStyle = g; c.fillRect(-5, -5, W + 10, this.roadTop + 5);
+      c.fillStyle = gr.sky; c.fillRect(-5, -5, W + 10, this.roadTop + 5);
 
       if (this.tod === 'night') {
         for (const st of this.stars) {
@@ -1913,21 +2047,11 @@ const RaceScene = (() => {
           c.fillStyle = `rgba(255,255,240,${a})`;
           c.beginPath(); c.arc(st.x * W, st.y * this.roadTop, st.r, 0, TAU); c.fill();
         }
-        // луна
-        const mx = W * 0.82, my = this.roadTop * 0.24;
-        const mg = c.createRadialGradient(mx, my, 8, mx, my, 46);
-        mg.addColorStop(0, 'rgba(220,235,255,0.45)'); mg.addColorStop(1, 'rgba(220,235,255,0)');
-        c.fillStyle = mg; c.beginPath(); c.arc(mx, my, 46, 0, TAU); c.fill();
-        c.fillStyle = '#eef4ff'; c.beginPath(); c.arc(mx, my, 16, 0, TAU); c.fill();
+        c.fillStyle = gr.moon; c.beginPath(); c.arc(gr.mx, gr.my, 46, 0, TAU); c.fill();
+        c.fillStyle = '#eef4ff'; c.beginPath(); c.arc(gr.mx, gr.my, 16, 0, TAU); c.fill();
       } else if (this.tod === 'sunset') {
-        // большое розово-оранжевое закатное солнце
-        const sx = W * 0.76, sy = this.roadTop * 0.52;
-        const sg = c.createRadialGradient(sx, sy, 12, sx, sy, 85);
-        sg.addColorStop(0, 'rgba(255,210,150,0.9)');
-        sg.addColorStop(0.4, 'rgba(255,110,165,0.45)');
-        sg.addColorStop(1, 'rgba(180,60,160,0)');
-        c.fillStyle = sg; c.beginPath(); c.arc(sx, sy, 85, 0, TAU); c.fill();
-        c.fillStyle = '#ffd59e'; c.beginPath(); c.arc(sx, sy, 28, 0, TAU); c.fill();
+        c.fillStyle = gr.sun; c.beginPath(); c.arc(gr.sx, gr.sy, 85, 0, TAU); c.fill();
+        c.fillStyle = '#ffd59e'; c.beginPath(); c.arc(gr.sx, gr.sy, 28, 0, TAU); c.fill();
       } else {
         c.fillStyle = '#fff6c9'; c.beginPath(); c.arc(W * 0.83, this.roadTop * 0.24, 20, 0, TAU); c.fill();
       }
@@ -1940,23 +2064,8 @@ const RaceScene = (() => {
         if (this.bg.far.emitters) drawSmokePlumes(c, this.bg.far, camPx * 0.16, farY0, W, this.tod, nowSec);
         drawLayer(c, this.bg.far, camPx * 0.16, farY0, W);
 
-        // 2) Полоса земли/тротуара/обочины рисуется ДО среднего и ближнего планов —
-        // дома и пропы стоят прямо на земле, без серых зазоров между 1-2 и 2-3 слоями!
-        const gg = c.createLinearGradient(0, this.roadTop - swH, 0, this.roadTop);
-        if (this.env === 'highway') {
-          if (this.tod === 'day') { gg.addColorStop(0, '#446f35'); gg.addColorStop(0.55, '#597a40'); gg.addColorStop(1, '#787866'); }
-          else if (this.tod === 'sunset') { gg.addColorStop(0, '#2a2236'); gg.addColorStop(0.6, '#392d42'); gg.addColorStop(1, '#4a384f'); }
-          else { gg.addColorStop(0, '#101d17'); gg.addColorStop(0.6, '#172420'); gg.addColorStop(1, '#222830'); }
-        } else if (this.env === 'industrial') {
-          if (this.tod === 'day') { gg.addColorStop(0, '#6e7075'); gg.addColorStop(1, '#8c8d92'); }
-          else if (this.tod === 'sunset') { gg.addColorStop(0, '#3a2b42'); gg.addColorStop(1, '#4e3a54'); }
-          else { gg.addColorStop(0, '#1a1e29'); gg.addColorStop(1, '#262b38'); }
-        } else {
-          if (this.tod === 'day') { gg.addColorStop(0, '#85827b'); gg.addColorStop(1, '#a9a49b'); }
-          else if (this.tod === 'sunset') { gg.addColorStop(0, '#3e2d48'); gg.addColorStop(1, '#523b59'); }
-          else { gg.addColorStop(0, '#1d202b'); gg.addColorStop(1, '#292d38'); }
-        }
-        c.fillStyle = gg; c.fillRect(0, this.roadTop - swH, W, swH + 1);
+        // 2) Полоса земли/тротуара/обочины рисуется ДО среднего и ближнего планов
+        c.fillStyle = gr.ground; c.fillRect(0, this.roadTop - swH, W, swH + 1);
 
         // 3) Средний план стоит на заднем краю полосы земли (roadTop - 11)
         const midY0 = this.roadTop - this.bg.mid.h - 11;
@@ -1979,11 +2088,8 @@ const RaceScene = (() => {
         c.fillStyle = (Math.round(m / 2) % 2 === 0) ? pal.line : '#23232c';
         c.fillRect(this.sx(m), this.roadTop - 4, 2 * s + 1, 5);
       }
-      // дорога (с учётом дождя / снега)
-      const rg = c.createLinearGradient(0, this.roadTop, 0, this.sceneH);
-      rg.addColorStop(0, this.weather === 'snow' ? '#586270' : pal.roadTop);
-      rg.addColorStop(1, this.weather === 'rain' ? '#181c28' : pal.roadBot);
-      c.fillStyle = rg; c.fillRect(0, this.roadTop + 1, W, this.sceneH - this.roadTop);
+      // дорога (кэшированный градиент)
+      c.fillStyle = gr.road; c.fillRect(0, this.roadTop + 1, W, this.sceneH - this.roadTop);
       if (this.weather === 'snow') {
         c.fillStyle = 'rgba(235,244,255,0.45)';
         c.fillRect(0, this.roadTop - 12, W, 10);
@@ -2222,10 +2328,11 @@ const RaceScene = (() => {
         let col;
         if (i < 3) col = (this.phase === 'countdown' && this.light >= i) ? '#ffb400' : '#4a3a10';
         else col = this.light === 3 ? '#2ee07a' : '#103a20';
-        c.save();
-        if (col === '#ffb400' || col === '#2ee07a') { c.shadowColor = col; c.shadowBlur = 18; }
+        if (col === '#ffb400' || col === '#2ee07a') {
+          c.fillStyle = col === '#ffb400' ? 'rgba(255,180,0,0.28)' : 'rgba(46,224,122,0.28)';
+          c.beginPath(); c.arc(cx, y, 18, 0, TAU); c.fill();
+        }
         c.fillStyle = col; c.beginPath(); c.arc(cx, y, 11, 0, TAU); c.fill();
-        c.restore();
       }
       c.textAlign = 'center'; c.textBaseline = 'middle';
       if (this.phase === 'countdown') {
@@ -2260,9 +2367,7 @@ const RaceScene = (() => {
 
     drawHUD(c) {
       const W = this.W, H = this.H, top = this.sceneH, p = this.phys;
-      const g = c.createLinearGradient(0, top, 0, H);
-      g.addColorStop(0, '#24242f'); g.addColorStop(1, '#0d0d14');
-      c.fillStyle = g; c.fillRect(0, top, W, H - top);
+      c.fillStyle = this.grad ? this.grad.hud : '#181822'; c.fillRect(0, top, W, H - top);
       c.fillStyle = COL.me; c.fillRect(0, top, W, 3);
 
       // shift-light
@@ -2292,98 +2397,46 @@ const RaceScene = (() => {
     }
 
     drawSpeedo(c) {
-      if (!this.speedo) return;
+      if (!this.speedo || !this.dials) return;
       const { cx, cy, r } = this.speedo;
-      const pwr = (this.car && this.car.power) || 100;
-      const scaleMax = pwr >= 1200 ? 500 : pwr >= 550 ? 400 : pwr >= 260 ? 320 : pwr >= 130 ? 260 : 200;
+      const { speedoCv, sSz, sMax } = this.dials;
       const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
-      const ang = (v) => a0 + sweep * Math.min(1.04, Math.max(0, v / scaleMax));
+      const a = a0 + sweep * Math.min(1.04, Math.max(0, (this.speedNeedle || 0) / sMax));
 
-      // металлический ободок и циферблат в стиле тахометра
-      const bz = c.createLinearGradient(cx, cy - r, cx, cy + r);
-      bz.addColorStop(0, '#d9dde3'); bz.addColorStop(1, '#5d6168');
-      c.fillStyle = bz; c.beginPath(); c.arc(cx, cy, r + 4, 0, TAU); c.fill();
-      c.fillStyle = '#0b0b12'; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
-
-      // дуга зоны высокой скорости
-      const zr = r * 0.85;
-      c.lineWidth = Math.max(3, r * 0.10); c.lineCap = 'butt';
-      c.beginPath(); c.arc(cx, cy, zr, ang(scaleMax * 0.75), ang(scaleMax));
-      c.strokeStyle = '#ff6a3d'; c.stroke();
-
-      const major = scaleMax >= 400 ? 100 : scaleMax >= 260 ? 60 : 40;
-      const minor = major / 2;
-      c.strokeStyle = '#e8e8ee'; c.fillStyle = '#d4d8e6';
-      c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.font = `800 ${Math.max(7, Math.round(r * 0.18))}px Arial`;
-      for (let v = 0; v <= scaleMax; v += minor) {
-        const a = ang(v), isMaj = v % major === 0;
-        const r1 = r * (isMaj ? 0.66 : 0.73), r2 = r * 0.80;
-        c.lineWidth = isMaj ? 2 : 1;
-        c.beginPath();
-        c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-        c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
-        c.stroke();
-        if (isMaj && v < scaleMax) {
-          c.fillText(String(v), cx + Math.cos(a) * r * 0.48, cy + Math.sin(a) * r * 0.48);
-        }
-      }
-      c.fillStyle = '#7d7d92'; c.font = `700 ${Math.max(7, Math.round(r * 0.14))}px Arial`;
-      c.fillText('КМ/Ч', cx, cy - r * 0.20);
+      // Готовый запечённый циферблат (0 fillText шкалы и 0 градиентов на кадр!)
+      c.drawImage(speedoCv, cx - sSz * 0.5, cy - sSz * 0.5, sSz, sSz);
 
       // цифровое дублирование скорости внизу шкалы
+      c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillStyle = '#ffffff';
       c.font = `900 ${Math.max(11, Math.round(r * 0.34))}px Arial`;
       c.fillText(String(Math.round(this.speedNeedle || 0)), cx, cy + r * 0.56);
 
-      // стрелка спидометра
-      const a = ang(this.speedNeedle || 0);
-      c.save();
-      c.shadowColor = '#20d5d2'; c.shadowBlur = 7;
-      c.strokeStyle = '#20d5d2'; c.lineWidth = Math.max(2, r * 0.055); c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(cx - Math.cos(a) * r * 0.12, cy - Math.sin(a) * r * 0.12);
-      c.lineTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78);
-      c.stroke();
-      c.restore();
+      // стрелка спидометра (без тормозного shadowBlur — мягкий ореол полупрозрачным штрихом!)
+      const cos = Math.cos(a), sin = Math.sin(a);
+      const x1 = cx - cos * r * 0.12, y1 = cy - sin * r * 0.12;
+      const x2 = cx + cos * r * 0.78, y2 = cy + sin * r * 0.78;
+      const nw = Math.max(2, r * 0.055);
+      c.lineCap = 'round';
+      c.strokeStyle = 'rgba(32,213,210,0.30)'; c.lineWidth = nw * 2.5;
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+      c.strokeStyle = '#20d5d2'; c.lineWidth = nw;
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
       c.fillStyle = '#2b2b33'; c.beginPath(); c.arc(cx, cy, r * 0.11, 0, TAU); c.fill();
       c.strokeStyle = '#888'; c.lineWidth = 1.5; c.stroke();
     }
 
     drawTacho(c) {
-      const { cx, cy, r } = this.tacho, p = this.phys, max = p.maxRpm;
-      const scaleMax = Math.ceil(max * 1.08 / 1000) * 1000;
+      if (!this.tacho || !this.dials) return;
+      const { cx, cy, r } = this.tacho, p = this.phys;
+      const { tachoLaunchCv, tachoRaceCv, tSz, tScaleMax } = this.dials;
       const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
-      const ang = (v) => a0 + sweep * Math.min(1.03, Math.max(0, v / scaleMax));
+      const a = a0 + sweep * Math.min(1.03, Math.max(0, this.needle / tScaleMax));
 
-      const bz = c.createLinearGradient(cx, cy - r, cx, cy + r);
-      bz.addColorStop(0, '#d9dde3'); bz.addColorStop(1, '#5d6168');
-      c.fillStyle = bz; c.beginPath(); c.arc(cx, cy, r + 6, 0, TAU); c.fill();
-      c.fillStyle = '#0b0b12'; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
+      // Готовый запечённый циферблат тахометра
+      c.drawImage(p.started ? tachoRaceCv : tachoLaunchCv, cx - tSz * 0.5, cy - tSz * 0.5, tSz, tSz);
 
-      const zr = r * 0.85;
-      c.lineWidth = r * 0.12; c.lineCap = 'butt';
-      const zone = (lo, hi, col) => { c.beginPath(); c.arc(cx, cy, zr, ang(lo), ang(hi)); c.strokeStyle = col; c.stroke(); };
-      if (!p.started) zone(PHYS.LAUNCH_LO * max, PHYS.LAUNCH_HI * max, '#20d5d2');
-      else zone(p.greenLo * max, p.greenHi * max, '#2ee07a');
-      zone(p.greenHi * max, scaleMax, '#ff3b3b');
-
-      const minor = scaleMax <= 4000 ? 250 : 500, major = minor * 2;
-      c.strokeStyle = '#e8e8ee'; c.fillStyle = '#e8e8ee';
       c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.font = `800 ${Math.round(r * 0.14)}px Arial`;
-      for (let v = 0; v <= scaleMax; v += minor) {
-        const a = ang(v), isMaj = v % major === 0, r1 = r * (isMaj ? 0.66 : 0.72), r2 = r * 0.78;
-        c.lineWidth = isMaj ? 2.5 : 1.2;
-        c.beginPath(); c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); c.stroke();
-        if (isMaj) {
-          const lbl = v % 1000 === 0 ? String(v / 1000) : (v / 1000).toFixed(1);
-          c.fillText(lbl, cx + Math.cos(a) * r * 0.52, cy + Math.sin(a) * r * 0.52);
-        }
-      }
-      c.fillStyle = '#7d7d92'; c.font = `700 ${Math.round(r * 0.09)}px Arial`;
-      c.fillText('x1000 об/мин', cx, cy - r * 0.28);
-
       const msgY = cy + r * 0.22;
       if (p.nitroActive) { c.fillStyle = '#33b5ff'; c.font = `900 ${Math.round(r * 0.14)}px Arial`; c.fillText('NITRO 🔥', cx, msgY); }
       else if (p.onLimiter) { c.fillStyle = '#ff3b3b'; c.font = `900 ${Math.round(r * 0.13)}px Arial`; c.fillText('ОТСЕЧКА', cx, msgY); }
@@ -2396,14 +2449,16 @@ const RaceScene = (() => {
       c.font = `900 ${Math.round(r * 0.4)}px Arial`;
       c.fillText(gtxt, cx, cy + r * 0.55);
 
-      // стрелка
-      const a = ang(this.needle);
-      c.save();
-      c.shadowColor = '#ff3b30'; c.shadowBlur = 8;
-      c.strokeStyle = '#ff3b30'; c.lineWidth = Math.max(2.5, r * 0.045); c.lineCap = 'round';
-      c.beginPath(); c.moveTo(cx - Math.cos(a) * r * 0.12, cy - Math.sin(a) * r * 0.12);
-      c.lineTo(cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8); c.stroke();
-      c.restore();
+      // стрелка (без shadowBlur — мягкий ореол полупрозрачным штрихом!)
+      const cos = Math.cos(a), sin = Math.sin(a);
+      const x1 = cx - cos * r * 0.12, y1 = cy - sin * r * 0.12;
+      const x2 = cx + cos * r * 0.8, y2 = cy + sin * r * 0.8;
+      const nw = Math.max(2.5, r * 0.045);
+      c.lineCap = 'round';
+      c.strokeStyle = 'rgba(255,59,48,0.30)'; c.lineWidth = nw * 2.5;
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+      c.strokeStyle = '#ff3b30'; c.lineWidth = nw;
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
       c.fillStyle = '#2b2b33'; c.beginPath(); c.arc(cx, cy, r * 0.09, 0, TAU); c.fill();
       c.strokeStyle = '#888'; c.lineWidth = 2; c.stroke();
     }
@@ -2474,7 +2529,8 @@ const RaceScene = (() => {
         c.translate(px, py);
         if (ev.dir < 0) c.scale(-1, 1);
         const shimmer = 0.7 + 0.3 * Math.sin(nowSec * 9);
-        c.shadowColor = '#ffd54a'; c.shadowBlur = 12 * shimmer;
+        c.fillStyle = `rgba(255,213,74,${0.26 * shimmer})`;
+        c.beginPath(); c.ellipse(0, 0, 32, 12, 0, 0, TAU); c.fill();
         const gg = c.createLinearGradient(0, -6, 0, 6);
         gg.addColorStop(0, '#fff4b8'); gg.addColorStop(0.45, '#f5b800'); gg.addColorStop(1, '#9c6a00');
         c.fillStyle = gg;
@@ -2582,5 +2638,6 @@ const RaceScene = (() => {
     }
   }
 
+  Scene.preload = preloadEnvProps;
   return Scene;
 })();

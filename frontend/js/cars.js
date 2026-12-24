@@ -1958,9 +1958,8 @@ const CarArt = (() => {
       ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.fillStyle = '#11131a'; ctx.fill();
       ctx.strokeStyle = '#232736'; ctx.lineWidth = rr * 0.14;
       for (let i = 0; i < 6; i++) { const a = i * TAU / 6; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * rr * 0.9, Math.sin(a) * rr * 0.9); ctx.stroke(); }
-      ctx.save(); ctx.shadowColor = '#00f0ff'; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.strokeStyle = 'rgba(0,240,255,0.28)'; ctx.lineWidth = rr * 0.34; ctx.stroke();
       ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = rr * 0.15; ctx.stroke();
-      ctx.restore();
       ctx.beginPath(); ctx.arc(0, 0, rr * 0.22, 0, TAU); ctx.fillStyle = '#ff3eb5'; ctx.fill();
     } else if (style === 'chrome_deep') {
       const g = ctx.createRadialGradient(-rr * 0.25, -rr * 0.25, rr * 0.08, 0, 0, rr);
@@ -2345,11 +2344,13 @@ const CarArt = (() => {
         ctx.translate(wcx, wcy);
         if (aw === 'rgb_rim') {
           const hue = (now * 160) % 360;
-          ctx.shadowColor = `hsl(${hue},100%,55%)`; ctx.shadowBlur = 10;
+          ctx.strokeStyle = `hsla(${hue},100%,55%,0.28)`; ctx.lineWidth = Math.max(4, wr * 0.32);
+          ctx.beginPath(); ctx.arc(0, 0, wr * 0.68, 0, TAU); ctx.stroke();
           ctx.strokeStyle = `hsl(${hue},100%,60%)`; ctx.lineWidth = Math.max(2, wr * 0.15);
           ctx.beginPath(); ctx.arc(0, 0, wr * 0.68, 0, TAU); ctx.stroke();
         } else if (aw === 'gold_spin') {
-          ctx.shadowColor = '#ffd54a'; ctx.shadowBlur = 9;
+          ctx.strokeStyle = 'rgba(255,213,74,0.28)'; ctx.lineWidth = Math.max(4, wr * 0.30);
+          ctx.beginPath(); ctx.arc(0, 0, wr * 0.64, 0, TAU); ctx.stroke();
           ctx.strokeStyle = '#ffe27a'; ctx.lineWidth = Math.max(2, wr * 0.14);
           ctx.beginPath(); ctx.arc(0, 0, wr * 0.64, 0, TAU); ctx.stroke();
           ctx.rotate(now * 6);

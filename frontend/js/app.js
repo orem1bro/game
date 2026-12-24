@@ -160,6 +160,7 @@
   const selectedCar = () => state.cars.find((c) => c.id === state.user.selected_car_id);
 
   function syncSetupUI() {
+    if (typeof RaceScene !== 'undefined' && RaceScene.preload) RaceScene.preload(state.env);
     document.querySelectorAll('#setup-mode .setup-opt').forEach((b) =>
       b.classList.toggle('active', (b.dataset.free === '1') === Boolean(state.freeRace)));
     document.querySelectorAll('#setup-dist .setup-opt').forEach((b) =>
@@ -3759,6 +3760,7 @@
       btn.onclick = () => {
         if (btn.disabled || !ACTIVE_ENVS.has(btn.dataset.env)) return;
         duelSetup.env = btn.dataset.env;
+        if (typeof RaceScene !== 'undefined' && RaceScene.preload) RaceScene.preload(duelSetup.env);
         document.querySelectorAll('#dl-setup-env .setup-opt').forEach((b) => b.classList.toggle('active', b === btn));
         TG.haptic('select');
       };
