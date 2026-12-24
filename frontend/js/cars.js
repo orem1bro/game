@@ -467,7 +467,7 @@ const CarArt = (() => {
       sprite: 'img/cars/vaz2101.webp',
       spriteBox: { x: -0.08, y: 0.24, w: 4.23 },
       spriteHue: [185, 236],
-      headlight: [4.02, 0.72], taillight: [-0.01, 0.72], roof: [1.87, 1.50], spoilerPt: [0.34, 0.96],
+      headlight: [4.02, 0.72], taillight: [-0.01, 0.72], roof: [2.25, 1.47], spoilerPt: [0.24, 0.93], roofRackAng: -4.0, spoilerAng: 7.0, roofRackPt: [3.55, 0.93], snorkelPt: [2.83, 1.38],
       body: [[0.06, 0.3], [0, 0.42], [0, 0.72], [0.05, 0.82], [0.9, 0.86], [1.3, 1.36], [2.55, 1.38], [3.05, 0.93], [3.95, 0.87], [4.07, 0.76], [4.07, 0.4], [4.0, 0.3]],
       windows: [[[1.0, 0.9], [1.36, 1.3], [1.95, 1.31], [1.95, 0.9]], [[2.03, 0.9], [2.03, 1.31], [2.5, 1.32], [2.93, 0.92]]],
       extras(H, c) {
@@ -480,7 +480,7 @@ const CarArt = (() => {
       sprite: 'img/cars/vaz2107.webp',
       spriteBox: { x: -0.05, y: 0.22, w: 4.25 },
       spriteHue: [185, 236],
-      headlight: [4.08, 0.65], taillight: [0.02, 0.73], roof: [1.90, 1.45], spoilerPt: [0.21, 0.96],
+      headlight: [4.08, 0.65], taillight: [0.02, 0.73], roof: [2.29, 1.45], spoilerPt: [0.17, 0.93], roofRackAng: -7.0, spoilerAng: 7.0, roofRackPt: [3.65, 0.90],
       body: [[0.05, 0.3], [0, 0.42], [0, 0.8], [0.9, 0.86], [1.25, 1.38], [2.55, 1.4], [3.05, 0.93], [4.0, 0.88], [4.13, 0.8], [4.13, 0.4], [4.05, 0.3]],
       windows: [[[0.98, 0.9], [1.3, 1.32], [1.95, 1.33], [1.95, 0.9]], [[2.03, 0.9], [2.03, 1.33], [2.5, 1.34], [2.93, 0.92]]],
       extras(H, c) {
@@ -494,7 +494,7 @@ const CarArt = (() => {
       sprite: 'img/cars/volga24.webp',
       spriteBox: { x: -0.08, y: 0.24, w: 4.89 },
       spriteHue: [185, 236],
-      headlight: [4.72, 0.75], taillight: [0.00, 0.83], roof: [2.21, 1.58], spoilerPt: [0.28, 1.00],
+      headlight: [4.72, 0.75], taillight: [0.00, 0.83], roof: [2.60, 1.56], spoilerPt: [0.28, 1.00], roofRackScale: 0.85, roofRackAng: -4.0, roofRackPt: [4.11, 1.06],
       body: [[0.06, 0.34], [0, 0.5], [0, 0.84], [1.05, 0.92], [1.5, 1.45], [2.95, 1.47], [3.45, 0.96], [4.62, 0.9], [4.735, 0.78], [4.735, 0.42], [4.65, 0.32]],
       windows: [[[1.15, 0.96], [1.55, 1.39], [2.2, 1.41], [2.2, 0.96]], [[2.28, 0.96], [2.28, 1.41], [2.9, 1.42], [3.33, 0.98]]],
       extras(H, c) {
@@ -509,7 +509,7 @@ const CarArt = (() => {
       sprite: 'img/cars/niva.webp',
       spriteBox: { x: -0.06, y: 0.30, w: 3.86 },
       spriteHue: [185, 236],
-      headlight: [3.64, 0.71], taillight: [0.09, 0.80], roof: [1.48, 1.65], spoilerPt: [0.46, 1.60],
+      headlight: [3.64, 0.71], taillight: [0.09, 0.80], roof: [1.76, 1.63], spoilerPt: [0.56, 1.58], roofRackScale: 0.80, roofRackAng: -6.0, spoilerAng: 4.0, roofRackPt: [3.18, 1.05],
       body: [[0.04, 0.42], [0, 0.55], [0, 1.05], [0.06, 1.58], [2.05, 1.62], [2.62, 1.06], [3.62, 1.0], [3.74, 0.86], [3.74, 0.5], [3.66, 0.42]],
       windows: [[[0.15, 1.12], [0.2, 1.52], [1.2, 1.54], [1.2, 1.12]], [[1.28, 1.12], [1.28, 1.54], [2.0, 1.55], [2.5, 1.1]]],
       extras(H, c) {
@@ -534,7 +534,7 @@ const CarArt = (() => {
       sprite: 'img/cars/vaz2104.webp',
       spriteBox: { x: -0.06, y: 0.23, w: 4.23 },
       spriteHue: [185, 236],
-      headlight: [4.07, 0.67], taillight: [0.14, 0.79], roof: [1.44, 1.54], spoilerPt: [0.48, 1.50],
+      headlight: [4.07, 0.67], taillight: [0.14, 0.79], roof: [2.34, 1.47], spoilerPt: [0.64, 1.45], roofRackScale: 0.75, roofRackAng: -8.0, roofRackPt: [3.64, 0.90],
       body: [[0.04, 0.30], [0, 0.44], [0, 1.36], [2.52, 1.40], [3.05, 0.93], [4.00, 0.88], [4.11, 0.80], [4.11, 0.40], [4.04, 0.30]],
       windows: [
         [[0.16, 0.92], [0.18, 1.31], [0.95, 1.32], [0.95, 0.92]],
@@ -551,7 +551,7 @@ const CarArt = (() => {
       sprite: 'img/cars/volga21.webp',
       spriteBox: { x: -0.08, y: 0.27, w: 4.97 },
       spriteHue: [185, 236],
-      headlight: [4.81, 0.91], taillight: [0.13, 0.92], roof: [2.26, 1.75], spoilerPt: [0.36, 1.06],
+      headlight: [4.81, 0.91], taillight: [0.13, 0.92], roof: [2.63, 1.73], spoilerPt: [0.43, 1.08], roofRackScale: 0.85, roofRackAng: -5.0, spoilerAng: 12.0, roofRackPt: [4.08, 1.15],
       body: [[0.06, 0.34], [0, 0.56], [0.06, 0.88], [1.05, 0.98], [1.55, 1.50], [2.95, 1.52], [3.48, 1.02], [4.55, 0.98], [4.81, 0.78], [4.80, 0.42], [4.68, 0.32]],
       windows: [[[1.18, 1.02], [1.60, 1.44], [2.22, 1.45], [2.22, 1.02]], [[2.30, 1.02], [2.30, 1.45], [2.90, 1.46], [3.34, 1.03]]],
       extras(H, c) {
@@ -565,7 +565,7 @@ const CarArt = (() => {
       sprite: 'img/cars/volga_wagon.webp',
       spriteBox: { x: -0.06, y: 0.24, w: 4.86 },
       spriteHue: [185, 236],
-      headlight: [4.71, 0.77], taillight: [0.02, 0.85], roof: [2.13, 1.58], spoilerPt: [0.43, 1.55],
+      headlight: [4.71, 0.77], taillight: [0.02, 0.85], roof: [2.60, 1.57], spoilerPt: [0.50, 1.56], roofRackAng: -5.0, roofRackPt: [4.15, 1.04],
       body: [[0.04, 0.34], [0, 0.50], [0.03, 1.42], [2.94, 1.47], [3.45, 0.96], [4.62, 0.90], [4.74, 0.78], [4.74, 0.42], [4.65, 0.32]],
       windows: [
         [[0.18, 0.96], [0.22, 1.36], [1.08, 1.38], [1.08, 0.96]],
@@ -582,7 +582,7 @@ const CarArt = (() => {
       sprite: 'img/cars/volga3110.webp',
       spriteBox: { x: -0.06, y: 0.20, w: 4.99 },
       spriteHue: [185, 236],
-      headlight: [4.75, 0.72], taillight: [0.09, 0.82], roof: [2.14, 1.53], spoilerPt: [0.19, 0.98],
+      headlight: [4.75, 0.72], taillight: [0.09, 0.82], roof: [2.67, 1.52], spoilerPt: [0.20, 1.04], roofRackAng: -7.0, roofRackPt: [4.21, 0.99],
       body: [[0.06, 0.32], [0, 0.50], [0.03, 0.88], [1.08, 0.95], [1.54, 1.44], [2.98, 1.46], [3.54, 0.96], [4.68, 0.86], [4.87, 0.70], [4.86, 0.38], [4.74, 0.30]],
       windows: [[[1.18, 0.98], [1.58, 1.38], [2.24, 1.40], [2.24, 0.98]], [[2.32, 0.98], [2.32, 1.40], [2.92, 1.41], [3.42, 0.98]]],
       extras(H, c) {
@@ -601,7 +601,7 @@ const CarArt = (() => {
       sprite: 'img/cars/vaz2113.webp',
       spriteBox: { x: -0.05, y: 0.21, w: 4.22 },
       spriteHue: [185, 236],
-      headlight: [4.00, 0.72], taillight: [0.06, 0.76], roof: [1.72, 1.47], spoilerPt: [0.16, 1.08],
+      headlight: [4.00, 0.72], taillight: [0.06, 0.76], roof: [2.10, 1.47], spoilerPt: [0.16, 1.08], roofRackScale: 0.85, noSpoiler: true, roofRackAng: -11.0, roofRackPt: [3.54, 0.92],
       body: [[0.06, 0.30], [0, 0.46], [0.05, 0.86], [0.58, 1.36], [2.38, 1.40], [2.98, 0.92], [3.98, 0.82], [4.12, 0.66], [4.11, 0.34], [3.98, 0.28]],
       windows: [[[0.38, 0.94], [0.66, 1.31], [1.62, 1.33], [1.62, 0.93]], [[1.70, 0.93], [1.70, 1.33], [2.34, 1.34], [2.86, 0.93]]],
       extras(H, c) {
@@ -621,7 +621,7 @@ const CarArt = (() => {
       sprite: 'img/cars/vaz2114.webp',
       spriteBox: { x: -0.05, y: 0.22, w: 4.22 },
       spriteHue: [185, 236],
-      headlight: [4.01, 0.70], taillight: [0.06, 0.76], roof: [1.59, 1.48], spoilerPt: [0.58, 1.44],
+      headlight: [4.01, 0.70], taillight: [0.06, 0.76], roof: [2.03, 1.46], spoilerPt: [0.58, 1.44], noSpoiler: true, roofRackScale: 0.85, roofRackAng: -11.0, roofRackPt: [3.54, 0.92],
       body: [[0.06, 0.30], [0, 0.46], [0.05, 0.86], [0.58, 1.36], [2.38, 1.40], [2.98, 0.92], [3.98, 0.82], [4.12, 0.66], [4.11, 0.34], [3.98, 0.28]],
       windows: [
         [[0.36, 0.94], [0.64, 1.30], [1.14, 1.31], [1.14, 0.93]],
@@ -2031,10 +2031,10 @@ const CarArt = (() => {
     lightbar_led:     { src: 'img/tuning/lightbar_led.webp',     w: 0.26, ax: 0.50, ay: 0.95, lensX: 0.92, lensY: 0.42 },
     lightbar_rack:    { src: 'img/tuning/lightbar_rack.webp',    w: 1.18, ax: 0.50, ay: 0.95, lensX: 0.96, lensY: 0.34 },
     // Шноркели (привязка к верхней головке у верха стойки лобового)
-    snorkel_classic:  { src: 'img/tuning/snorkel_classic.webp',  h: 0.80, ax: 0.28, ay: 0.14 },
-    snorkel_sloped:   { src: 'img/tuning/snorkel_sloped.webp',   h: 0.78, ax: 0.26, ay: 0.14 },
-    snorkel_cyclone:  { src: 'img/tuning/snorkel_cyclone.webp',  h: 0.84, ax: 0.38, ay: 0.18 },
-    snorkel_rally:    { src: 'img/tuning/snorkel_rally.webp',    h: 0.70, ax: 0.28, ay: 0.14 },
+    snorkel_classic:  { src: 'img/tuning/snorkel_classic.webp?v=2',  h: 0.80, ax: 0.28, ay: 0.14 },
+    snorkel_sloped:   { src: 'img/tuning/snorkel_sloped.webp?v=2',   h: 0.78, ax: 0.26, ay: 0.14 },
+    snorkel_cyclone:  { src: 'img/tuning/snorkel_cyclone.webp?v=2',  h: 0.84, ax: 0.38, ay: 0.18 },
+    snorkel_rally:    { src: 'img/tuning/snorkel_rally.webp?v=2',    h: 0.70, ax: 0.28, ay: 0.14 },
   };
   const SPOILER_MAP = {
     ducktail: 'spoiler_ducktail',
