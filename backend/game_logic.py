@@ -464,15 +464,6 @@ TUNING_CATALOG = {
                 {"id": "neon_rim", "label": "Неоновый обод", "price": 3200},
             ],
         },
-        "bodykit": {
-            "name": "Внешний обвес", "icon": "🛡️",
-            "items": [
-                {"id": "none", "label": "Сток", "price": 0},
-                {"id": "street", "label": "Сплиттер + пороги", "price": 3000},
-                {"id": "widebody", "label": "Widebody + ковш", "price": 6500},
-                {"id": "drag_pro", "label": "Drag Pro (вилли-бар + парашют)", "price": 12000},
-            ],
-        },
         "headlights": {
             "name": "Цвет фар", "icon": "💡",
             "items": [

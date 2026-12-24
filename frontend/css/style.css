@@ -360,7 +360,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 
 .modal { position: fixed; inset: 0; z-index: 60; background: #000000aa; backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center; padding: 16px; }
-.modal-card { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid #353552;
+.modal-card { width: 100%; max-width: 360px; max-height: 92dvh; overflow-y: auto; background: var(--panel); border: 1px solid #353552;
   border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; animation: pop .2s ease-out; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; }
 .modal-head h3 { font-size: 18px; }
@@ -886,6 +886,22 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .setup-opts.four .setup-opt { padding: 8px 4px; }
 .setup-opts.four .setup-opt b { font-size: 16px; }
 .setup-opts.four .setup-opt span { font-size: 10px; }
+
+/* Компактное меню настройки онлайн-дуэли 1×1, чтобы гарантированно влезало на любой экран */
+#duel-setup-modal { padding: 10px; }
+#duel-setup-modal .modal-card { max-width: 370px; padding: 12px 13px; gap: 7px; }
+#duel-setup-modal .modal-head h3 { font-size: 16px; }
+#duel-setup-modal .muted-sm { font-size: 11px; line-height: 1.25; margin: 0; }
+#duel-setup-modal .setup-group { gap: 4px; }
+#duel-setup-modal .setup-label { font-size: 10px; }
+#duel-setup-modal .setup-opts { gap: 5px; }
+#duel-setup-modal .setup-opts.maps { grid-template-columns: repeat(4, 1fr); gap: 5px; }
+#duel-setup-modal .setup-opts.maps .setup-opt:last-child:nth-child(3n+1) { grid-column: auto; flex-direction: column; gap: 1px; }
+#duel-setup-modal .setup-opt { padding: 5px 4px; border-radius: 10px; gap: 1px; }
+#duel-setup-modal .setup-opt b { font-size: 13.5px; line-height: 1.15; }
+#duel-setup-modal .setup-opt span { font-size: 9.5px; line-height: 1.1; }
+#duel-setup-modal .ad-btns-col { gap: 6px; margin-top: 2px; }
+#duel-setup-modal .ad-btns-col .btn { padding: 10px 12px; font-size: 13px; border-radius: 12px; }
 
 .duel-lobby { display: flex; flex-direction: column; height: 100%; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); gap: 8px; }
 .duel-lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
