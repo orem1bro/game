@@ -1170,21 +1170,43 @@ class OffroadGame {
       ctx.rotate(-this.theta);
       ctx.translate(localBackX, localGroundY);
       const hx = this.sp.headlight[0] * S, hy = -(this.sp.headlight[1] + suspY) * S;
+      const pitchDeg = (Number(this.sp.beamPitch) || 0) + (Number(t.hl_pitch) || 0);
+      const spreadK = Math.max(0.5, (Number(this.sp.beamSpread) || 1.0) * (Number(t.hl_spread) || 1.0));
+      const downK = this.sp.beamDown != null ? Number(this.sp.beamDown) : 0.55;
       const beamLen = (6.8 + offLights * 3.2) * S;
-      const spread = (1.1 + offLights * 0.4) * S;
+      const spread = (1.1 + offLights * 0.4) * spreadK * S;
       ctx.globalCompositeOperation = 'lighter';
-      const bg = ctx.createLinearGradient(hx, hy, hx + beamLen, hy);
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(-pitchDeg * Math.PI / 180);
+      const bg = ctx.createLinearGradient(0, 0, beamLen, 0);
       bg.addColorStop(0, `rgba(${hlRgb}, ${0.58 * offLights})`);
       bg.addColorStop(0.45, `rgba(${hlRgb}, ${0.24 * offLights})`);
       bg.addColorStop(1, `rgba(${hlRgb}, 0)`);
       ctx.fillStyle = bg;
       ctx.beginPath();
-      ctx.moveTo(hx, hy - S * 0.06);
-      ctx.lineTo(hx + beamLen, hy - spread * 0.42);
-      ctx.lineTo(hx + beamLen, hy + spread * 0.65);
-      ctx.lineTo(hx, hy + S * 0.08);
+      ctx.moveTo(0, -S * 0.06);
+      ctx.lineTo(beamLen, -spread * 0.42);
+      ctx.lineTo(beamLen, spread * 0.65);
+      ctx.lineTo(0, S * 0.08);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
+      const effDown = Math.max(0, downK * (0.55 + 0.55 * spreadK));
+      if (effDown > 0.05) {
+        const nearLen = (2.8 + spreadK * 1.7) * S;
+        const dg = ctx.createRadialGradient(hx + nearLen * 0.28, S * 0.05, S * 0.08, hx + nearLen * 0.35, S * 0.08, nearLen * 0.8);
+        dg.addColorStop(0, `rgba(${hlRgb}, ${Math.min(0.42, 0.24 * offLights * effDown)})`);
+        dg.addColorStop(1, `rgba(${hlRgb}, 0)`);
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.moveTo(hx - S * 0.06, hy + S * 0.04);
+        ctx.lineTo(hx + nearLen, hy + spread * 0.45);
+        ctx.lineTo(hx + nearLen * 0.85, S * 0.25);
+        ctx.lineTo(hx - S * 0.14, S * 0.20);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
 

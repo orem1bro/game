@@ -110,17 +110,44 @@ def patch_car_in_cars_js(code: str, payload: dict, bump_cache: bool = True) -> d
         if pat.search(blk):
             updated_fields.append(field)
             return pat.sub(rf"\g<1>{new_val}", blk, count=1)
-        # Если поля не было (например, spoilerPt у kamaz) — вставляем после roof: [...]
-        if field == "spoilerPt":
-            rm = re.search(r"(\broof:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", blk)
-            if rm:
-                updated_fields.append(field)
-                return blk[: rm.end()] + f", spoilerPt: {new_val}" + blk[rm.end() :]
+        # Если поля не было — вставляем после spoilerPt (или roof)
+        anchor = re.search(r"(\bspoilerPt:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", blk) or re.search(
+            r"(\broof:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", blk
+        )
+        if anchor:
+            updated_fields.append(field)
+            return blk[: anchor.end()] + f", {field}: {new_val}" + blk[anchor.end() :]
+        return blk
+
+    def replace_scalar(blk: str, field: str, val: float, digits: int = 2, default_val: float | None = None) -> str:
+        pat = re.compile(rf"(\b{field}:\s*)[-0-9.]+")
+        if pat.search(blk):
+            updated_fields.append(field)
+            return pat.sub(rf"\g<1>{fmt_num(val, digits)}", blk, count=1)
+        if default_val is not None and abs(float(val) - default_val) < 1e-6:
+            return blk
+        anchor = re.search(r"(\bspoilerPt:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", blk) or re.search(
+            r"(\broof:\s*\[\s*[-0-9.]+\s*,\s*[-0-9.]+\s*\])", blk
+        )
+        if anchor:
+            updated_fields.append(field)
+            return blk[: anchor.end()] + f", {field}: {fmt_num(val, digits)}" + blk[anchor.end() :]
         return blk
 
     for pair_field in ("headlight", "taillight", "roof", "spoilerPt"):
         if pair_field in payload:
             car_blk = replace_pair(car_blk, pair_field, payload[pair_field])
+
+    for opt_pair in ("snorkelPt", "bullbarPt", "hoodPt", "dragPt", "roofRackPt"):
+        if opt_pair in payload and isinstance(payload[opt_pair], list) and len(payload[opt_pair]) == 2:
+            car_blk = replace_pair(car_blk, opt_pair, payload[opt_pair])
+
+    if "beamPitch" in payload and payload["beamPitch"] is not None:
+        car_blk = replace_scalar(car_blk, "beamPitch", float(payload["beamPitch"]), 1, default_val=0.0)
+    if "beamSpread" in payload and payload["beamSpread"] is not None:
+        car_blk = replace_scalar(car_blk, "beamSpread", float(payload["beamSpread"]), 2, default_val=1.0)
+    if "beamDown" in payload and payload["beamDown"] is not None:
+        car_blk = replace_scalar(car_blk, "beamDown", float(payload["beamDown"]), 2, default_val=0.55)
 
     if "exhaustY" in payload and payload["exhaustY"] is not None:
         pat = re.compile(r"(\bexhaustY:\s*)[-0-9.]+")
@@ -301,6 +328,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
         <input type="range" id="opt-zoom" min="0.8" max="2.6" step="0.1" value="1.25" style="width:78px">
         <span id="zoom-lbl">1.25×</span>
       </div>
+      <label class="chk-row"><input type="checkbox" id="chk-future"> 📦 Будущий тюнинг (шноркель, кенгурятник, ковш, драг, багажник)</label>
       <label class="chk-row"><input type="checkbox" id="chk-wheels"> Колёса</label>
       <label class="chk-row"><input type="checkbox" id="chk-grid" checked> Сетка</label>
     </div>
@@ -328,17 +356,32 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   const originals = {};
   const dirty = new Set();
 
+  const FUTURE_KEYS = [
+    { id: 'snorkelPt',  title: 'Шноркель',              short: 'Шноркель',  color: '#d97706', def: (sp) => [round2(sp.roof[0] + 0.55), round2(sp.roof[1] - 0.12)] },
+    { id: 'bullbarPt',  title: 'Кенгурятник (перед)',   short: 'Кенгур.',   color: '#fb7185', def: (sp) => [round2(sp.length - 0.02), round2(Math.max(0.45, sp.headlight[1] - 0.10))] },
+    { id: 'hoodPt',     title: 'Ковш / нагнетатель',    short: 'Капот',     color: '#e2e8f0', def: (sp) => [round2(sp.length - 0.72), round2(sp.headlight[1] + 0.24)] },
+    { id: 'dragPt',     title: 'Вилли-бар / парашют',   short: 'Драг-хвост',color: '#f472b6', def: (sp) => [0.02, round2(Math.max(0.32, (sp.exhaustY || 0.25) + 0.12))] },
+    { id: 'roofRackPt', title: 'Багажник / люстра',     short: 'Багажник',  color: '#22d3ee', def: (sp) => [round2(sp.roof[0] - 0.25), round2(sp.roof[1] + 0.02)] },
+  ];
+
   function cloneSpecData(sp) {
-    return {
+    const out = {
       headlight: sp.headlight ? [...sp.headlight] : [sp.length - 0.1, 0.75],
       taillight: sp.taillight ? [...sp.taillight] : [0.05, 0.75],
       roof: sp.roof ? [...sp.roof] : [sp.length * 0.45, 1.5],
       spoilerPt: sp.spoilerPt ? [...sp.spoilerPt] : [0.22, 0.95],
+      beamPitch: sp.beamPitch != null ? Number(sp.beamPitch) : 0,
+      beamSpread: sp.beamSpread != null ? Number(sp.beamSpread) : 1.0,
+      beamDown: sp.beamDown != null ? Number(sp.beamDown) : 0.55,
       exhaustY: sp.exhaustY != null ? Number(sp.exhaustY) : 0.25,
       wheelR: Number(sp.wheelR),
       wheels: [...sp.wheels],
       spriteBox: sp.spriteBox ? { ...sp.spriteBox } : null,
     };
+    FUTURE_KEYS.forEach((fk) => {
+      if (Array.isArray(sp[fk.id]) && sp[fk.id].length === 2) out[fk.id] = [...sp[fk.id]];
+    });
+    return out;
   }
   CODES.forEach((c) => { originals[c] = cloneSpecData(CarArt.SPECS[c]); });
 
@@ -422,9 +465,48 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     };
 
     makePairCard('headlight', 'Фара / пучок света', '#ffd54a', sp.headlight, (ax, v) => { sp.headlight[ax] = v; });
+
+    // Настройки самого пучка света (наклон вверх/вниз, ширина, нижняя засветка)
+    const bmCard = document.createElement('div');
+    bmCard.className = 'card';
+    const bp = sp.beamPitch != null ? Number(sp.beamPitch) : 0;
+    const bs = sp.beamSpread != null ? Number(sp.beamSpread) : 1.0;
+    const bd = sp.beamDown != null ? Number(sp.beamDown) : 0.55;
+    bmCard.innerHTML = `
+      <div class="card-head"><span><i class="swatch" style="background:#fde047"></i>Пучок света (база авто)</span></div>
+      <label class="field"><span>Наклон вверх/вниз: <b id="lbl-bp">${bp > 0 ? '+' : ''}${bp.toFixed(0)}°</b></span>
+        <input type="range" id="rng-bp" min="-25" max="25" step="1" value="${bp}">
+      </label>
+      <label class="field"><span>Ширина пучка: <b id="lbl-bs">×${bs.toFixed(2)}</b></span>
+        <input type="range" id="rng-bs" min="0.5" max="2.4" step="0.05" value="${bs}">
+      </label>
+      <label class="field"><span>Нижняя засветка дороги: <b id="lbl-bd">${Math.round(bd * 100)}%</b></span>
+        <input type="range" id="rng-bd" min="0" max="1.5" step="0.05" value="${bd}">
+      </label>`;
+    bmCard.querySelector('#rng-bp').oninput = (e) => {
+      const v = parseFloat(e.target.value);
+      sp.beamPitch = v; bmCard.querySelector('#lbl-bp').textContent = `${v > 0 ? '+' : ''}${v.toFixed(0)}°`; markDirty();
+    };
+    bmCard.querySelector('#rng-bs').oninput = (e) => {
+      const v = round2(parseFloat(e.target.value));
+      sp.beamSpread = v; bmCard.querySelector('#lbl-bs').textContent = `×${v.toFixed(2)}`; markDirty();
+    };
+    bmCard.querySelector('#rng-bd').oninput = (e) => {
+      const v = round2(parseFloat(e.target.value));
+      sp.beamDown = v; bmCard.querySelector('#lbl-bd').textContent = `${Math.round(v * 100)}%`; markDirty();
+    };
+    box.appendChild(bmCard);
+
     makePairCard('taillight', 'Задний фонарь', '#ff4757', sp.taillight, (ax, v) => { sp.taillight[ax] = v; });
     makePairCard('roof', 'Мигалка (крыша)', '#38bdf8', sp.roof, (ax, v) => { sp.roof[ax] = v; });
     makePairCard('spoilerPt', 'Спойлер (багажник)', '#2ee07a', sp.spoilerPt, (ax, v) => { sp.spoilerPt[ax] = v; });
+
+    if ($('chk-future').checked) {
+      FUTURE_KEYS.forEach((fk) => {
+        if (!Array.isArray(sp[fk.id]) || sp[fk.id].length !== 2) sp[fk.id] = fk.def(sp);
+        makePairCard(fk.id, fk.title, fk.color, sp[fk.id], (ax, v) => { sp[fk.id][ax] = v; });
+      });
+    }
 
     // Выхлоп
     const exCard = document.createElement('div');
@@ -514,6 +596,12 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       { id: 'spoilerPt', color: '#2ee07a', label: 'Спойлер', ...toPt(bodyToScreen(sp.spoilerPt[0], sp.spoilerPt[1])) },
       { id: 'exhaust',   color: '#c084fc', label: 'Выхлоп', ...toPt(bodyToScreen(exX, sp.exhaustY || 0.25)) },
     ];
+    if ($('chk-future').checked) {
+      FUTURE_KEYS.forEach((fk) => {
+        if (!Array.isArray(sp[fk.id]) || sp[fk.id].length !== 2) sp[fk.id] = fk.def(sp);
+        list.push({ id: fk.id, color: fk.color, label: fk.short, ...toPt(bodyToScreen(sp[fk.id][0], sp[fk.id][1])) });
+      });
+    }
     if ($('chk-wheels').checked) {
       sp.wheels.forEach((wx, idx) => {
         list.push({ id: `wheel_${idx}`, color: '#fb923c', label: `W${idx + 1}`, ...toPt(wheelToScreen(wx, sp.wheelR)) });
@@ -556,6 +644,67 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       ctx.closePath();
       ctx.fillStyle = '#1e222e'; ctx.fill();
       ctx.strokeStyle = '#2ee07a'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawFuturePreviews(ctx, sp, s, suspY) {
+    if (!$('chk-future').checked) return;
+    const toP = (mx, my) => [lastView.x + mx * s, lastView.groundY - (my + suspY) * s];
+    ctx.save();
+    // 1) Шноркель (труба вдоль стойки + голова-циклон)
+    if (sp.snorkelPt) {
+      const [sx, sy] = sp.snorkelPt;
+      const [x1, y1] = toP(sx + 0.32, sy - 0.55);
+      const [x2, y2] = toP(sx + 0.12, sy - 0.48);
+      const [x3, y3] = toP(sx, sy);
+      ctx.strokeStyle = '#1e222d'; ctx.lineWidth = Math.max(4, s * 0.085); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.stroke();
+      ctx.fillStyle = '#d97706'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5;
+      ctx.fillRect(x3 - 0.09 * s, y3 - 0.11 * s, 0.18 * s, 0.12 * s);
+      ctx.strokeRect(x3 - 0.09 * s, y3 - 0.11 * s, 0.18 * s, 0.12 * s);
+    }
+    // 2) Кенгурятник (силовая дуга спереди)
+    if (sp.bullbarPt) {
+      const [bx, by] = sp.bullbarPt;
+      const [p1x, p1y] = toP(bx - 0.08, by - 0.22);
+      const [p2x, p2y] = toP(bx + 0.18, by - 0.16);
+      const [p3x, p3y] = toP(bx + 0.20, by + 0.24);
+      const [p4x, p4y] = toP(bx - 0.04, by + 0.26);
+      ctx.strokeStyle = '#252a36'; ctx.lineWidth = Math.max(4, s * 0.08);
+      ctx.beginPath(); ctx.moveTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.lineTo(p3x, p3y); ctx.lineTo(p4x, p4y); ctx.stroke();
+      ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    // 3) Ковш на капоте
+    if (sp.hoodPt) {
+      const [hx, hy] = sp.hoodPt;
+      const [x0, y0] = toP(hx, hy);
+      ctx.fillStyle = 'rgba(28,32,44,0.92)'; ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 0.28 * s, y0); ctx.lineTo(x0 + 0.22 * s, y0);
+      ctx.lineTo(x0 + 0.18 * s, y0 - 0.13 * s); ctx.lineTo(x0 - 0.20 * s, y0 - 0.11 * s);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    // 4) Драг-хвост (вилли-бар + контейнер парашюта)
+    if (sp.dragPt) {
+      const [dx, dy] = sp.dragPt;
+      const [x0, y0] = toP(dx, dy);
+      const [x1, y1] = toP(dx - 0.92, Math.max(0.08, dy - 0.20));
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = Math.max(2.5, s * 0.045);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.moveTo(x0, y0 - 0.18 * s); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(x1, y1, 0.07 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#242733'; ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 1.5;
+      ctx.fillRect(x0 - 0.24 * s, y0 - 0.26 * s, 0.22 * s, 0.24 * s);
+      ctx.strokeRect(x0 - 0.24 * s, y0 - 0.26 * s, 0.22 * s, 0.24 * s);
+    }
+    // 5) Экспедиционный багажник / люстра
+    if (sp.roofRackPt) {
+      const [rx, ry] = sp.roofRackPt;
+      const [x0, y0] = toP(rx, ry);
+      ctx.fillStyle = 'rgba(20,24,34,0.85)'; ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 1.8;
+      ctx.fillRect(x0 - 0.55 * s, y0 - 0.12 * s, 1.10 * s, 0.10 * s);
+      ctx.strokeRect(x0 - 0.55 * s, y0 - 0.12 * s, 1.10 * s, 0.10 * s);
+      ctx.fillStyle = '#fff5b8'; ctx.beginPath(); ctx.arc(x0 + 0.56 * s, y0 - 0.07 * s, 0.05 * s, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -613,6 +762,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     // Реальный рендер машины из cars.js!
     CarArt.draw(ctx, curCode, x, groundY, s, { tuning: t, lights, time: now });
     drawSpoilerPreview(ctx, sp, s, suspY);
+    drawFuturePreviews(ctx, sp, s, suspY);
 
     // Рисуем интерактивные ручки
     const handles = getActiveHandles();
@@ -746,9 +896,16 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     sp.taillight = [...orig.taillight];
     sp.roof = [...orig.roof];
     sp.spoilerPt = [...orig.spoilerPt];
+    sp.beamPitch = orig.beamPitch;
+    sp.beamSpread = orig.beamSpread;
+    sp.beamDown = orig.beamDown;
     sp.exhaustY = orig.exhaustY;
     sp.wheelR = orig.wheelR;
     sp.wheels = [...orig.wheels];
+    FUTURE_KEYS.forEach((fk) => {
+      if (orig[fk.id]) sp[fk.id] = [...orig[fk.id]];
+      else delete sp[fk.id];
+    });
     if (orig.spriteBox && sp.spriteBox) Object.assign(sp.spriteBox, orig.spriteBox);
     dirty.delete(curCode);
     renderCarList();
@@ -758,6 +915,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   $('btn-prev').onclick = () => selectCar(CODES[(CODES.indexOf(curCode) - 1 + CODES.length) % CODES.length]);
   $('btn-next').onclick = () => selectCar(CODES[(CODES.indexOf(curCode) + 1) % CODES.length]);
   $('search').oninput = renderCarList;
+  $('chk-future').onchange = renderInspector;
   $('opt-zoom').oninput = (e) => { $('zoom-lbl').textContent = `${Number(e.target.value).toFixed(2)}×`; };
 
   selectCar(curCode);

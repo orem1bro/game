@@ -34,7 +34,7 @@
     freeRace: localStorage.getItem('drag_free') === '1',
     env: ACTIVE_ENVS.has(savedEnv) ? savedEnv : 'city',
     distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
-    previewColor: null,
+    previewColor: null, previewHlPitch: null, previewHlSpread: null,
   };
   let race = null;
   let chase = null;
@@ -465,8 +465,12 @@
   function drawGarage() { drawStageCanvas($('garage-canvas'), curCar(), true); }
   function drawTunePreview() {
     const car = curCar();
-    if (car && state.previewColor) {
-      drawStageCanvas($('tune-canvas'), { ...car, tuning: { ...(car.tuning || {}), color: state.previewColor } }, false);
+    if (car && (state.previewColor || state.previewHlPitch != null || state.previewHlSpread != null)) {
+      const nt = { ...(car.tuning || {}) };
+      if (state.previewColor) nt.color = state.previewColor;
+      if (state.previewHlPitch != null) nt.hl_pitch = state.previewHlPitch;
+      if (state.previewHlSpread != null) nt.hl_spread = state.previewHlSpread;
+      drawStageCanvas($('tune-canvas'), { ...car, tuning: nt }, false);
     } else {
       drawStageCanvas($('tune-canvas'), car, false);
     }
@@ -663,6 +667,53 @@
       w2.append(vr2, s2, sc2, eff2);
       c2.append(h2, w2);
       list.append(c2);
+
+      // Карточка 3: Регулировка фар (наклон вверх/вниз + ширина и нижняя подсветка)
+      const hlPitch = t.hl_pitch != null ? Number(t.hl_pitch) : 0;
+      const hlSpread = t.hl_spread != null ? Number(t.hl_spread) : 1.0;
+      const cHl = document.createElement('div'); cHl.className = 'tune-card';
+      const hHl = document.createElement('div'); hHl.className = 'tune-head';
+      const tHl = document.createElement('div');
+      tHl.innerHTML = `<div class="tune-title">💡 Регулировка света фар</div><div class="tune-sub">Бесплатная настройка · угол вверх/вниз и ширина пучка</div>`;
+      const rHl = document.createElement('button'); rHl.className = 'slider-reset'; rHl.textContent = 'Сток';
+      rHl.onclick = async () => {
+        state.previewHlPitch = null; state.previewHlSpread = null;
+        await doTune(car.id, 'hl_pitch', '0', 0);
+        await doTune(car.id, 'hl_spread', '1.0', 0);
+      };
+      hHl.append(tHl, rHl);
+
+      const wHl1 = document.createElement('div'); wHl1.className = 'slider-wrap';
+      const vrHl1 = document.createElement('div'); vrHl1.className = 'slider-val-row';
+      const updPitchUI = (v) => {
+        const dir = v > 0.4 ? 'вверх' : (v < -0.4 ? 'вниз на дорогу' : 'ровно');
+        vrHl1.innerHTML = `<span>Наклон пучка</span><b>${v > 0 ? '+' : ''}${v.toFixed(0)}° (${dir})</b>`;
+      };
+      updPitchUI(hlPitch);
+      const sHl1 = document.createElement('input');
+      sHl1.type = 'range'; sHl1.className = 'slider-input'; sHl1.min = '-18'; sHl1.max = '18'; sHl1.step = '1'; sHl1.value = String(hlPitch);
+      sHl1.oninput = () => { const v = Number(sHl1.value); state.previewHlPitch = v; updPitchUI(v); drawTunePreview(); };
+      sHl1.onchange = () => { state.previewHlPitch = null; doTune(car.id, 'hl_pitch', sHl1.value, 0); };
+      const scHl1 = document.createElement('div'); scHl1.className = 'slider-scale';
+      scHl1.innerHTML = '<span>−18° (вниз)</span><span>0°</span><span>+18° (вверх)</span>';
+      wHl1.append(vrHl1, sHl1, scHl1);
+
+      const wHl2 = document.createElement('div'); wHl2.className = 'slider-wrap'; wHl2.style.marginTop = '8px';
+      const vrHl2 = document.createElement('div'); vrHl2.className = 'slider-val-row';
+      const updSpreadUI = (v) => {
+        vrHl2.innerHTML = `<span>Ширина и засветка внизу</span><b>×${v.toFixed(2)}</b>`;
+      };
+      updSpreadUI(hlSpread);
+      const sHl2 = document.createElement('input');
+      sHl2.type = 'range'; sHl2.className = 'slider-input'; sHl2.min = '0.6'; sHl2.max = '2.2'; sHl2.step = '0.05'; sHl2.value = String(hlSpread);
+      sHl2.oninput = () => { const v = Number(sHl2.value); state.previewHlSpread = v; updSpreadUI(v); drawTunePreview(); };
+      sHl2.onchange = () => { state.previewHlSpread = null; doTune(car.id, 'hl_spread', sHl2.value, 0); };
+      const scHl2 = document.createElement('div'); scHl2.className = 'slider-scale';
+      scHl2.innerHTML = '<span>×0.6 (узкий)</span><span>×1.0 (сток)</span><span>×2.2 (широкий)</span>';
+      wHl2.append(vrHl2, sHl2, scHl2);
+
+      cHl.append(hHl, wHl1, wHl2);
+      list.append(cHl);
 
       // Карточка 3: Свап двигателя между купленными машинами
       const c3 = document.createElement('div'); c3.className = 'tune-card';

@@ -795,6 +795,18 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         except (TypeError, ValueError):
             raise HTTPException(400, "Некорректное передаточное число")
         t["final_mult"] = v
+    elif part == "hl_pitch":
+        try:
+            v = round(max(-18.0, min(18.0, float(body.value))), 1)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректный наклон фар")
+        t["hl_pitch"] = v
+    elif part == "hl_spread":
+        try:
+            v = round(max(0.6, min(2.2, float(body.value))), 2)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректная ширина пучка фар")
+        t["hl_spread"] = v
     else:
         raise HTTPException(400, "Неизвестный узел тюнинга")
 
