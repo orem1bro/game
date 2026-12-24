@@ -21,7 +21,7 @@ from .game_logic import (ACHIEVEMENTS, ACHIEVEMENTS_BY_ID, ADMIN_ONLY_CAR_CODES,
                          REPAIR_CRYSTALS, STAGE_CONFLICTS, STAR_PACKS, TRACKS, TUNING_CATALOG,
                          XP_BOOSTER_STARS, PLATE_STORAGE_UPGRADES,
                          adaptive_bot_run, apply_tuning, best_time, boss_run, build_wheel_segments,
-                         car_repair_cost, chase_payout, chase_stars_for_distance,
+                         car_coin_bonus, car_repair_cost, chase_payout, chase_stars_for_distance,
                          distance_trophy_mult, elo_delta,
                          generate_daily_quests, is_valid_hex_color, league_for_rating,
                          level_multiplier, level_progress, match_trophy_stakes, max_level_xp,
@@ -1987,7 +1987,16 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
 @router.post("/offroad/finish")
 async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current_user),
                          s: AsyncSession = Depends(get_session)):
-    sess = await s.get(OffroadSession, body.session_id)
+    # 1 объединённый запрос вместо 4 последовательных (OffroadSession + Car + UserCar)
+    row = (await s.execute(
+        select(OffroadSession, Car, UserCar)
+        .outerjoin(Car, Car.id == OffroadSession.car_id)
+        .outerjoin(UserCar, (UserCar.user_id == OffroadSession.user_id) & (UserCar.car_id == OffroadSession.car_id))
+        .where(OffroadSession.id == body.session_id)
+    )).first()
+    sess = row[0] if row else None
+    car = row[1] if row else None
+    uc_me = row[2] if row else None
     if not sess or sess.user_id != user.telegram_id:
         raise HTTPException(404, "Сессия бездорожья не найдена")
     if sess.finished:
@@ -1998,8 +2007,9 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
     # Античит: по кочкам реальная средняя скорость ограничена
     dist = min(int(body.distance), int(elapsed * 42 + 45))
 
-    car = await s.get(Car, sess.car_id)
-    cd = await apply_tuning_db(s, car, sess.tuning) if car else {}
+    c_bonus = car_coin_bonus(
+        car.price, car.min_rating or 0, car.code or "", car.price_crystals or 0
+    ) if car else 0.0
     old_lvl = level_progress(user.xp or 0, MAX_LEVEL)[0]
     with_reward = bool(getattr(sess, "with_reward", True))
 
@@ -2011,7 +2021,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
             flips=body.flips,
             car_class=car.car_class if car else "D",
             level=old_lvl,
-            coin_bonus=cd.get("coin_bonus", 0.0),
+            coin_bonus=c_bonus,
         )
         if rew["total"] > 0 and _rub_x2_remaining_sec(user) > 0:
             for rk in ("total", "dist_rub", "cp_rub", "coins_rub", "flips_rub"):
@@ -2021,7 +2031,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
             rew["xp"] *= 2
         user.balance += rew["total"]
         user.xp = (user.xp or 0) + rew["xp"]
-        new_lvl = level_progress(user.xp, MAX_LEVEL)[0]
+        new_lvl, xp_in, xp_need = level_progress(user.xp, MAX_LEVEL)
         user.level = new_lvl
     else:
         rew = {
@@ -2029,7 +2039,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
             "flips": min(max(0, int(body.flips)), max(1, dist // 55)),
             "checkpoints": dist // 250, "xp": 0,
         }
-        new_lvl = old_lvl
+        new_lvl, xp_in, xp_need = level_progress(user.xp or 0, MAX_LEVEL)
 
     prev_best = user.best_offroad_m or 0
     is_record = dist > prev_best and dist >= 20
@@ -2037,6 +2047,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         user.best_offroad_m = dist
 
     new_achievements = []
+    t_cur = normalize_tuning(uc_me.tuning if uc_me else None)
     if with_reward:
         ach_hits = []
         if dist >= 500:
@@ -2048,10 +2059,14 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         if ach_hits:
             ach_state, new_achievements = unlock_achievements(user.achievements, ach_hits)
             user.achievements = ach_state
-        car_wear, car_broken = await _add_car_wear(s, user.telegram_id, sess.car_id)
+        if uc_me:
+            car_wear = min(MAX_CAR_WEAR, int(t_cur.get("wear", 0)) + 1)
+            t_cur["wear"] = car_wear
+            uc_me.tuning = dict(t_cur)
+        else:
+            car_wear = 0
+        car_broken = car_wear >= MAX_CAR_WEAR
     else:
-        uc_me = await s.scalar(select(UserCar).where(UserCar.user_id == user.telegram_id, UserCar.car_id == sess.car_id))
-        t_cur = normalize_tuning(uc_me.tuning if uc_me else None)
         car_wear = int(t_cur.get("wear", 0))
         car_broken = car_wear >= MAX_CAR_WEAR
 
@@ -2059,7 +2074,28 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
     sess.distance = dist
     sess.payout = rew["total"]
     sess.reason = (body.reason or "fuel")[:32]
+    energy_cur, energy_next = _sync_user_energy(user)
+    ach_norm = normalize_ach(user.achievements)
+    ready_a = sum(1 for aid in ach_norm["unlocked"] if aid not in ach_norm["claimed"])
+    rub_x2_sec = _rub_x2_remaining_sec(user)
     await s.commit()
+
+    # Лёгкий патч пользователя без 3 лишних SQL-запросов после commit (квесты/цена номера не меняются!)
+    user_patch = {
+        "balance": user.balance,
+        "xp": user.xp or 0,
+        "level": new_lvl,
+        "xp_in_level": xp_in,
+        "xp_to_next": xp_need,
+        "level_mult": level_multiplier(new_lvl),
+        "best_offroad_m": user.best_offroad_m or 0,
+        "energy": energy_cur,
+        "max_energy": MAX_ENERGY,
+        "energy_next_sec": energy_next,
+        "offroad_energy_cost": OFFROAD_ENERGY_COST,
+        "achievements_ready": ready_a,
+        "rub_x2_sec": rub_x2_sec,
+    }
     return {
         "distance": dist,
         "payout": rew["total"],
@@ -2074,7 +2110,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         "car_broken": car_broken,
         "rub_x2_active": rub_x2_active,
         "new_achievements": new_achievements,
-        "user": await user_payload(s, user),
+        "user_patch": user_patch,
     }
 
 
