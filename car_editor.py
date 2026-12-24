@@ -328,8 +328,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
         <input type="range" id="opt-zoom" min="0.8" max="2.6" step="0.1" value="1.25" style="width:78px">
         <span id="zoom-lbl">1.25×</span>
       </div>
-      <label class="chk-row"><input type="checkbox" id="chk-future"> 📦 Будущий тюнинг (шноркель, кенгурятник, ковш, драг, багажник)</label>
-      <label class="chk-row"><input type="checkbox" id="chk-wheels"> Колёса</label>
+      <label class="chk-row" title="Шноркель, кенгурятник, ковш на капот, вилли-бар/парашют, багажник/люстра"><input type="checkbox" id="chk-future"> 📦 Будущий тюнинг</label>
+      <label class="chk-row"><input type="checkbox" id="chk-wheels" checked> Колёса</label>
       <label class="chk-row"><input type="checkbox" id="chk-grid" checked> Сетка</label>
     </div>
 
@@ -915,7 +915,26 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   $('btn-prev').onclick = () => selectCar(CODES[(CODES.indexOf(curCode) - 1 + CODES.length) % CODES.length]);
   $('btn-next').onclick = () => selectCar(CODES[(CODES.indexOf(curCode) + 1) % CODES.length]);
   $('search').oninput = renderCarList;
-  $('chk-future').onchange = renderInspector;
+  const savePrefs = () => {
+    try {
+      localStorage.setItem('car_editor_prefs', JSON.stringify({
+        wheels: $('chk-wheels').checked,
+        future: $('chk-future').checked,
+        grid: $('chk-grid').checked,
+      }));
+    } catch (_) {}
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem('car_editor_prefs') || 'null');
+    if (saved) {
+      if (typeof saved.wheels === 'boolean') $('chk-wheels').checked = saved.wheels;
+      if (typeof saved.future === 'boolean') $('chk-future').checked = saved.future;
+      if (typeof saved.grid === 'boolean') $('chk-grid').checked = saved.grid;
+    }
+  } catch (_) {}
+  $('chk-future').onchange = () => { savePrefs(); renderInspector(); };
+  $('chk-wheels').onchange = savePrefs;
+  $('chk-grid').onchange = savePrefs;
   $('opt-zoom').oninput = (e) => { $('zoom-lbl').textContent = `${Number(e.target.value).toFixed(2)}×`; };
 
   selectCar(curCode);
