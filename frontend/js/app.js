@@ -385,6 +385,9 @@
     else if (state.screen === 'showroom') drawShowroom();
   };
   garageBg.src = 'img/garage_bg.webp';
+  window.addEventListener('tune-stage-loaded', () => {
+    if (state.screen === 'tuning') drawTunePreview();
+  });
 
   function drawStageCanvas(cv, car, showLock, forceWhite = false) {
     if (!cv || !cv.offsetParent) return;
@@ -465,14 +468,24 @@
   function drawGarage() { drawStageCanvas($('garage-canvas'), curCar(), true); }
   function drawTunePreview() {
     const car = curCar();
-    if (car && (state.previewColor || state.previewHlPitch != null || state.previewHlSpread != null)) {
-      const nt = { ...(car.tuning || {}) };
-      if (state.previewColor) nt.color = state.previewColor;
-      if (state.previewHlPitch != null) nt.hl_pitch = state.previewHlPitch;
-      if (state.previewHlSpread != null) nt.hl_spread = state.previewHlSpread;
-      drawStageCanvas($('tune-canvas'), { ...car, tuning: nt }, false);
+    const cv = $('tune-canvas');
+    if (!cv || !cv.offsetParent || !car) return;
+    const nt = (state.previewColor || state.previewHlPitch != null || state.previewHlSpread != null)
+      ? {
+          ...(car.tuning || {}),
+          ...(state.previewColor ? { color: state.previewColor } : {}),
+          ...(state.previewHlPitch != null ? { hl_pitch: state.previewHlPitch } : {}),
+          ...(state.previewHlSpread != null ? { hl_spread: state.previewHlSpread } : {}),
+        }
+      : (car.tuning || {});
+    if (typeof TuneStage !== 'undefined') {
+      const { ctx, w, h } = fitCanvas(cv);
+      ctx.save();
+      if (!car.owned) ctx.filter = 'brightness(0.55) saturate(0.6)';
+      TuneStage.draw(ctx, w, h, car.code, { tuning: nt, lights: 0.48, time: performance.now() / 1000 });
+      ctx.restore();
     } else {
-      drawStageCanvas($('tune-canvas'), car, false);
+      drawStageCanvas(cv, { ...car, tuning: nt }, false);
     }
   }
   function drawShowroom() { drawStageCanvas($('showroom-canvas'), curShowroomCar(), true, true); }

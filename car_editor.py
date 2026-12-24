@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parent
 FRONTEND_DIR = ROOT / "frontend"
 CARS_JS = FRONTEND_DIR / "js" / "cars.js"
+TUNE_STAGE_JS = FRONTEND_DIR / "js" / "tune_stage.js"
 INDEX_HTML = FRONTEND_DIR / "index.html"
 PORT = int(os.environ.get("CAR_EDITOR_PORT", "8089"))
 
@@ -138,7 +139,7 @@ def patch_car_in_cars_js(code: str, payload: dict, bump_cache: bool = True) -> d
         if pair_field in payload:
             car_blk = replace_pair(car_blk, pair_field, payload[pair_field])
 
-    for opt_pair in ("snorkelPt", "bullbarPt", "hoodPt", "dragPt", "roofRackPt"):
+    for opt_pair in ("bullbarPt", "hoodPt", "dragPt", "roofRackPt"):
         if opt_pair in payload and isinstance(payload[opt_pair], list) and len(payload[opt_pair]) == 2:
             car_blk = replace_pair(car_blk, opt_pair, payload[opt_pair])
 
@@ -149,12 +150,15 @@ def patch_car_in_cars_js(code: str, payload: dict, bump_cache: bool = True) -> d
     if "beamDown" in payload and payload["beamDown"] is not None:
         car_blk = replace_scalar(car_blk, "beamDown", float(payload["beamDown"]), 2, default_val=0.55)
 
-    for ang_field in ("spoilerAng", "roofAng", "roofRackAng", "snorkelAng"):
+    for ang_field in ("spoilerAng", "roofAng", "roofRackAng"):
         if ang_field in payload and payload[ang_field] is not None:
             car_blk = replace_scalar(car_blk, ang_field, float(payload[ang_field]), 1, default_val=0.0)
-    for sc_field in ("spoilerScale", "roofScale", "roofRackScale", "snorkelScale"):
+    for sc_field in ("spoilerScale", "roofScale", "roofRackScale"):
         if sc_field in payload and payload[sc_field] is not None:
             car_blk = replace_scalar(car_blk, sc_field, float(payload[sc_field]), 2, default_val=1.0)
+    for lift_field in ("liftOffX", "liftOffY"):
+        if lift_field in payload and payload[lift_field] is not None:
+            car_blk = replace_scalar(car_blk, lift_field, float(payload[lift_field]), 2, default_val=0.0)
 
     if "noSpoiler" in payload and payload["noSpoiler"] is not None:
         val_b = "true" if bool(payload["noSpoiler"]) else "false"
@@ -223,6 +227,35 @@ def patch_car_in_cars_js(code: str, payload: dict, bump_cache: bool = True) -> d
     return {"ok": True, "code": code, "updated": updated_fields, "cars_js_v": new_ver}
 
 
+def save_tune_stage_cfg(cfg: dict, bump_cache: bool = True) -> dict:
+    if not TUNE_STAGE_JS.exists():
+        raise FileNotFoundError(f"Файл не найден: {TUNE_STAGE_JS}")
+    keys = ("bgScale", "bgX", "bgY", "liftY", "carX", "carScale", "postAlpha", "armsAlpha", "shadowY", "shadowAlpha")
+    parts = [f"{k}: {fmt_num(float(cfg[k]), 2)}" for k in keys if k in cfg]
+    if not parts:
+        raise ValueError("Пустой конфиг подъёмника")
+    new_line = "  const CFG = { " + ", ".join(parts) + " };"
+    src = TUNE_STAGE_JS.read_text(encoding="utf-8")
+    pat = re.compile(r"^  const CFG = \{[^\n]*\};", re.M)
+    if not pat.search(src):
+        raise RuntimeError("Не найдена строка 'const CFG = {...};' в tune_stage.js")
+    new_src = pat.sub(new_line, src, count=1)
+    ok, diag = check_js_brackets(new_src)
+    if not ok:
+        raise RuntimeError(f"Отмена сохранения — нарушен баланс скобок JS ({diag})")
+    TUNE_STAGE_JS.write_text(new_src, encoding="utf-8", newline="\n")
+
+    new_ver = None
+    if bump_cache and INDEX_HTML.exists():
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        vm = re.search(r"(js/tune_stage\.js\?v=)(\d+)", html)
+        if vm:
+            new_ver = int(vm.group(2)) + 1
+            html = html[: vm.start(2)] + str(new_ver) + html[vm.end(2) :]
+            INDEX_HTML.write_text(html, encoding="utf-8", newline="\n")
+    return {"ok": True, "tune_stage_v": new_ver}
+
+
 EDITOR_HTML = r"""<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -283,12 +316,18 @@ EDITOR_HTML = r"""<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>🛠️ Редактор точек машин <span id="cur-car-badge" style="color:#ff9468;font-weight:700"></span></h1>
+  <div style="display:flex;align-items:center;gap:10px">
+    <h1>🛠️ Редактор <span id="cur-car-badge" style="color:#ff9468;font-weight:700"></span></h1>
+    <div style="display:inline-flex;gap:4px">
+      <button class="btn sm active" id="mode-points">📍 Точки авто</button>
+      <button class="btn sm" id="mode-lift">🏗️ Подъёмник тюнинга</button>
+    </div>
+  </div>
   <div class="top-actions">
     <button class="btn sm" id="btn-prev">◀ Пред</button>
     <button class="btn sm" id="btn-next">След ▶</button>
     <button class="btn sm" id="btn-reset">↩️ Сбросить</button>
-    <label class="chk-row" title="Автоматически поднимает ?v=N у cars.js в index.html"><input type="checkbox" id="chk-bump" checked> Обновить ?v=</label>
+    <label class="chk-row" title="Автоматически поднимает ?v=N в index.html"><input type="checkbox" id="chk-bump" checked> Обновить ?v=</label>
     <button class="btn primary" id="btn-save">💾 Сохранить в cars.js (Ctrl+S)</button>
   </div>
 </header>
@@ -349,16 +388,6 @@ EDITOR_HTML = r"""<!DOCTYPE html>
         </select>
       </div>
       <div class="tb-group">
-        <label>Шноркель:</label>
-        <select id="opt-snorkel">
-          <option value="none" selected>Выкл</option>
-          <option value="snorkel_classic">Классик (Нива)</option>
-          <option value="snorkel_sloped">Наклонный</option>
-          <option value="snorkel_cyclone">Циклон (Safari)</option>
-          <option value="snorkel_rally">Ралли</option>
-        </select>
-      </div>
-      <div class="tb-group">
         <label>Цвет:</label>
         <input type="color" id="opt-color" value="#e8ecf2">
         <select id="opt-tint">
@@ -372,14 +401,14 @@ EDITOR_HTML = r"""<!DOCTYPE html>
         <input type="range" id="opt-zoom" min="0.8" max="2.6" step="0.1" value="1.25" style="width:78px">
         <span id="zoom-lbl">1.25×</span>
       </div>
-      <label class="chk-row" title="Шноркель, кенгурятник, ковш на капот, вилли-бар/парашют, багажник/люстра"><input type="checkbox" id="chk-future"> 📦 Будущий тюнинг</label>
+      <label class="chk-row" title="Кенгурятник, ковш на капот, вилли-бар/парашют, багажник/люстра"><input type="checkbox" id="chk-future"> 📦 Будущий тюнинг</label>
       <label class="chk-row"><input type="checkbox" id="chk-wheels" checked> Колёса</label>
       <label class="chk-row"><input type="checkbox" id="chk-grid" checked> Сетка</label>
     </div>
 
     <div class="canvas-wrap">
       <canvas id="cv"></canvas>
-      <div class="hint-bar">
+      <div class="hint-bar" id="hint-bar">
         <b>Мышью</b> тяни точки · <b>↑↓←→</b> сдвиг 0.01 м · <b>Q / E</b> наклон выбранного предмета (±1°, с <b>Shift</b> ±5°) · <b>Ctrl+S</b> сохранить
       </div>
     </div>
@@ -392,6 +421,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
 
 <script src="/js/car_windows.js"></script>
 <script src="/js/cars.js"></script>
+<script src="/js/tune_stage.js"></script>
 <script>
 'use strict';
 (() => {
@@ -401,7 +431,6 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   const dirty = new Set();
 
   const FUTURE_KEYS = [
-    { id: 'snorkelPt',  title: 'Шноркель',              short: 'Шноркель',  color: '#d97706', def: (sp) => [round2(sp.roof[0] + 0.55), round2(sp.roof[1] - 0.12)] },
     { id: 'bullbarPt',  title: 'Кенгурятник (перед)',   short: 'Кенгур.',   color: '#fb7185', def: (sp) => [round2(sp.length - 0.02), round2(Math.max(0.45, sp.headlight[1] - 0.10))] },
     { id: 'hoodPt',     title: 'Ковш / нагнетатель',    short: 'Капот',     color: '#e2e8f0', def: (sp) => [round2(sp.length - 0.72), round2(sp.headlight[1] + 0.24)] },
     { id: 'dragPt',     title: 'Вилли-бар / парашют',   short: 'Драг-хвост',color: '#f472b6', def: (sp) => [0.02, round2(Math.max(0.32, (sp.exhaustY || 0.25) + 0.12))] },
@@ -424,8 +453,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       roofScale: sp.roofScale != null ? Number(sp.roofScale) : 1.0,
       roofRackAng: sp.roofRackAng != null ? Number(sp.roofRackAng) : 0,
       roofRackScale: sp.roofRackScale != null ? Number(sp.roofRackScale) : 1.0,
-      snorkelAng: sp.snorkelAng != null ? Number(sp.snorkelAng) : 0,
-      snorkelScale: sp.snorkelScale != null ? Number(sp.snorkelScale) : 1.0,
+      liftOffX: sp.liftOffX != null ? Number(sp.liftOffX) : 0.0,
+      liftOffY: sp.liftOffY != null ? Number(sp.liftOffY) : 0.0,
       exhaustY: sp.exhaustY != null ? Number(sp.exhaustY) : 0.25,
       wheelR: Number(sp.wheelR),
       wheels: [...sp.wheels],
@@ -438,7 +467,13 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   CODES.forEach((c) => { originals[c] = cloneSpecData(CarArt.SPECS[c]); });
 
-  let curCode = CODES.includes('pazik') ? 'pazik' : CODES[0];
+  const liftCfg = { ...TuneStage.CFG };
+  const liftOrig = { ...TuneStage.CFG };
+  let editorMode = 'points'; // 'points' | 'lift'
+  let liftBox = { vx: 0, vy: 0, vw: 420, vh: 205, s: 50 };
+  let dragLift = null;
+
+  let curCode = CODES.includes('vaz2101') ? 'vaz2101' : CODES[0];
   let selectedHandle = 'headlight';
   let dragHandle = null;
   let lastView = { x: 0, groundY: 0, s: 100, suspY: 0 };
@@ -492,7 +527,60 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   function round2(v) { return Math.round(v * 100) / 100; }
   function round3(v) { return Math.round(v * 1000) / 1000; }
 
+  function renderLiftInspector() {
+    const sp = CarArt.SPECS[curCode];
+    const box = $('inspector');
+    box.innerHTML = '';
+
+    const makeRange = (parent, label, val, min, max, step, fmt, onChg, defVal = null) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px';
+      row.innerHTML = `<label class="field" style="flex:1"><span>${label}: <b>${fmt(val)}</b></span>
+        <input type="range" min="${min}" max="${max}" step="${step}" value="${val}"></label>`
+        + (defVal != null ? `<button type="button" class="btn sm" style="padding:2px 6px;margin-top:12px" title="Сброс">↺</button>` : '');
+      const inp = row.querySelector('input');
+      const b = row.querySelector('b');
+      inp.oninput = () => { const v = round2(parseFloat(inp.value)); b.textContent = fmt(v); onChg(v); };
+      if (defVal != null) {
+        row.querySelector('button').onclick = () => { inp.value = String(defVal); b.textContent = fmt(defVal); onChg(defVal); };
+      }
+      parent.appendChild(row);
+    };
+
+    // Карточка 1: Общая сцена подъёмника (для всех машин)
+    const c1 = document.createElement('div');
+    c1.className = 'card selected';
+    c1.innerHTML = `<div class="card-head"><span><i class="swatch" style="background:#38bdf8"></i>Подъёмник (общий для всех авто)</span></div>`;
+    makeRange(c1, 'Зум фона', liftCfg.bgScale, 0.80, 1.80, 0.02, (v) => `×${v.toFixed(2)}`, (v) => { liftCfg.bgScale = v; }, 1.15);
+    makeRange(c1, 'Сдвиг фона X', liftCfg.bgX, -0.35, 0.35, 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`, (v) => { liftCfg.bgX = v; }, 0);
+    makeRange(c1, 'Сдвиг фона Y', liftCfg.bgY, -0.45, 0.45, 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`, (v) => { liftCfg.bgY = v; }, 0);
+    makeRange(c1, 'Высота подъёма авто', liftCfg.liftY, -0.35, 0.35, 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`, (v) => { liftCfg.liftY = v; }, 0);
+    makeRange(c1, 'Сдвиг авто X', liftCfg.carX, -0.30, 0.30, 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`, (v) => { liftCfg.carX = v; }, 0);
+    makeRange(c1, 'Размер авто', liftCfg.carScale, 0.60, 1.50, 0.02, (v) => `×${v.toFixed(2)}`, (v) => { liftCfg.carScale = v; }, 1.0);
+    makeRange(c1, 'Жёлтые лапы поверх', liftCfg.armsAlpha, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { liftCfg.armsAlpha = v; }, 0.95);
+    makeRange(c1, 'Передняя стойка поверх', liftCfg.postAlpha, 0, 1, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => { liftCfg.postAlpha = v; }, 0.26);
+    makeRange(c1, 'Тень на полу Y', liftCfg.shadowY, -0.25, 0.25, 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`, (v) => { liftCfg.shadowY = v; }, 0);
+    makeRange(c1, 'Яркость тени', liftCfg.shadowAlpha, 0, 0.85, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => { liftCfg.shadowAlpha = v; }, 0.44);
+
+    const saveLiftBtn = document.createElement('button');
+    saveLiftBtn.className = 'btn primary';
+    saveLiftBtn.style.marginTop = '4px';
+    saveLiftBtn.textContent = '💾 Сохранить подъёмник в tune_stage.js';
+    saveLiftBtn.onclick = saveLiftConfig;
+    c1.appendChild(saveLiftBtn);
+    box.appendChild(c1);
+
+    // Карточка 2: Индивидуальная поправка текущей машины
+    const c2 = document.createElement('div');
+    c2.className = 'card';
+    c2.innerHTML = `<div class="card-head"><span><i class="swatch" style="background:#ffd54a"></i>Поправка для ${curCode} (в cars.js)</span></div>`;
+    makeRange(c2, 'Поправка высоты (liftOffY)', sp.liftOffY || 0, -0.80, 0.80, 0.02, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} м`, (v) => { sp.liftOffY = v; markDirty(); }, 0);
+    makeRange(c2, 'Поправка по X (liftOffX)', sp.liftOffX || 0, -1.50, 1.50, 0.02, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} м`, (v) => { sp.liftOffX = v; markDirty(); }, 0);
+    box.appendChild(c2);
+  }
+
   function renderInspector() {
+    if (editorMode === 'lift') { renderLiftInspector(); return; }
     const sp = CarArt.SPECS[curCode];
     const box = $('inspector');
     box.innerHTML = '';
@@ -603,19 +691,13 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     makePairCard('spoilerPt', 'Спойлер (багажник)', '#2ee07a', sp.spoilerPt, (ax, v) => { sp.spoilerPt[ax] = v; }, { angKey: 'spoilerAng', scaleKey: 'spoilerScale', noSpoilerToggle: true });
 
     const showRack = $('chk-future').checked || $('opt-lightbar').value !== 'none';
-    const showSnork = $('chk-future').checked || $('opt-snorkel').value !== 'none';
     if (showRack) {
       const fk = FUTURE_KEYS.find((x) => x.id === 'roofRackPt');
       if (!Array.isArray(sp.roofRackPt) || sp.roofRackPt.length !== 2) sp.roofRackPt = fk.def(sp);
       makePairCard('roofRackPt', 'Балка света / люстра', fk.color, sp.roofRackPt, (ax, v) => { sp.roofRackPt[ax] = v; }, { angKey: 'roofRackAng', scaleKey: 'roofRackScale' });
     }
-    if (showSnork) {
-      const fk = FUTURE_KEYS.find((x) => x.id === 'snorkelPt');
-      if (!Array.isArray(sp.snorkelPt) || sp.snorkelPt.length !== 2) sp.snorkelPt = fk.def(sp);
-      makePairCard('snorkelPt', 'Шноркель', fk.color, sp.snorkelPt, (ax, v) => { sp.snorkelPt[ax] = v; }, { angKey: 'snorkelAng', scaleKey: 'snorkelScale' });
-    }
     if ($('chk-future').checked) {
-      FUTURE_KEYS.filter((fk) => fk.id !== 'roofRackPt' && fk.id !== 'snorkelPt').forEach((fk) => {
+      FUTURE_KEYS.filter((fk) => fk.id !== 'roofRackPt').forEach((fk) => {
         if (!Array.isArray(sp[fk.id]) || sp[fk.id].length !== 2) sp[fk.id] = fk.def(sp);
         makePairCard(fk.id, fk.title, fk.color, sp[fk.id], (ax, v) => { sp[fk.id][ax] = v; });
       });
@@ -713,19 +795,13 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       { id: 'exhaust',   color: '#c084fc', label: 'Выхлоп', ...toPt(bodyToScreen(exX, sp.exhaustY || 0.25)) },
     ];
     const showRackH = $('chk-future').checked || $('opt-lightbar').value !== 'none';
-    const showSnorkH = $('chk-future').checked || $('opt-snorkel').value !== 'none';
     if (showRackH) {
       const fk = FUTURE_KEYS.find((x) => x.id === 'roofRackPt');
       if (!Array.isArray(sp.roofRackPt) || sp.roofRackPt.length !== 2) sp.roofRackPt = fk.def(sp);
       list.push({ id: 'roofRackPt', color: fk.color, label: 'Балка', ...toPt(bodyToScreen(sp.roofRackPt[0], sp.roofRackPt[1])) });
     }
-    if (showSnorkH) {
-      const fk = FUTURE_KEYS.find((x) => x.id === 'snorkelPt');
-      if (!Array.isArray(sp.snorkelPt) || sp.snorkelPt.length !== 2) sp.snorkelPt = fk.def(sp);
-      list.push({ id: 'snorkelPt', color: fk.color, label: 'Шноркель', ...toPt(bodyToScreen(sp.snorkelPt[0], sp.snorkelPt[1])) });
-    }
     if ($('chk-future').checked) {
-      FUTURE_KEYS.filter((fk) => fk.id !== 'roofRackPt' && fk.id !== 'snorkelPt').forEach((fk) => {
+      FUTURE_KEYS.filter((fk) => fk.id !== 'roofRackPt').forEach((fk) => {
         if (!Array.isArray(sp[fk.id]) || sp[fk.id].length !== 2) sp[fk.id] = fk.def(sp);
         list.push({ id: fk.id, color: fk.color, label: fk.short, ...toPt(bodyToScreen(sp[fk.id][0], sp[fk.id][1])) });
       });
@@ -790,6 +866,38 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     const ctx = cv.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const W = r.width, H = r.height;
+    const t = currentTuning();
+    const now = performance.now() / 1000;
+
+    if (editorMode === 'lift') {
+      ctx.fillStyle = '#0c0e14';
+      ctx.fillRect(0, 0, W, H);
+      // Точная рамка экрана тюнинга (пропорции телефона ~2.05:1, как .car-stage.sm)
+      const asp = 2.05;
+      let vw = Math.min(W - 44, (H - 64) * asp);
+      let vh = vw / asp;
+      if (vh > H - 64) { vh = H - 64; vw = vh * asp; }
+      const vx = Math.round((W - vw) * 0.5);
+      const vy = Math.round((H - vh) * 0.5);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
+      ctx.translate(vx, vy);
+      const L = TuneStage.draw(ctx, vw, vh, curCode, { tuning: t, lights: 0.48, time: now }, liftCfg);
+      if ($('chk-grid').checked) {
+        ctx.strokeStyle = 'rgba(255,213,74,0.45)'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, L.padY); ctx.lineTo(vw, L.padY); ctx.stroke();
+        ctx.strokeStyle = 'rgba(56,189,248,0.35)';
+        ctx.beginPath(); ctx.moveTo(vw * 0.5, 0); ctx.lineTo(vw * 0.5, vh); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#ff6b3d'; ctx.lineWidth = 2;
+      ctx.strokeRect(vx, vy, vw, vh);
+      ctx.fillStyle = '#ff9468'; ctx.font = '700 12px system-ui, Arial';
+      ctx.fillText(`Превью меню тюнинга (${Math.round(vw)}×${Math.round(vh)}) · тяни машину мышью (Shift — для всех авто)`, vx, vy - 8);
+      liftBox = { vx, vy, vw, vh, s: L.s };
+      requestAnimationFrame(renderFrame);
+      return;
+    }
 
     const tod = $('opt-tod').value;
     const lights = tod === 'night' ? 1.0 : (tod === 'sunset' ? 0.65 : 0);
@@ -806,8 +914,6 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     const s = baseS * zoom;
     const groundY = H * 0.72;
     const x = W * 0.42 - sp.length * s * 0.5;
-    const t = currentTuning();
-    const now = performance.now() / 1000;
     const suspY = CarArt.suspOffset(curCode, t, now);
     lastView = { x, groundY, s, suspY };
 
@@ -830,11 +936,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     }
 
     // Реальный рендер машины и 2D-тюнинга из cars.js!
-    const snSel = $('opt-snorkel').value;
-    CarArt.draw(ctx, curCode, x, groundY, s, {
-      tuning: t, lights, time: now,
-      previewSnorkel: snSel && snSel !== 'none' ? snSel : null,
-    });
+    CarArt.draw(ctx, curCode, x, groundY, s, { tuning: t, lights, time: now });
     drawFuturePreviews(ctx, sp, s, suspY);
 
     // Рисуем интерактивные ручки
@@ -874,6 +976,16 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   cv.addEventListener('pointerdown', (e) => {
     const [mx, my] = canvasXY(e);
+    if (editorMode === 'lift') {
+      const sp = CarArt.SPECS[curCode];
+      dragLift = {
+        sx: mx, sy: my, global: e.shiftKey,
+        carX0: liftCfg.carX, liftY0: liftCfg.liftY,
+        offX0: sp.liftOffX || 0, offY0: sp.liftOffY || 0,
+      };
+      cv.setPointerCapture(e.pointerId);
+      return;
+    }
     const handles = getActiveHandles();
     let best = null, bestD = 22;
     for (const h of handles) {
@@ -888,6 +1000,21 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     }
   });
   cv.addEventListener('pointermove', (e) => {
+    if (editorMode === 'lift' && dragLift) {
+      const [mx, my] = canvasXY(e);
+      const dx = mx - dragLift.sx, dy = my - dragLift.sy;
+      if (dragLift.global) {
+        liftCfg.carX = round2(Math.max(-0.30, Math.min(0.30, dragLift.carX0 + dx / liftBox.vw)));
+        liftCfg.liftY = round2(Math.max(-0.35, Math.min(0.35, dragLift.liftY0 - dy / liftBox.vh)));
+      } else {
+        const sp = CarArt.SPECS[curCode];
+        sp.liftOffX = round2(Math.max(-1.5, Math.min(1.5, dragLift.offX0 + dx / Math.max(10, liftBox.s))));
+        sp.liftOffY = round2(Math.max(-0.8, Math.min(0.8, dragLift.offY0 - dy / Math.max(10, liftBox.s))));
+        markDirty();
+      }
+      renderInspector();
+      return;
+    }
     if (!dragHandle) return;
     const [mx, my] = canvasXY(e);
     const sp = CarArt.SPECS[curCode];
@@ -902,11 +1029,11 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     markDirty();
     renderInspector();
   });
-  cv.addEventListener('pointerup', () => { dragHandle = null; });
-  cv.addEventListener('pointercancel', () => { dragHandle = null; });
+  cv.addEventListener('pointerup', () => { dragHandle = null; dragLift = null; });
+  cv.addEventListener('pointercancel', () => { dragHandle = null; dragLift = null; });
 
   // Стрелки клавиатуры (сдвиг 0.01 м) + Q/E (наклон выбранного предмета) + Ctrl+S
-  const ANG_FOR_HANDLE = { spoilerPt: 'spoilerAng', roof: 'roofAng', roofRackPt: 'roofRackAng', snorkelPt: 'snorkelAng' };
+  const ANG_FOR_HANDLE = { spoilerPt: 'spoilerAng', roof: 'roofAng', roofRackPt: 'roofRackAng' };
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
       e.preventDefault();
@@ -972,8 +1099,46 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     }
   }
 
+  async function saveLiftConfig() {
+    try {
+      const res = await fetch('/api/save_lift', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bump_cache: $('chk-bump').checked, cfg: liftCfg }),
+      });
+      const j = await res.json();
+      if (!res.ok || !j.ok) throw new Error(j.error || 'Ошибка сохранения подъёмника');
+      Object.assign(liftOrig, liftCfg);
+      Object.assign(TuneStage.CFG, liftCfg);
+      toast('✅ Подъёмник сохранён в tune_stage.js' + (j.tune_stage_v ? ` · ?v=${j.tune_stage_v}` : ''));
+    } catch (err) {
+      toast('❌ ' + err.message, true);
+    }
+  }
+
+  function setMode(m) {
+    editorMode = m;
+    $('mode-points').classList.toggle('active', m === 'points');
+    $('mode-lift').classList.toggle('active', m === 'lift');
+    $('hint-bar').innerHTML = m === 'lift'
+      ? '<b>Мышью</b> тяни машину на подъёмнике (<b>Shift</b> — общий сдвиг для всех авто) · ползунки справа настраивают фон, высоту, лапы и стойку'
+      : '<b>Мышью</b> тяни точки · <b>↑↓←→</b> сдвиг 0.01 м · <b>Q / E</b> наклон выбранного предмета (±1°, с <b>Shift</b> ±5°) · <b>Ctrl+S</b> сохранить';
+    renderInspector();
+  }
+  $('mode-points').onclick = () => setMode('points');
+  $('mode-lift').onclick = () => setMode('lift');
+
   $('btn-save').onclick = saveCurrentCar;
   $('btn-reset').onclick = () => {
+    if (editorMode === 'lift') {
+      Object.assign(liftCfg, liftOrig);
+      const sp = CarArt.SPECS[curCode];
+      sp.liftOffX = originals[curCode].liftOffX;
+      sp.liftOffY = originals[curCode].liftOffY;
+      renderInspector();
+      toast('↩️ Настройки подъёмника сброшены');
+      return;
+    }
     const orig = originals[curCode];
     const sp = CarArt.SPECS[curCode];
     sp.headlight = [...orig.headlight];
@@ -990,8 +1155,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     sp.roofScale = orig.roofScale;
     sp.roofRackAng = orig.roofRackAng;
     sp.roofRackScale = orig.roofRackScale;
-    sp.snorkelAng = orig.snorkelAng;
-    sp.snorkelScale = orig.snorkelScale;
+    sp.liftOffX = orig.liftOffX;
+    sp.liftOffY = orig.liftOffY;
     sp.exhaustY = orig.exhaustY;
     sp.wheelR = orig.wheelR;
     sp.wheels = [...orig.wheels];
@@ -1029,7 +1194,6 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   $('chk-wheels').onchange = savePrefs;
   $('chk-grid').onchange = savePrefs;
   $('opt-lightbar').onchange = renderInspector;
-  $('opt-snorkel').onchange = renderInspector;
   $('opt-zoom').oninput = (e) => { $('zoom-lbl').textContent = `${Number(e.target.value).toFixed(2)}×`; };
 
   selectCar(curCode);
@@ -1073,18 +1237,24 @@ class EditorHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path != "/api/save":
+        if path not in ("/api/save", "/api/save_lift"):
             self._send_bytes(404, b'{"ok":false,"error":"Not found"}', "application/json")
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)
             body = json.loads(raw.decode("utf-8"))
-            res = patch_car_in_cars_js(
-                str(body.get("code", "")),
-                body.get("data") or {},
-                bump_cache=bool(body.get("bump_cache", True)),
-            )
+            if path == "/api/save_lift":
+                res = save_tune_stage_cfg(
+                    body.get("cfg") or {},
+                    bump_cache=bool(body.get("bump_cache", True)),
+                )
+            else:
+                res = patch_car_in_cars_js(
+                    str(body.get("code", "")),
+                    body.get("data") or {},
+                    bump_cache=bool(body.get("bump_cache", True)),
+                )
             self._send_bytes(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
         except Exception as e:
             err = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False).encode("utf-8")
