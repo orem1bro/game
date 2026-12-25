@@ -981,6 +981,7 @@
       applyGarage(res);
       TG.haptic('notify', 'success');
       if (part === 'turbo') EngineAudio.blowoff(2);
+      else if (part === 'exhaust') EngineAudio.backfire(0.9);
     } catch (e) { toast(e.message); }
     finally { state.busy = false; }
   }
@@ -1308,6 +1309,7 @@
     } catch (e) { toast(e.message); state.busy = false; return; }
     state.busy = false;
     EngineAudio.ensure(); // разблокировка WebAudio жестом пользователя
+    if (state.match && state.match.my_car) EngineAudio.preload(state.match.my_car);
     show('match');
     $('match-setup').classList.add('hidden');
     $('match-searching').classList.remove('hidden');
@@ -1725,8 +1727,7 @@
       renderUser();
       $('offroad-setup-modal').classList.add('hidden');
       EngineAudio.ensure();
-      const cyl = (sess.car && sess.car.power > 450) ? 8 : ((sess.car && sess.car.weight > 2200) ? 6 : 4);
-      EngineAudio.start(cyl);
+      EngineAudio.start(sess.car);
       show('offroad');
       TG.backButton(() => { if (offroad) offroad.finishRun('exit'); });
       if (offroad) offroad.stop();

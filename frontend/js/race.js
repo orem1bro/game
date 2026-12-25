@@ -1741,7 +1741,7 @@ const RaceScene = (() => {
       this.resize();
       this.running = true;
       this.last = performance.now();
-      EngineAudio.start(this.car.code === 'kamaz' ? 8 : 4);
+      EngineAudio.start(this.car);
       requestAnimationFrame(this._loop);
     }
 
@@ -1820,7 +1820,13 @@ const RaceScene = (() => {
       const [t, c, sz] = M[q];
       this.msg(t, c, sz);
       const turbo = (this.car.tuning && this.car.tuning.turbo) || 0;
-      if (dir > 0 && turbo > 0 && q !== 'denied') { EngineAudio.blowoff(turbo); this.flame(); }
+      const exh = (this.car.tuning && this.car.tuning.exhaust) || 0;
+      if (dir > 0 && q !== 'denied') {
+        EngineAudio.gearShift(turbo, exh);
+        if (turbo > 0 || exh >= 2) this.flame();
+      } else if (dir < 0 && q !== 'denied') {
+        EngineAudio.gearShift(0, exh >= 2 ? exh : 0);
+      }
       if (q === 'perfect') { TG.haptic('notify', 'success'); this.flame(); EngineAudio.beep(1300, 0.05, 0.05); }
       else if (q === 'denied') TG.haptic('notify', 'error');
       else TG.haptic('impact', dir > 0 ? 'medium' : 'light');

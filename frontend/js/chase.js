@@ -111,7 +111,7 @@ const ChaseScene = (() => {
       this.updateEscapeBtn();
       this.resize();
       this.msg('🚓 ПОГОНЯ НАЧАЛАСЬ! УХОДИ!', '#ff6a3d', 1.05);
-      EngineAudio.start();
+      EngineAudio.start(this.car);
       this.last = performance.now();
       requestAnimationFrame(this._loop);
     }

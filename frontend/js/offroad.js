@@ -211,8 +211,7 @@ class OffroadGame {
     this._popup(this.cx, this.cy + 1.5, '⛽ ПОЛНЫЙ БАК! ЕДЕМ!', '#2ee07a');
     if (typeof EngineAudio !== 'undefined' && EngineAudio.enabled) {
       EngineAudio.ensure();
-      const cyl = (this.car.power || 80) > 450 ? 8 : ((this.car.weight || 1100) > 2200 ? 6 : 4);
-      EngineAudio.start(cyl);
+      EngineAudio.start(this.car);
     }
     this.running = true;
     this.lastT = performance.now();
@@ -708,11 +707,11 @@ class OffroadGame {
         if (EngineAudio.nodes) EngineAudio.stop();
       } else {
         if (!EngineAudio.nodes) {
-          const cyl = (this.car.power || 80) > 450 ? 8 : ((this.car.weight || 1100) > 2200 ? 6 : 4);
-          EngineAudio.start(cyl);
+          EngineAudio.start(this.car);
         }
         const loadBoost = grounded > 0 ? (gasOn ? 0.34 : 0) : (gasOn ? 0.55 : 0);
-        const rpmFake = 950 + Math.min(1, Math.abs(this.vx) / this.maxSpeed + loadBoost) * 5100;
+        const maxR = Number(this.car.max_rpm) || 6500;
+        const rpmFake = 950 + Math.min(1, Math.abs(this.vx) / this.maxSpeed + loadBoost) * (maxR - 1150);
         EngineAudio.update(rpmFake, gasOn || brakeOn, false);
       }
     }
