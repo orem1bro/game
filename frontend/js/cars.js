@@ -1838,7 +1838,7 @@ const CarArt = (() => {
     arbuz:       'img/rims/arbuz.webp?v=2',
     vossen:      'img/rims/vossen.webp?v=2',
     sport:       'img/rims/vossen.webp?v=2',
-    bbs_gold:    'img/rims/bbs_gold.webp?v=2',
+    bbs_gold:    'img/rims/bbs_gold.webp?v=3',
     te37:        'img/rims/te37.webp?v=2',
     sport_red:   'img/rims/sport_red.webp?v=2',
     amg_mono:    'img/rims/amg_mono.webp?v=2',
