@@ -10,6 +10,7 @@ const CarArt = (() => {
   const spriteCache = {};
   const tintedSpriteCache = new Map();
   const winMaskCache = new Map();
+  const maskDataCache = new Map();
   const wellMaskCache = new Map();
   const fenderOverlayCache = new Map();
 
@@ -161,11 +162,49 @@ const CarArt = (() => {
     return [parseInt(c.slice(0, 2), 16) || 0, parseInt(c.slice(2, 4), 16) || 0, parseInt(c.slice(4, 6), 16) || 0];
   }
 
-  function getTintedSprite(img, sp, hexColor, adminPaint, tint, now) {
+  function getCustomMaskData(sp, w, h, overrideMaskCanvas) {
+    if (overrideMaskCanvas) {
+      try {
+        const octx = overrideMaskCanvas.getContext('2d', { willReadFrequently: true });
+        if (overrideMaskCanvas.width === w && overrideMaskCanvas.height === h) {
+          return octx.getImageData(0, 0, w, h).data;
+        }
+        const tmp = document.createElement('canvas');
+        tmp.width = w; tmp.height = h;
+        const tctx = tmp.getContext('2d', { willReadFrequently: true });
+        tctx.imageSmoothingEnabled = false;
+        tctx.drawImage(overrideMaskCanvas, 0, 0, w, h);
+        return tctx.getImageData(0, 0, w, h).data;
+      } catch (_) { return null; }
+    }
+    if (!sp || !sp.mask) return null;
+    const ck = `${sp.mask}|${w}x${h}`;
+    if (maskDataCache.has(ck)) return maskDataCache.get(ck);
+    const mim = loadSprite(sp.mask);
+    if (!mim || !mim.complete || !mim.naturalWidth) return null;
+    try {
+      const mc = document.createElement('canvas');
+      mc.width = w; mc.height = h;
+      const mctx = mc.getContext('2d', { willReadFrequently: true });
+      mctx.imageSmoothingEnabled = false;
+      mctx.drawImage(mim, 0, 0, w, h);
+      const data = mctx.getImageData(0, 0, w, h).data;
+      maskDataCache.set(ck, data);
+      return data;
+    } catch (_) { return null; }
+  }
+
+  function clearTintCache() {
+    tintedSpriteCache.clear();
+    maskDataCache.clear();
+  }
+
+  function getTintedSprite(img, sp, hexColor, adminPaint, tint, now, overrideMaskCanvas = null) {
     const ap = adminPaint && adminPaint !== 'none' ? adminPaint : '';
     const hasHue = Array.isArray(sp.spriteHue) && sp.spriteHue.length === 2;
     const needTint = tint === 'bunker' || tint === 'dark';
-    if (!hasHue && !needTint) return img;
+    const hasCustomMask = Boolean(overrideMaskCanvas || sp.mask);
+    if (!hasHue && !needTint && !hasCustomMask) return img;
 
     let targetHex = hexColor || sp.color;
     let extraMode = ap;
@@ -176,17 +215,20 @@ const CarArt = (() => {
     else if (ap === 'galaxy') targetHex = '#48249c';
     else if (ap === 'rainbow') rbStep = Math.floor(((now || 0) * 90) % 360 / 15) * 15;
 
-    const key = `${sp.sprite}|${targetHex}|${extraMode}|${rbStep}|${needTint ? tint : ''}`;
-    if (tintedSpriteCache.has(key)) return tintedSpriteCache.get(key);
-
     const w = img.naturalWidth, h = img.naturalHeight;
+    const cm = getCustomMaskData(sp, w, h, overrideMaskCanvas);
+    const key = `${sp.sprite}|${sp.mask || ''}|${cm ? 'm1' : 'm0'}|${targetHex}|${extraMode}|${rbStep}|${needTint ? tint : ''}`;
+    if (!overrideMaskCanvas && tintedSpriteCache.has(key)) return tintedSpriteCache.get(key);
+
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const cctx = cv.getContext('2d', { willReadFrequently: true });
     cctx.drawImage(img, 0, 0);
 
     const winPolys = getWindowPolys(sp);
-    const needPixelLoop = hasHue || (needTint && !winPolys);
+    const needPixelLoop = hasHue || Boolean(cm) || (needTint && !winPolys);
+    let customTintMask = null;
+    let tMinY = h, tMaxY = 0, tMinX = w, tMaxX = 0;
 
     if (needPixelLoop) {
       let id;
@@ -202,28 +244,51 @@ const CarArt = (() => {
       const [tHueBase, tSat, tVal] = rgbToHsv(tr, tg, tb);
       const [hLo, hHi] = hasHue ? sp.spriteHue : [0, -1];
       const winCutY = Math.floor(h * 0.48);
+      if (needTint && cm) customTintMask = new Uint8Array(w * h);
 
       for (let y = 0; y < h; y++) {
         const row = y * w;
         for (let x = 0; x < w; x++) {
           const pi = row + x;
-          // Защищаем стёкла от случайной покраски бликов в цвет кузова
-          if (winMask && winMask[pi] >= 128) continue;
           const idx = pi * 4;
           const a = d[idx + 3];
           if (a < 12) continue;
+
+          // Пользовательская попиксельная маска-коррекция (из редактора кистей)
+          let forcePaint = false, blockPaint = false, forceTint = false, blockTint = false;
+          if (cm && cm[idx + 3] > 40) {
+            const mR = cm[idx], mG = cm[idx + 1];
+            if (mR >= 180) forcePaint = true;
+            else if (mR >= 60) blockPaint = true;
+            if (mG >= 180) forceTint = true;
+            else if (mG >= 60) blockTint = true;
+          }
+
+          const inWinPoly = Boolean(winMask && winMask[pi] >= 128);
+          const isEffWindow = (inWinPoly || forceTint) && !blockTint;
+          if (customTintMask && isEffWindow) {
+            customTintMask[pi] = 1;
+            if (x < tMinX) tMinX = x;
+            if (x > tMaxX) tMaxX = x;
+            if (y < tMinY) tMinY = y;
+            if (y > tMaxY) tMaxY = y;
+          }
+
+          // Защищаем стёкла от покраски кузова (если только пользователь явно не пометил пиксель «+ Красить кузов»)
+          if (isEffWindow && !forcePaint) continue;
+
           const r = d[idx], g = d[idx + 1], b = d[idx + 2];
           const [h0, s0, v0] = rgbToHsv(r, g, b);
 
-          // 1) Покраска кузова (включая светлые блики на крыше/капоте, но без стёкол, хрома и фар)
-          const isPaint = hasHue && h0 >= hLo && h0 <= hHi && v0 > 0.32 && (
+          // 1) Покраска кузова (авто или принудительно кистью forcePaint)
+          const autoPaint = hasHue && !blockPaint && h0 >= hLo && h0 <= hHi && v0 > 0.32 && (
             s0 > 0.44 ||
             (y >= winCutY && s0 > 0.28) ||
             (v0 > 0.70 && s0 > 0.24)
           );
-          if (isPaint) {
+          if (forcePaint || autoPaint) {
             const sBase = (y >= winCutY || v0 > 0.70) ? 0.24 : 0.44;
-            const k = Math.min(1, (s0 - sBase) / 0.16);
+            const k = forcePaint ? 1.0 : Math.min(1, (s0 - sBase) / 0.16);
             const relV = v0 / 0.84;
             let th = tHueBase, ns = tSat, nv = tVal;
             if (extraMode === 'rainbow') {
@@ -241,14 +306,14 @@ const CarArt = (() => {
               ns = tSat;
               nv = Math.max(0.04, Math.min(1, tVal * (0.26 + 0.74 * relV) + Math.max(0, v0 - 0.86) * 0.55));
             } else {
-              ns = Math.min(1, tSat * (0.65 + 0.35 * s0));
+              ns = Math.min(1, tSat * (forcePaint ? 0.92 : (0.65 + 0.35 * s0)));
               nv = Math.max(0.06, Math.min(1, tVal * (0.22 + 0.78 * relV)));
             }
             const [nr, ng, nb] = hsvToRgb(th, ns, nv);
             d[idx] = Math.round(r * (1 - k) + nr * k);
             d[idx + 1] = Math.round(g * (1 - k) + ng * k);
             d[idx + 2] = Math.round(b * (1 - k) + nb * k);
-          } else if (!winPolys && needTint && y < winCutY && s0 >= 0.06 && s0 <= 0.43 && h0 >= 180 && h0 <= 238 && v0 > 0.14 && v0 < 0.86) {
+          } else if (!winPolys && !cm && needTint && y < winCutY && s0 >= 0.06 && s0 <= 0.43 && h0 >= 180 && h0 <= 238 && v0 > 0.14 && v0 < 0.86) {
             // Запасной вариант тонировки для будущих спрайтов без CAR_WINDOWS
             const mult = tint === 'bunker' ? 0.16 : 0.52;
             d[idx] = Math.round(r * mult);
@@ -257,18 +322,62 @@ const CarArt = (() => {
           }
         }
       }
+
+      // 2a) Если есть пользовательская маска тонировки — накладываем плёнку с глянцем строго по customTintMask!
+      if (customTintMask && tMaxY > tMinY && tMaxX > tMinX) {
+        const spanW = Math.max(40, tMaxX - tMinX);
+        const spanH = Math.max(16, tMaxY - tMinY);
+        const slant = spanH * 0.48;
+        const baseA = tint === 'bunker' ? 0.93 : 0.62;
+        const sheenA = tint === 'bunker' ? 0.13 : 0.15;
+        for (let y = tMinY; y <= tMaxY; y++) {
+          const row = y * w;
+          const yf = (y - tMinY) / spanH;
+          const filmR = tint === 'bunker' ? (20 - 15 * yf) : (22 - 15 * yf);
+          const filmG = tint === 'bunker' ? (25 - 18 * yf) : (30 - 20 * yf);
+          const filmB = tint === 'bunker' ? (34 - 23 * yf) : (42 - 26 * yf);
+          const fa = Math.min(0.97, baseA + yf * 0.05);
+          const rimDark = yf < 0.18 ? (1 - yf / 0.18) * 0.34 : 0;
+          const sxShift = (1 - yf) * slant;
+          const s1a = tMinX + spanW * 0.22 + sxShift, s1b = s1a + spanW * 0.055;
+          const s2a = tMinX + spanW * 0.30 + sxShift, s2b = s2a + spanW * 0.022;
+          const s3a = tMinX + spanW * 0.66 + sxShift, s3b = s3a + spanW * 0.048;
+          for (let x = tMinX; x <= tMaxX; x++) {
+            const pi = row + x;
+            if (!customTintMask[pi]) continue;
+            const idx = pi * 4;
+            let rr = d[idx] * (1 - fa) + filmR * fa;
+            let gg = d[idx + 1] * (1 - fa) + filmG * fa;
+            let bb = d[idx + 2] * (1 - fa) + filmB * fa;
+            if ((x >= s1a && x <= s1b) || (x >= s2a && x <= s2b) || (x >= s3a && x <= s3b)) {
+              rr = rr * (1 - sheenA) + 255 * sheenA;
+              gg = gg * (1 - sheenA) + 255 * sheenA;
+              bb = bb * (1 - sheenA) + 255 * sheenA;
+            }
+            if (rimDark > 0) {
+              const rd = 1 - rimDark;
+              rr *= rd; gg *= rd; bb *= rd;
+            }
+            d[idx] = Math.round(rr);
+            d[idx + 1] = Math.round(gg);
+            d[idx + 2] = Math.round(bb);
+          }
+        }
+      }
       cctx.putImageData(id, 0, 0);
     }
 
-    // 2) Точная векторная тонировка стёкол по полигонам CAR_WINDOWS (сглаженные края, 0 пропущенных пикселей)
-    if (needTint && winPolys) {
+    // 2b) Стандартная векторная тонировка стёкол по полигонам CAR_WINDOWS (если нет пользовательской маски)
+    if (needTint && winPolys && !customTintMask) {
       applyWindowTintOverlay(cctx, w, h, winPolys, tint);
     }
-    if (tintedSpriteCache.size >= 28) {
-      const oldest = tintedSpriteCache.keys().next().value;
-      tintedSpriteCache.delete(oldest);
+    if (!overrideMaskCanvas) {
+      if (tintedSpriteCache.size >= 28) {
+        const oldest = tintedSpriteCache.keys().next().value;
+        tintedSpriteCache.delete(oldest);
+      }
+      tintedSpriteCache.set(key, cv);
     }
-    tintedSpriteCache.set(key, cv);
     return cv;
   }
 
@@ -2348,7 +2457,7 @@ const CarArt = (() => {
         const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
         const sw = box.w * s;
         const sh = sw * img.naturalHeight / img.naturalWidth;
-        cachedDrawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
+        cachedDrawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now, o.overrideMaskCanvas || null);
         ctx.drawImage(cachedDrawImg, box.x * s, -(box.y * s + sh), sw, sh);
       }
     } else {
@@ -2708,7 +2817,7 @@ const CarArt = (() => {
       const box = sp.spriteBox || { x: 0, y: 0, w: sp.length };
       const sw = box.w * s;
       const sh = sw * img.naturalHeight / img.naturalWidth;
-      const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now);
+      const drawImg = getTintedSprite(img, sp, color, t.admin_paint, t.tint, now, o.overrideMaskCanvas || null);
       ctx.drawImage(drawImg, box.x * s, -(box.y * s + sh), sw, sh);
       ctx.restore();
     }
@@ -2719,6 +2828,7 @@ const CarArt = (() => {
     if (!spriteCache[src]) {
       const im = new Image();
       im.onload = () => {
+        if (src.includes('/masks/')) { tintedSpriteCache.clear(); maskDataCache.clear(); }
         try { window.dispatchEvent(new CustomEvent('car-sprite-loaded', { detail: src })); } catch (_) {}
       };
       im.src = src;
@@ -2726,8 +2836,8 @@ const CarArt = (() => {
     }
     return spriteCache[src];
   }
-  // Предзагрузка спрайтов машин и тюнинга, чтобы в гараже/заезде открывались мгновенно
-  Object.values(SPECS).forEach((s) => { if (s.sprite) loadSprite(s.sprite); });
+  // Предзагрузка спрайтов машин, масок и тюнинга, чтобы в гараже/заезде открывались мгновенно
+  Object.values(SPECS).forEach((s) => { if (s.sprite) loadSprite(s.sprite); if (s.mask) loadSprite(s.mask); });
   Object.values(TUNING_SPRITES).forEach((ts) => { if (ts.src) loadSprite(ts.src); });
   new Set(Object.values(RIM_SPRITES)).forEach((rs) => loadSprite(rs));
   NO_SPOILER_CARS.forEach((c) => { if (SPECS[c] && SPECS[c].noSpoiler == null) SPECS[c].noSpoiler = true; });
@@ -2789,5 +2899,5 @@ const CarArt = (() => {
 
   function headlightRgb(key) { return HEADLIGHT_RGB[key] || HEADLIGHT_RGB.stock; }
 
-  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, lightbarBeamOrigin, SPECS, NO_SPOILER_CARS, TUNING_SPRITES, RIM_SPRITES };
+  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, lightbarBeamOrigin, getTintedSprite, loadSprite, clearTintCache, SPECS, NO_SPOILER_CARS, TUNING_SPRITES, RIM_SPRITES };
 })();

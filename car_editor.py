@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import os
@@ -21,6 +22,7 @@ FRONTEND_DIR = ROOT / "frontend"
 CARS_JS = FRONTEND_DIR / "js" / "cars.js"
 TUNE_STAGE_JS = FRONTEND_DIR / "js" / "tune_stage.js"
 INDEX_HTML = FRONTEND_DIR / "index.html"
+MASKS_DIR = FRONTEND_DIR / "img" / "masks"
 PORT = int(os.environ.get("CAR_EDITOR_PORT", "8089"))
 
 
@@ -256,6 +258,84 @@ def save_tune_stage_cfg(cfg: dict, bump_cache: bool = True) -> dict:
     return {"ok": True, "tune_stage_v": new_ver}
 
 
+def save_car_mask(code: str, png_b64: str = "", empty: bool = False, bump_cache: bool = True) -> dict:
+    if not re.fullmatch(r"[a-z0-9_]+", code):
+        raise ValueError(f"Некорректный код машины: {code}")
+
+    MASKS_DIR.mkdir(parents=True, exist_ok=True)
+    mask_file = MASKS_DIR / f"{code}.png"
+
+    if empty or not png_b64:
+        if mask_file.exists():
+            mask_file.unlink()
+        mask_rel = None
+    else:
+        b64_data = png_b64.split(",", 1)[1] if "," in png_b64 else png_b64
+        raw = base64.b64decode(b64_data)
+        if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+            raise ValueError("Некорректные PNG-данные маски")
+        mask_file.write_bytes(raw)
+        mask_rel = f"img/masks/{code}.png"
+
+    src = CARS_JS.read_text(encoding="utf-8")
+    specs_start = src.index("const SPECS = {")
+    specs_end = src.index("\n  };\n", specs_start)
+    body = src[specs_start:specs_end]
+
+    m = re.search(
+        rf"(^    {re.escape(code)}:\s*\{{)(.*?)(?=^    [a-z0-9_]+:\s*\{{|\Z)",
+        body,
+        re.M | re.S,
+    )
+    if not m:
+        raise ValueError(f"Машина '{code}' не найдена в SPECS ({CARS_JS.name})")
+
+    car_head, car_blk = m.group(1), m.group(2)
+    mask_line_pat = re.compile(r"\n[ \t]*mask:\s*'([^']*)',?")
+    mask_inline_pat = re.compile(r",\s*mask:\s*'([^']*)'")
+    final_mask_url = None
+
+    if mask_rel is None:
+        car_blk = mask_line_pat.sub("", car_blk, count=1)
+        car_blk = mask_inline_pat.sub("", car_blk, count=1)
+    else:
+        existing_m = re.search(r"\bmask:\s*'[^']*\?v=(\d+)'", car_blk)
+        mv = int(existing_m.group(1)) + 1 if existing_m else 1
+        final_mask_url = f"{mask_rel}?v={mv}"
+        if re.search(r"\bmask:\s*'[^']*'", car_blk):
+            car_blk = re.sub(r"(\bmask:\s*')[^']*(')", rf"\g<1>{final_mask_url}\g<2>", car_blk, count=1)
+        else:
+            sp_anchor = re.search(r"([ \t]*sprite:\s*'[^']*',)", car_blk)
+            if sp_anchor:
+                car_blk = (
+                    car_blk[: sp_anchor.end()]
+                    + f"\n      mask: '{final_mask_url}',"
+                    + car_blk[sp_anchor.end() :]
+                )
+            else:
+                car_blk = f"\n      mask: '{final_mask_url}'," + car_blk
+
+    new_body = body[: m.start()] + car_head + car_blk + body[m.end() :]
+    new_src = src[:specs_start] + new_body + src[specs_end:]
+
+    ok, diag = check_js_brackets(new_src)
+    if not ok:
+        raise RuntimeError(f"Отмена сохранения маски — нарушен баланс скобок JS ({diag})")
+
+    CARS_JS.write_text(new_src, encoding="utf-8", newline="\n")
+
+    new_ver = None
+    if bump_cache and INDEX_HTML.exists():
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        vm = re.search(r"(js/cars\.js\?v=)(\d+)", html)
+        if vm:
+            new_ver = int(vm.group(2)) + 1
+            html = html[: vm.start(2)] + str(new_ver) + html[vm.end(2) :]
+            INDEX_HTML.write_text(html, encoding="utf-8", newline="\n")
+
+    return {"ok": True, "code": code, "mask": final_mask_url, "cars_js_v": new_ver}
+
+
 EDITOR_HTML = r"""<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -321,6 +401,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     <div style="display:inline-flex;gap:4px">
       <button class="btn sm active" id="mode-points">📍 Точки авто</button>
       <button class="btn sm" id="mode-lift">🏗️ Подъёмник тюнинга</button>
+      <button class="btn sm" id="mode-paint">🖌️ Покраска и Тонер</button>
     </div>
   </div>
   <div class="top-actions">
@@ -469,9 +550,47 @@ EDITOR_HTML = r"""<!DOCTYPE html>
 
   const liftCfg = { ...TuneStage.CFG };
   const liftOrig = { ...TuneStage.CFG };
-  let editorMode = 'points'; // 'points' | 'lift'
+  let editorMode = 'points'; // 'points' | 'lift' | 'paint'
   let liftBox = { vx: 0, vy: 0, vw: 420, vh: 205, s: 50 };
   let dragLift = null;
+
+  const PAINT_BRUSHES = [
+    { id: 'paint_add',   key: '1', label: '🖌️ +Красить кузов',  desc: 'Докрашивает пропущенные линии и пятна', color: '#ff3b5c' },
+    { id: 'paint_block', key: '2', label: '🛡️ −Не красить',      desc: 'Защищает хром, фары и детали от покраски', color: '#38bdf8' },
+    { id: 'tint_add',    key: '3', label: '🕶️ +Тонировать окно', desc: 'Добавляет тонировку на пропущенные участки стёкол', color: '#22c55e' },
+    { id: 'tint_block',  key: '4', label: '🪟 −Убрать тонер',    desc: 'Снимает лишнюю тонировку со стоек, зеркал и рамок', color: '#facc15' },
+    { id: 'erase',       key: '5', label: '🧽 Ластик (авто)',    desc: 'Стирает ручную правку (возвращает авто-режим)', color: '#94a3b8' },
+  ];
+  const PAINT_SWATCHES = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#e8ecf2', '#1b1d24'];
+  const paintState = {
+    code: null,
+    brush: 'paint_add',
+    size: 12,
+    zoom: 1.15,
+    panX: 0,
+    panY: 0,
+    showOverlay: true,
+    overlayAlpha: 0.46,
+    testColor: '#e53935',
+    testTint: 'bunker',
+    maskCv: null,
+    maskCtx: null,
+    overlayCv: null,
+    overlayCtx: null,
+    previewCv: null,
+    srcAlpha: null,
+    dirtyPreview: true,
+    dirtyOverlay: true,
+    dirtyMask: false,
+    undoStack: [],
+    drawing: false,
+    panning: false,
+    spaceDown: false,
+    lastImgPt: null,
+    panStart: null,
+    cursorScr: null,
+    view: { x: 0, y: 0, w: 0, h: 0, scale: 1, iw: 0, ih: 0 },
+  };
 
   let curCode = CODES.includes('vaz2101') ? 'vaz2101' : CODES[0];
   let selectedHandle = 'headlight';
@@ -504,7 +623,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
       const div = document.createElement('div');
       div.className = 'car-item' + (c === curCode ? ' active' : '');
       const dot = dirty.has(c) ? '<span class="dot" title="Есть несохранённые правки"></span>' : '';
-      div.innerHTML = `<span>${dot}${c}</span><span class="tag">${sp.sprite ? '2D' : 'VEC'}</span>`;
+      const mBadge = sp.mask ? '<span class="tag" style="color:#4bf292;margin-right:3px" title="Есть маска покраски/тонера">🎨</span>' : '';
+      div.innerHTML = `<span>${dot}${c}</span><span>${mBadge}<span class="tag">${sp.sprite ? '2D' : 'VEC'}</span></span>`;
       div.onclick = () => selectCar(c);
       box.appendChild(div);
     });
@@ -515,6 +635,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     const sp = CarArt.SPECS[code];
     if (!sp.spoilerPt) sp.spoilerPt = [...originals[code].spoilerPt];
     $('cur-car-badge').textContent = `· ${code} (${sp.length.toFixed(2)} м)`;
+    if (editorMode === 'paint') loadPaintMaskForCar(code);
     renderCarList();
     renderInspector();
   }
@@ -579,8 +700,397 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     box.appendChild(c2);
   }
 
+  function initPaintBuffersFromImage(code, im, sp) {
+    if (paintState.code !== code) return;
+    const iw = im.naturalWidth, ih = im.naturalHeight;
+    if (!iw || !ih) return;
+    const mcv = document.createElement('canvas');
+    mcv.width = iw; mcv.height = ih;
+    const mctx = mcv.getContext('2d', { willReadFrequently: true });
+    mctx.clearRect(0, 0, iw, ih);
+
+    const ocv = document.createElement('canvas');
+    ocv.width = iw; ocv.height = ih;
+    const octx = ocv.getContext('2d', { willReadFrequently: true });
+
+    // Сохраняем альфу исходного спрайта, чтобы кисти не вылезали за силуэт машины
+    let srcAlpha = null;
+    try {
+      const scv = document.createElement('canvas');
+      scv.width = iw; scv.height = ih;
+      const sctx = scv.getContext('2d', { willReadFrequently: true });
+      sctx.drawImage(im, 0, 0);
+      const sd = sctx.getImageData(0, 0, iw, ih).data;
+      srcAlpha = new Uint8Array(iw * ih);
+      for (let i = 0, len = iw * ih; i < len; i++) srcAlpha[i] = sd[i * 4 + 3];
+    } catch (_) { srcAlpha = null; }
+
+    paintState.maskCv = mcv;
+    paintState.maskCtx = mctx;
+    paintState.overlayCv = ocv;
+    paintState.overlayCtx = octx;
+    paintState.srcAlpha = srcAlpha;
+    paintState.previewCv = null;
+    paintState.undoStack = [];
+    paintState.dirtyMask = false;
+    paintState.dirtyPreview = true;
+    paintState.dirtyOverlay = true;
+    paintState.panX = 0;
+    paintState.panY = 0;
+    paintState.zoom = 1.15;
+
+    if (sp.mask) {
+      const mim = new Image();
+      mim.onload = () => {
+        if (paintState.code !== code || !paintState.maskCtx) return;
+        paintState.maskCtx.clearRect(0, 0, iw, ih);
+        paintState.maskCtx.imageSmoothingEnabled = false;
+        paintState.maskCtx.drawImage(mim, 0, 0, iw, ih);
+        paintState.dirtyPreview = true;
+        paintState.dirtyOverlay = true;
+      };
+      const sep = sp.mask.includes('?') ? '&' : '?';
+      mim.src = '/' + sp.mask + sep + '_ed=' + Date.now();
+    }
+  }
+
+  function loadPaintMaskForCar(code) {
+    paintState.code = code;
+    paintState.maskCv = null;
+    paintState.maskCtx = null;
+    paintState.overlayCv = null;
+    paintState.overlayCtx = null;
+    paintState.previewCv = null;
+    paintState.srcAlpha = null;
+    paintState.undoStack = [];
+    paintState.dirtyMask = false;
+    paintState.dirtyPreview = true;
+    paintState.dirtyOverlay = true;
+
+    const sp = CarArt.SPECS[code];
+    if (!sp || !sp.sprite) return;
+    const im = CarArt.loadSprite(sp.sprite);
+    if (!im) return;
+    if (im.complete && im.naturalWidth > 0) {
+      initPaintBuffersFromImage(code, im, sp);
+    } else {
+      im.addEventListener('load', () => initPaintBuffersFromImage(code, im, sp), { once: true });
+    }
+  }
+
+  function pushPaintUndo() {
+    if (!paintState.maskCtx || !paintState.maskCv) return;
+    const snap = paintState.maskCtx.getImageData(0, 0, paintState.maskCv.width, paintState.maskCv.height);
+    paintState.undoStack.push(snap);
+    if (paintState.undoStack.length > 25) paintState.undoStack.shift();
+  }
+
+  function undoPaint() {
+    if (!paintState.maskCtx || !paintState.undoStack.length) {
+      toast('Нечего отменять', true);
+      return;
+    }
+    const snap = paintState.undoStack.pop();
+    paintState.maskCtx.putImageData(snap, 0, 0);
+    paintState.dirtyPreview = true;
+    paintState.dirtyOverlay = true;
+    paintState.dirtyMask = true;
+    toast('↩️ Действие отменено');
+  }
+
+  function stampMaskLine(x0, y0, x1, y1) {
+    const mcv = paintState.maskCv, mctx = paintState.maskCtx;
+    if (!mcv || !mctx) return;
+    const iw = mcv.width, ih = mcv.height;
+    const rad = Math.max(1, paintState.size);
+    const r2 = rad * rad;
+    const minX = Math.max(0, Math.floor(Math.min(x0, x1) - rad - 1));
+    const minY = Math.max(0, Math.floor(Math.min(y0, y1) - rad - 1));
+    const maxX = Math.min(iw - 1, Math.ceil(Math.max(x0, x1) + rad + 1));
+    const maxY = Math.min(ih - 1, Math.ceil(Math.max(y0, y1) + rad + 1));
+    const bw = maxX - minX + 1, bh = maxY - minY + 1;
+    if (bw <= 0 || bh <= 0) return;
+
+    const imgData = mctx.getImageData(minX, minY, bw, bh);
+    const d = imgData.data;
+    const srcA = paintState.srcAlpha;
+    const brush = paintState.brush;
+
+    const dx = x1 - x0, dy = y1 - y0;
+    const segLen2 = dx * dx + dy * dy;
+
+    for (let ly = 0; ly < bh; ly++) {
+      const py = minY + ly;
+      const rowOff = ly * bw;
+      const srcRow = py * iw;
+      for (let lx = 0; lx < bw; lx++) {
+        const px = minX + lx;
+        // Расстояние до отрезка (x0,y0)-(x1,y1)
+        let t = 0;
+        if (segLen2 > 1e-6) {
+          t = ((px - x0) * dx + (py - y0) * dy) / segLen2;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+        }
+        const cx = x0 + dx * t, cy = y0 + dy * t;
+        const ddx = px - cx, ddy = py - cy;
+        if (ddx * ddx + ddy * ddy > r2) continue;
+
+        if (brush !== 'erase' && srcA && srcA[srcRow + px] < 12) continue;
+
+        const idx = (rowOff + lx) * 4;
+        if (brush === 'erase') {
+          d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
+        } else if (brush === 'paint_add') {
+          if (d[idx + 3] <= 40) d[idx + 1] = 0;
+          d[idx] = 255; d[idx + 2] = 0; d[idx + 3] = 255;
+        } else if (brush === 'paint_block') {
+          if (d[idx + 3] <= 40) d[idx + 1] = 0;
+          d[idx] = 100; d[idx + 2] = 0; d[idx + 3] = 255;
+        } else if (brush === 'tint_add') {
+          if (d[idx + 3] <= 40) d[idx] = 0;
+          d[idx + 1] = 255; d[idx + 2] = 0; d[idx + 3] = 255;
+        } else if (brush === 'tint_block') {
+          if (d[idx + 3] <= 40) d[idx] = 0;
+          d[idx + 1] = 100; d[idx + 2] = 0; d[idx + 3] = 255;
+        }
+      }
+    }
+    mctx.putImageData(imgData, minX, minY);
+    paintState.dirtyPreview = true;
+    paintState.dirtyOverlay = true;
+    paintState.dirtyMask = true;
+  }
+
+  function rebuildPaintOverlay() {
+    if (!paintState.maskCv || !paintState.overlayCtx) return;
+    const iw = paintState.maskCv.width, ih = paintState.maskCv.height;
+    const md = paintState.maskCtx.getImageData(0, 0, iw, ih).data;
+    const out = paintState.overlayCtx.createImageData(iw, ih);
+    const od = out.data;
+    for (let i = 0, n = iw * ih * 4; i < n; i += 4) {
+      if (md[i + 3] <= 40) continue;
+      const mR = md[i], mG = md[i + 1];
+      let rr = 0, gg = 0, bb = 0, cnt = 0;
+      if (mR >= 180) { rr += 255; gg += 59; bb += 92; cnt++; }
+      else if (mR >= 60) { rr += 56; gg += 189; bb += 248; cnt++; }
+      if (mG >= 180) { rr += 34; gg += 197; bb += 94; cnt++; }
+      else if (mG >= 60) { rr += 250; gg += 204; bb += 21; cnt++; }
+      if (cnt > 0) {
+        od[i] = Math.round(rr / cnt);
+        od[i + 1] = Math.round(gg / cnt);
+        od[i + 2] = Math.round(bb / cnt);
+        od[i + 3] = 255;
+      }
+    }
+    paintState.overlayCtx.putImageData(out, 0, 0);
+    paintState.dirtyOverlay = false;
+  }
+
+  function clearPaintMaskChannel(channel) {
+    if (!paintState.maskCv || !paintState.maskCtx) return;
+    pushPaintUndo();
+    const iw = paintState.maskCv.width, ih = paintState.maskCv.height;
+    if (channel === 'all') {
+      paintState.maskCtx.clearRect(0, 0, iw, ih);
+    } else {
+      const id = paintState.maskCtx.getImageData(0, 0, iw, ih);
+      const d = id.data;
+      for (let i = 0, n = d.length; i < n; i += 4) {
+        if (d[i + 3] <= 40) continue;
+        if (channel === 'paint') d[i] = 0;
+        if (channel === 'tint') d[i + 1] = 0;
+        if (d[i] < 60 && d[i + 1] < 60) d[i + 3] = 0;
+      }
+      paintState.maskCtx.putImageData(id, 0, 0);
+    }
+    paintState.dirtyPreview = true;
+    paintState.dirtyOverlay = true;
+    paintState.dirtyMask = true;
+  }
+
+  async function savePaintMask() {
+    const sp = CarArt.SPECS[curCode];
+    if (!sp || !sp.sprite || !paintState.maskCv || !paintState.maskCtx) {
+      toast('У этой машины нет 2D-спрайта для маски', true);
+      return;
+    }
+    const iw = paintState.maskCv.width, ih = paintState.maskCv.height;
+    const md = paintState.maskCtx.getImageData(0, 0, iw, ih).data;
+    let hasPixels = false;
+    for (let i = 0, n = md.length; i < n; i += 4) {
+      if (md[i + 3] > 40 && (md[i] >= 60 || md[i + 1] >= 60)) { hasPixels = true; break; }
+    }
+    const btn = $('btn-save');
+    btn.disabled = true;
+    try {
+      const payload = {
+        code: curCode,
+        empty: !hasPixels,
+        png_b64: hasPixels ? paintState.maskCv.toDataURL('image/png') : '',
+        bump_cache: $('chk-bump').checked,
+      };
+      const res = await fetch('/api/save_mask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const j = await res.json();
+      if (!res.ok || !j.ok) throw new Error(j.error || 'Ошибка сохранения маски');
+      if (j.mask) {
+        sp.mask = j.mask;
+        CarArt.loadSprite(sp.mask);
+      } else {
+        delete sp.mask;
+      }
+      CarArt.clearTintCache();
+      paintState.dirtyMask = false;
+      renderCarList();
+      btn.classList.add('save-ok');
+      setTimeout(() => btn.classList.remove('save-ok'), 900);
+      toast(
+        (j.mask ? `✅ Маска ${curCode} сохранена (${j.mask})` : `🧹 Пустая маска ${curCode} удалена`)
+        + (j.cars_js_v ? ` · ?v=${j.cars_js_v}` : '')
+      );
+    } catch (err) {
+      toast('❌ ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderPaintInspector() {
+    const sp = CarArt.SPECS[curCode];
+    const box = $('inspector');
+    box.innerHTML = '';
+
+    if (!sp || !sp.sprite) {
+      const c = document.createElement('div');
+      c.className = 'card';
+      c.innerHTML = `<div class="card-head">Нет 2D-спрайта</div><p style="font-size:12px;color:var(--muted)">Выберите в списке слева машину с тегом <b>2D</b>.</p>`;
+      box.appendChild(c);
+      return;
+    }
+
+    // Карточка 1: Кисти (покраска и тонировка раздельно)
+    const cBrush = document.createElement('div');
+    cBrush.className = 'card selected';
+    cBrush.innerHTML = `<div class="card-head"><span>🖌️ Кисть (клавиши 1–5)</span></div>`;
+    const bList = document.createElement('div');
+    bList.style.cssText = 'display:flex;flex-direction:column;gap:5px';
+    PAINT_BRUSHES.forEach((b) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn sm' + (paintState.brush === b.id ? ' active' : '');
+      btn.style.cssText = 'justify-content:flex-start;text-align:left;padding:6px 8px;width:100%';
+      btn.title = b.desc;
+      btn.innerHTML = `<span class="swatch" style="background:${b.color};flex-shrink:0;margin-right:4px"></span><span style="flex:1">${b.label}</span><span style="color:var(--muted);font-size:10.5px">[${b.key}]</span>`;
+      btn.onclick = () => { paintState.brush = b.id; renderPaintInspector(); };
+      bList.appendChild(btn);
+    });
+    const curB = PAINT_BRUSHES.find((x) => x.id === paintState.brush);
+    const bDesc = document.createElement('div');
+    bDesc.style.cssText = 'font-size:11px;color:var(--muted);margin-top:2px;line-height:1.35';
+    bDesc.textContent = curB ? curB.desc : '';
+    cBrush.appendChild(bList);
+    cBrush.appendChild(bDesc);
+    box.appendChild(cBrush);
+
+    // Карточка 2: Размер кисти и зум
+    const cSize = document.createElement('div');
+    cSize.className = 'card';
+    cSize.innerHTML = `
+      <div class="card-head"><span>⚙️ Параметры кисти и вида</span></div>
+      <label class="field"><span>Размер кисти ([ / ]): <b id="lbl-bsz">${paintState.size} px</b></span>
+        <input type="range" id="rng-bsz" min="1" max="45" step="1" value="${paintState.size}">
+      </label>
+      <label class="field"><span>Зум (колёсико мыши): <b id="lbl-pzm">${paintState.zoom.toFixed(2)}×</b></span>
+        <input type="range" id="rng-pzm" min="0.7" max="8" step="0.1" value="${paintState.zoom}">
+      </label>
+      <label class="chk-row" style="margin-top:2px"><input type="checkbox" id="chk-pov" ${paintState.showOverlay ? 'checked' : ''}> Показывать цветную маску (O)</label>
+      <label class="field"><span>Прозрачность маски: <b id="lbl-poa">${Math.round(paintState.overlayAlpha * 100)}%</b></span>
+        <input type="range" id="rng-poa" min="0.1" max="0.9" step="0.05" value="${paintState.overlayAlpha}">
+      </label>`;
+    cSize.querySelector('#rng-bsz').oninput = (e) => {
+      paintState.size = parseInt(e.target.value, 10) || 1;
+      cSize.querySelector('#lbl-bsz').textContent = `${paintState.size} px`;
+    };
+    cSize.querySelector('#rng-pzm').oninput = (e) => {
+      paintState.zoom = parseFloat(e.target.value) || 1;
+      cSize.querySelector('#lbl-pzm').textContent = `${paintState.zoom.toFixed(2)}×`;
+    };
+    cSize.querySelector('#chk-pov').onchange = (e) => { paintState.showOverlay = e.target.checked; };
+    cSize.querySelector('#rng-poa').oninput = (e) => {
+      paintState.overlayAlpha = parseFloat(e.target.value) || 0.45;
+      cSize.querySelector('#lbl-poa').textContent = `${Math.round(paintState.overlayAlpha * 100)}%`;
+    };
+    box.appendChild(cSize);
+
+    // Карточка 3: Тест покраски и тонировки
+    const cTest = document.createElement('div');
+    cTest.className = 'card';
+    cTest.innerHTML = `<div class="card-head"><span>🎨 Проверка цвета и тонера</span></div>`;
+    const swRow = document.createElement('div');
+    swRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;align-items:center';
+    PAINT_SWATCHES.forEach((hex) => {
+      const sBtn = document.createElement('button');
+      sBtn.type = 'button';
+      sBtn.style.cssText = `width:24px;height:24px;border-radius:6px;background:${hex};border:2px solid ${paintState.testColor.toLowerCase() === hex ? '#fff' : '#3a415a'};cursor:pointer`;
+      sBtn.title = hex;
+      sBtn.onclick = () => {
+        paintState.testColor = hex;
+        paintState.dirtyPreview = true;
+        renderPaintInspector();
+      };
+      swRow.appendChild(sBtn);
+    });
+    const colPick = document.createElement('input');
+    colPick.type = 'color';
+    colPick.value = paintState.testColor;
+    colPick.style.cssText = 'width:28px;height:24px;border:none;background:none;cursor:pointer';
+    colPick.oninput = () => { paintState.testColor = colPick.value; paintState.dirtyPreview = true; };
+    swRow.appendChild(colPick);
+    cTest.appendChild(swRow);
+
+    const tintRow = document.createElement('div');
+    tintRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:4px';
+    [['bunker', 'Бункер'], ['dark', 'Тёмная'], ['none', 'Без']].forEach(([val, lbl]) => {
+      const tBtn = document.createElement('button');
+      tBtn.type = 'button';
+      tBtn.className = 'btn sm' + (paintState.testTint === val ? ' active' : '');
+      tBtn.style.justifyContent = 'center';
+      tBtn.textContent = lbl;
+      tBtn.onclick = () => { paintState.testTint = val; paintState.dirtyPreview = true; renderPaintInspector(); };
+      tintRow.appendChild(tBtn);
+    });
+    cTest.appendChild(tintRow);
+    box.appendChild(cTest);
+
+    // Карточка 4: Действия и сохранение
+    const cAct = document.createElement('div');
+    cAct.className = 'card';
+    cAct.innerHTML = `<div class="card-head"><span>💾 Маска ${curCode}</span></div>
+      <div class="grid2">
+        <button type="button" class="btn sm" id="btn-p-undo">↩️ Отмена</button>
+        <button type="button" class="btn sm" id="btn-p-center">🎯 Центр</button>
+      </div>
+      <div class="grid2">
+        <button type="button" class="btn sm" id="btn-p-clr-paint" title="Очистить только правки кузова">🧹 Кузов</button>
+        <button type="button" class="btn sm" id="btn-p-clr-tint" title="Очистить только правки тонера">🧹 Тонер</button>
+      </div>
+      <button type="button" class="btn sm" id="btn-p-clr-all" style="color:#fca5a5">🗑️ Очистить всю маску</button>
+      <button type="button" class="btn primary" id="btn-p-save" style="margin-top:2px">💾 Сохранить маску (Ctrl+S)</button>`;
+    cAct.querySelector('#btn-p-undo').onclick = undoPaint;
+    cAct.querySelector('#btn-p-center').onclick = () => { paintState.panX = 0; paintState.panY = 0; paintState.zoom = 1.15; renderPaintInspector(); };
+    cAct.querySelector('#btn-p-clr-paint').onclick = () => { clearPaintMaskChannel('paint'); toast('🧹 Маска покраски очищена'); };
+    cAct.querySelector('#btn-p-clr-tint').onclick = () => { clearPaintMaskChannel('tint'); toast('🧹 Маска тонировки очищена'); };
+    cAct.querySelector('#btn-p-clr-all').onclick = () => { clearPaintMaskChannel('all'); toast('🗑️ Вся маска очищена (нажми Сохранить)'); };
+    cAct.querySelector('#btn-p-save').onclick = savePaintMask;
+    box.appendChild(cAct);
+  }
+
   function renderInspector() {
     if (editorMode === 'lift') { renderLiftInspector(); return; }
+    if (editorMode === 'paint') { renderPaintInspector(); return; }
     const sp = CarArt.SPECS[curCode];
     const box = $('inspector');
     box.innerHTML = '';
@@ -869,6 +1379,79 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     const t = currentTuning();
     const now = performance.now() / 1000;
 
+    if (editorMode === 'paint') {
+      // Шахматный фон, чтобы чётко видеть границы 2D-спрайта
+      ctx.fillStyle = '#151923';
+      ctx.fillRect(0, 0, W, H);
+      const cell = 18;
+      ctx.fillStyle = '#1c2130';
+      for (let yy = 0; yy < H; yy += cell) {
+        for (let xx = ((yy / cell) & 1) ? cell : 0; xx < W; xx += cell * 2) {
+          ctx.fillRect(xx, yy, cell, cell);
+        }
+      }
+      const sp = CarArt.SPECS[curCode];
+      const im = sp && sp.sprite ? CarArt.loadSprite(sp.sprite) : null;
+      if (!im || !im.complete || !im.naturalWidth) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 15px system-ui, Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(sp && sp.sprite ? 'Загрузка спрайта...' : 'У этой машины нет 2D-спрайта — выбери 2D-машину слева', W * 0.5, H * 0.5);
+        ctx.textAlign = 'left';
+        requestAnimationFrame(renderFrame);
+        return;
+      }
+      if (paintState.code !== curCode || !paintState.maskCv) {
+        initPaintBuffersFromImage(curCode, im, sp);
+      }
+      if (paintState.dirtyPreview && paintState.maskCv) {
+        paintState.previewCv = CarArt.getTintedSprite(im, sp, paintState.testColor, 'none', paintState.testTint, 0, paintState.maskCv);
+        paintState.dirtyPreview = false;
+      }
+      if (paintState.dirtyOverlay && paintState.maskCv) {
+        rebuildPaintOverlay();
+      }
+      const iw = im.naturalWidth, ih = im.naturalHeight;
+      const fitScale = Math.min((W - 48) / iw, (H - 64) / ih);
+      const sc = fitScale * paintState.zoom;
+      const dw = iw * sc, dh = ih * sc;
+      const dx = (W - dw) * 0.5 + paintState.panX;
+      const dy = (H - dh) * 0.5 + paintState.panY;
+      paintState.view = { x: dx, y: dy, w: dw, h: dh, scale: sc, iw, ih };
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = paintState.zoom < 3.5;
+      ctx.drawImage(paintState.previewCv || im, dx, dy, dw, dh);
+      if (paintState.showOverlay && paintState.overlayCv) {
+        ctx.globalAlpha = paintState.overlayAlpha;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(paintState.overlayCv, dx, dy, dw, dh);
+      }
+      ctx.restore();
+
+      // Рамка спрайта
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(dx, dy, dw, dh);
+
+      // Кружок курсора кисти
+      if (paintState.cursorScr && !paintState.panning) {
+        const [cx, cy] = paintState.cursorScr;
+        const bMeta = PAINT_BRUSHES.find((b) => b.id === paintState.brush);
+        const rScr = Math.max(2, paintState.size * sc);
+        ctx.save();
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(cx, cy, rScr, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = bMeta ? bMeta.color : '#fff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(cx, cy, rScr, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+      requestAnimationFrame(renderFrame);
+      return;
+    }
+
     if (editorMode === 'lift') {
       ctx.fillStyle = '#0c0e14';
       ctx.fillRect(0, 0, W, H);
@@ -968,14 +1551,61 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     requestAnimationFrame(renderFrame);
   }
 
-  // Перетаскивание точек мышью
+  // Перетаскивание точек мышью / рисование кистью покраски и тонера
   const cv = $('cv');
   function canvasXY(e) {
     const r = cv.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   }
+  function screenToPaintImg(mx, my) {
+    const v = paintState.view;
+    if (!v.scale) return [0, 0];
+    return [(mx - v.x) / v.scale, (my - v.y) / v.scale];
+  }
+  cv.addEventListener('contextmenu', (e) => {
+    if (editorMode === 'paint') e.preventDefault();
+  });
+  cv.addEventListener('wheel', (e) => {
+    if (editorMode !== 'paint') return;
+    e.preventDefault();
+    const [mx, my] = canvasXY(e);
+    const oldZ = paintState.zoom;
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const newZ = Math.max(0.7, Math.min(8.0, Math.round(oldZ * factor * 100) / 100));
+    if (newZ === oldZ) return;
+    // Зумим относительно положения курсора
+    const r = cv.getBoundingClientRect();
+    const cx = r.width * 0.5 + paintState.panX;
+    const cy = r.height * 0.5 + paintState.panY;
+    const ratio = newZ / oldZ;
+    paintState.panX = mx - (mx - cx) * ratio - r.width * 0.5;
+    paintState.panY = my - (my - cy) * ratio - r.height * 0.5;
+    paintState.zoom = newZ;
+    const zInp = $('rng-pzm'), zLbl = $('lbl-pzm');
+    if (zInp) zInp.value = String(newZ);
+    if (zLbl) zLbl.textContent = `${newZ.toFixed(2)}×`;
+  }, { passive: false });
+
   cv.addEventListener('pointerdown', (e) => {
     const [mx, my] = canvasXY(e);
+    if (editorMode === 'paint') {
+      paintState.cursorScr = [mx, my];
+      if (e.button === 1 || e.button === 2 || paintState.spaceDown) {
+        paintState.panning = true;
+        paintState.panStart = { mx, my, panX: paintState.panX, panY: paintState.panY };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (e.button === 0 && paintState.maskCv) {
+        pushPaintUndo();
+        const pt = screenToPaintImg(mx, my);
+        paintState.drawing = true;
+        paintState.lastImgPt = pt;
+        stampMaskLine(pt[0], pt[1], pt[0], pt[1]);
+        cv.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
     if (editorMode === 'lift') {
       const sp = CarArt.SPECS[curCode];
       dragLift = {
@@ -1000,6 +1630,21 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     }
   });
   cv.addEventListener('pointermove', (e) => {
+    if (editorMode === 'paint') {
+      const [mx, my] = canvasXY(e);
+      paintState.cursorScr = [mx, my];
+      if (paintState.panning && paintState.panStart) {
+        paintState.panX = paintState.panStart.panX + (mx - paintState.panStart.mx);
+        paintState.panY = paintState.panStart.panY + (my - paintState.panStart.my);
+        return;
+      }
+      if (paintState.drawing && paintState.lastImgPt) {
+        const pt = screenToPaintImg(mx, my);
+        stampMaskLine(paintState.lastImgPt[0], paintState.lastImgPt[1], pt[0], pt[1]);
+        paintState.lastImgPt = pt;
+      }
+      return;
+    }
     if (editorMode === 'lift' && dragLift) {
       const [mx, my] = canvasXY(e);
       const dx = mx - dragLift.sx, dy = my - dragLift.sy;
@@ -1029,18 +1674,55 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     markDirty();
     renderInspector();
   });
-  cv.addEventListener('pointerup', () => { dragHandle = null; dragLift = null; });
-  cv.addEventListener('pointercancel', () => { dragHandle = null; dragLift = null; });
+  cv.addEventListener('pointerup', () => {
+    dragHandle = null; dragLift = null;
+    paintState.drawing = false; paintState.panning = false; paintState.lastImgPt = null;
+  });
+  cv.addEventListener('pointercancel', () => {
+    dragHandle = null; dragLift = null;
+    paintState.drawing = false; paintState.panning = false; paintState.lastImgPt = null;
+  });
+  cv.addEventListener('pointerleave', () => { paintState.cursorScr = null; });
 
-  // Стрелки клавиатуры (сдвиг 0.01 м) + Q/E (наклон выбранного предмета) + Ctrl+S
+  // Стрелки клавиатуры (сдвиг 0.01 м) + Q/E (наклон выбранного предмета) + Ctrl+S / кисти 1-5
   const ANG_FOR_HANDLE = { spoilerPt: 'spoilerAng', roof: 'roofAng', roofRackPt: 'roofRackAng' };
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') paintState.spaceDown = false;
+  });
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
       e.preventDefault();
-      saveCurrentCar();
+      if (editorMode === 'paint') savePaintMask();
+      else saveCurrentCar();
       return;
     }
     if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if (editorMode === 'paint') {
+      if (e.code === 'Space') { e.preventDefault(); paintState.spaceDown = true; return; }
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undoPaint(); return; }
+      const digitMap = { Digit1: 'paint_add', Digit2: 'paint_block', Digit3: 'tint_add', Digit4: 'tint_block', Digit5: 'erase' };
+      if (digitMap[e.code]) {
+        paintState.brush = digitMap[e.code];
+        renderPaintInspector();
+        return;
+      }
+      if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+        e.preventDefault();
+        const delta = (e.code === 'BracketRight' ? 1 : -1) * (e.shiftKey ? 5 : 2);
+        paintState.size = Math.max(1, Math.min(45, paintState.size + delta));
+        const szInp = $('rng-bsz'), szLbl = $('lbl-bsz');
+        if (szInp) szInp.value = String(paintState.size);
+        if (szLbl) szLbl.textContent = `${paintState.size} px`;
+        return;
+      }
+      if (e.code === 'KeyO') {
+        paintState.showOverlay = !paintState.showOverlay;
+        const chk = $('chk-pov');
+        if (chk) chk.checked = paintState.showOverlay;
+        return;
+      }
+      return;
+    }
     const sp = CarArt.SPECS[curCode];
     if (['KeyQ', 'KeyE', 'BracketLeft', 'BracketRight'].includes(e.code)) {
       const aKey = ANG_FOR_HANDLE[selectedHandle];
@@ -1120,16 +1802,36 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     editorMode = m;
     $('mode-points').classList.toggle('active', m === 'points');
     $('mode-lift').classList.toggle('active', m === 'lift');
-    $('hint-bar').innerHTML = m === 'lift'
-      ? '<b>Мышью</b> тяни машину на подъёмнике (<b>Shift</b> — общий сдвиг для всех авто) · ползунки справа настраивают фон, высоту, лапы и стойку'
-      : '<b>Мышью</b> тяни точки · <b>↑↓←→</b> сдвиг 0.01 м · <b>Q / E</b> наклон выбранного предмета (±1°, с <b>Shift</b> ±5°) · <b>Ctrl+S</b> сохранить';
+    $('mode-paint').classList.toggle('active', m === 'paint');
+    const tb = document.querySelector('.toolbar');
+    if (tb) tb.style.display = m === 'paint' ? 'none' : '';
+    $('btn-save').textContent = m === 'paint'
+      ? '💾 Сохранить маску (Ctrl+S)'
+      : '💾 Сохранить в cars.js (Ctrl+S)';
+    if (m === 'paint') {
+      loadPaintMaskForCar(curCode);
+      $('hint-bar').innerHTML = '<b>ЛКМ</b> рисовать · <b>ПКМ / Пробел+ЛКМ</b> двигать · <b>Колёсико</b> зум · <b>1–5</b> кисти · <b>[ / ]</b> размер · <b>O</b> маска · <b>Ctrl+Z</b> отмена · <b>Ctrl+S</b> сохранить';
+    } else if (m === 'lift') {
+      $('hint-bar').innerHTML = '<b>Мышью</b> тяни машину на подъёмнике (<b>Shift</b> — общий сдвиг для всех авто) · ползунки справа настраивают фон, высоту, лапы и стойку';
+    } else {
+      $('hint-bar').innerHTML = '<b>Мышью</b> тяни точки · <b>↑↓←→</b> сдвиг 0.01 м · <b>Q / E</b> наклон выбранного предмета (±1°, с <b>Shift</b> ±5°) · <b>Ctrl+S</b> сохранить';
+    }
     renderInspector();
   }
   $('mode-points').onclick = () => setMode('points');
   $('mode-lift').onclick = () => setMode('lift');
+  $('mode-paint').onclick = () => setMode('paint');
 
-  $('btn-save').onclick = saveCurrentCar;
+  $('btn-save').onclick = () => {
+    if (editorMode === 'paint') savePaintMask();
+    else saveCurrentCar();
+  };
   $('btn-reset').onclick = () => {
+    if (editorMode === 'paint') {
+      loadPaintMaskForCar(curCode);
+      toast(`↩️ Несохранённые правки маски ${curCode} сброшены`);
+      return;
+    }
     if (editorMode === 'lift') {
       Object.assign(liftCfg, liftOrig);
       const sp = CarArt.SPECS[curCode];
@@ -1231,13 +1933,15 @@ class EditorHandler(BaseHTTPRequestHandler):
         ctype, _ = mimetypes.guess_type(str(target))
         if target.suffix == ".webp":
             ctype = "image/webp"
+        elif target.suffix == ".png":
+            ctype = "image/png"
         elif target.suffix == ".js":
             ctype = "application/javascript; charset=utf-8"
         self._send_bytes(200, target.read_bytes(), ctype or "application/octet-stream")
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ("/api/save", "/api/save_lift"):
+        if path not in ("/api/save", "/api/save_lift", "/api/save_mask"):
             self._send_bytes(404, b'{"ok":false,"error":"Not found"}', "application/json")
             return
         try:
@@ -1247,6 +1951,13 @@ class EditorHandler(BaseHTTPRequestHandler):
             if path == "/api/save_lift":
                 res = save_tune_stage_cfg(
                     body.get("cfg") or {},
+                    bump_cache=bool(body.get("bump_cache", True)),
+                )
+            elif path == "/api/save_mask":
+                res = save_car_mask(
+                    str(body.get("code", "")),
+                    str(body.get("png_b64", "")),
+                    empty=bool(body.get("empty", False)),
                     bump_cache=bool(body.get("bump_cache", True)),
                 )
             else:
