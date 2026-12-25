@@ -60,6 +60,7 @@ const EngineAudio = {
     turbo_bov: 'audio/fx/turbo_bov.wav',
     backfire: 'audio/fx/backfire.wav',
     gear_shift: 'audio/fx/gear_shift.wav',
+    sgu_horn: 'audio/fx/sgu_horn.wav',
   },
 
   /** Определяет голосовой профиль мотора по коду машины (или свапнутого двигателя-донора!) */
@@ -285,6 +286,7 @@ const EngineAudio = {
     this._loadBuffer(this.FX_URLS.turbo_bov);
     this._loadBuffer(this.FX_URLS.backfire);
     this._loadBuffer(this.FX_URLS.gear_shift);
+    this._loadBuffer(this.FX_URLS.sgu_horn);
 
     const allReady = urls.every((u) => this._buffers.has(u));
     const attachSamples = () => {
@@ -593,29 +595,26 @@ const EngineAudio = {
     src.start();
   },
 
-  /** Крякалка СГУ (два резких полицейских импульса) */
+  /** Реалистичная крякалка СГУ (Federal Signal SmartSiren — двойной «КРЯ-КРЯ») */
   sguHorn() {
     const c = this.ensure();
     if (!c) return;
-    const t0 = c.currentTime;
-    [0, 0.24].forEach((off) => {
-      const o = c.createOscillator(), lfo = c.createOscillator(), lfoG = c.createGain();
-      const f = c.createBiquadFilter(), g = c.createGain();
-      o.type = 'sawtooth';
-      o.frequency.setValueAtTime(520, t0 + off);
-      o.frequency.linearRampToValueAtTime(760, t0 + off + 0.09);
-      o.frequency.linearRampToValueAtTime(430, t0 + off + 0.19);
-      lfo.frequency.value = 34; lfoG.gain.value = 75;
-      lfo.connect(lfoG); lfoG.connect(o.frequency);
-      f.type = 'bandpass'; f.frequency.value = 1150; f.Q.value = 2.2;
-      g.gain.setValueAtTime(0.001, t0 + off);
-      g.gain.linearRampToValueAtTime(0.18, t0 + off + 0.02);
-      g.gain.setValueAtTime(0.16, t0 + off + 0.15);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + off + 0.20);
-      o.connect(f); f.connect(g); g.connect(c.destination);
-      o.start(t0 + off); lfo.start(t0 + off);
-      o.stop(t0 + off + 0.21); lfo.stop(t0 + off + 0.21);
-    });
+    const playBuf = (buf) => {
+      if (!buf || !this.ctx) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = 0.98 + Math.random() * 0.04;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.38;
+      src.connect(g); g.connect(this.ctx.destination);
+      src.start(this.ctx.currentTime);
+    };
+    const cached = this._buffers.get(this.FX_URLS.sgu_horn);
+    if (cached) {
+      playBuf(cached);
+      return;
+    }
+    this._loadBuffer(this.FX_URLS.sgu_horn).then(playBuf);
   },
 
   _lastScreech: 0,
