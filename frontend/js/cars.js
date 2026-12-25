@@ -980,7 +980,7 @@ const CarArt = (() => {
       },
     },
     mark2: {
-      length: 4.76, wheelR: 0.326, wheels: [1.07, 3.90], rim: 'sport', color: '#eef2f7', exhaustY: 0.33,
+      length: 4.76, wheelR: 0.346, wheels: [1.07, 3.89], rim: 'sport', color: '#eef2f7', exhaustY: 0.33,
       sprite: 'img/cars/mark2.webp',
       spriteBox: { x: -0.06, y: 0.20, w: 4.88 },
       spriteHue: [185, 236],
@@ -1831,22 +1831,22 @@ const CarArt = (() => {
   function spec(code) { return SPECS[code] || SPECS.vaz2101; }
 
   const RIM_SPRITES = {
-    stock:       'img/rims/stock.webp',
-    steel:       'img/rims/stock.webp',
-    truck:       'img/rims/stock.webp',
-    black_steel: 'img/rims/black_steel.webp',
-    arbuz:       'img/rims/arbuz.webp',
-    vossen:      'img/rims/vossen.webp',
-    sport:       'img/rims/vossen.webp',
-    bbs_gold:    'img/rims/bbs_gold.webp',
-    te37:        'img/rims/te37.webp',
-    sport_red:   'img/rims/sport_red.webp',
-    amg_mono:    'img/rims/amg_mono.webp',
-    chrome_deep: 'img/rims/chrome_deep.webp',
-    chrome:      'img/rims/chrome_deep.webp',
-    white_wall:  'img/rims/white_wall.webp',
-    beadlock:    'img/rims/beadlock.webp',
-    neon_rim:    'img/rims/neon_rim.webp',
+    stock:       'img/rims/stock.webp?v=2',
+    steel:       'img/rims/stock.webp?v=2',
+    truck:       'img/rims/stock.webp?v=2',
+    black_steel: 'img/rims/black_steel.webp?v=2',
+    arbuz:       'img/rims/arbuz.webp?v=2',
+    vossen:      'img/rims/vossen.webp?v=2',
+    sport:       'img/rims/vossen.webp?v=2',
+    bbs_gold:    'img/rims/bbs_gold.webp?v=2',
+    te37:        'img/rims/te37.webp?v=2',
+    sport_red:   'img/rims/sport_red.webp?v=2',
+    amg_mono:    'img/rims/amg_mono.webp?v=2',
+    chrome_deep: 'img/rims/chrome_deep.webp?v=2',
+    chrome:      'img/rims/chrome_deep.webp?v=2',
+    white_wall:  'img/rims/white_wall.webp?v=2',
+    beadlock:    'img/rims/beadlock.webp?v=2',
+    neon_rim:    'img/rims/neon_rim.webp?v=2',
   };
 
   function rimRatioFor(style, rimSize) {
