@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import apply_referral, get_current_user
@@ -903,11 +903,12 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
     my_bt = best_time(my_car_tuned, distance=req_dist, weather=weather)
-    my_bt_402 = best_time(my_car_tuned, distance=402, weather="clear")
     my_r = user.rating or 1000
     lg = league_for_rating(my_r)
     # До 2 000 🏆 или в Свободном заезде подбираем под темп твоей машины; в Лигах II+ — по темпу лиги!
     target_402 = None if is_free else lg["target_402"]
+    my_bt_402 = (my_bt if (req_dist == 402 and weather == "clear")
+                 else best_time(my_car_tuned, distance=402, weather="clear")) if target_402 is not None else my_bt
 
     def _valid_run(ft, tel) -> bool:
         return bool(ft and tel and len(tel) >= 2 and float(tel[-1][1]) >= track_len - 1.0)
@@ -921,16 +922,26 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
     opp_ft = None
     opp_tel = None
 
+    match_radius = 600
+    min_pool = 4
+    balance_tol = 0.22  # ±22% по времени в Лиге I / Свободном заезде
+
+    # Одним быстрым ограниченным запросом берём до 24 кандидатов: сначала случайные в ±600 🏆,
+    # а если их меньше — ближайших по рейтингу вне радиуса (без загрузки всей таблицы users).
     has_car = select(UserCar.id).where(UserCar.user_id == User.telegram_id).exists()
+    rating_col = func.coalesce(User.rating, 1000)
+    diff_expr = func.abs(rating_col - my_r)
+    in_radius = case((diff_expr <= match_radius, 0), else_=1)
+    out_diff = case((diff_expr > match_radius, diff_expr), else_=0)
+    out_rating = case((diff_expr > match_radius, -rating_col), else_=0)
     real_users = (await s.scalars(
         select(User)
         .where(User.is_bot.is_(False), User.telegram_id != user.telegram_id, has_car)
+        .order_by(in_radius, out_diff, out_rating, func.random())
+        .limit(24)
     )).all()
+    cars_map: dict[int, Car] | None = None
     if real_users:
-        match_radius = 600
-        min_pool = 4
-        balance_tol = 0.22  # ±22% по времени в Лиге I / Свободном заезде
-
         close = [u for u in real_users if abs((u.rating or 1000) - my_r) <= match_radius]
         far = [u for u in real_users if abs((u.rating or 1000) - my_r) > match_radius]
         # Если в радиусе меньше 4 соперников — добираем ближайших по кубкам вне радиуса (при равенстве — выше рейтинг)
@@ -939,8 +950,19 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         rating_pool = list(close) + far[:need]
         rest = far[need:]
 
+        # Прошлый соперник — отправляем в конец очереди, чтобы не попадаться с одним и тем же подряд
+        last_opp_id = await s.scalar(
+            select(RaceGhost.user_id)
+            .join(Match, Match.ghost_id == RaceGhost.id)
+            .where(Match.user_id == user.telegram_id, Match.boss_id.is_(None), Match.is_duel.is_(False))
+            .order_by(Match.id.desc())
+            .limit(1)
+        )
+        if last_opp_id and len(rating_pool) >= 2:
+            rating_pool.sort(key=lambda u: 1 if u.telegram_id == last_opp_id else 0)
+
         # Одним запросом загружаем машины всех кандидатов и справочник авто (без N+1 запросов к Neon)
-        scan_users = (rating_pool + rest)[:30]
+        scan_users = (rating_pool + rest)[:24]
         scan_ids = [u.telegram_id for u in scan_users]
         all_cars_rows = (await s.scalars(select(Car))).all()
         cars_map = {c.id: c for c in all_cars_rows}
@@ -995,16 +1017,23 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
                     }
             return best_entry
 
+        # Оцениваем кандидатов с ранней остановкой (достаточно 6 подходящих для случайного пула >= 4)
+        target_pool = max(min_pool, 6)
         eval_pool = []
+        matched = []
         for cand in rating_pool:
             ev = await _eval_candidate(cand)
-            if ev:
-                eval_pool.append(ev)
+            if not ev:
+                continue
+            eval_pool.append(ev)
+            if ev["in_band"]:
+                matched.append(ev)
+                if len(matched) >= target_pool:
+                    break
 
-        matched = [e for e in eval_pool if e["in_band"]]
         eval_rest = []
         if len(matched) < min_pool:
-            for cand in rest[: max(0, 30 - len(rating_pool))]:
+            for cand in rest[: max(0, 24 - len(rating_pool))]:
                 ev = await _eval_candidate(cand)
                 if not ev:
                     continue
@@ -1023,16 +1052,8 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
             active_pool = list(matched) + extras[: max(0, min_pool - len(matched))]
 
         random.shuffle(active_pool)
-        if len(active_pool) >= 2:
-            last_opp_id = await s.scalar(
-                select(RaceGhost.user_id)
-                .join(Match, Match.ghost_id == RaceGhost.id)
-                .where(Match.user_id == user.telegram_id, Match.boss_id.is_(None), Match.is_duel.is_(False))
-                .order_by(Match.id.desc())
-                .limit(1)
-            )
-            if last_opp_id:
-                active_pool.sort(key=lambda e: 1 if e["user"].telegram_id == last_opp_id else 0)
+        if last_opp_id and len(active_pool) >= 2:
+            active_pool.sort(key=lambda e: 1 if e["user"].telegram_id == last_opp_id else 0)
 
         active_ids = {e["user"].telegram_id for e in active_pool}
         fallback_entries = [e for e in (eval_pool + eval_rest) if e["user"].telegram_id not in active_ids]
@@ -1073,7 +1094,7 @@ async def find_opponent(body: FindOpponentIn | None = None, user: User = Depends
         for g_row, u_row, c_row in ordered:
             uc_opp = await s.scalar(select(UserCar).where(UserCar.user_id == u_row.telegram_id, UserCar.car_id == c_row.id))
             tn = normalize_tuning(uc_opp.tuning if uc_opp else g_row.tuning)
-            ct = await apply_tuning_db(s, c_row, tn)
+            ct = await apply_tuning_db(s, c_row, tn, cars_map=cars_map)
             ft, tel = adaptive_bot_run(ct, my_car_tuned, distance=req_dist, weather=weather)
             if not _valid_run(ft, tel) and g_row.distance == req_dist and _valid_run(g_row.finish_time, g_row.telemetry_data):
                 ft, tel = g_row.finish_time, g_row.telemetry_data

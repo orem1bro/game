@@ -83,27 +83,40 @@ def curve(x: float) -> float:
     return max(0.3, 1 - 1.56 * (x - 0.6) ** 2)
 
 
+CURVE_BEST = max(curve(i / 100) * (i / 100) for i in range(10, 101))
+
+
 class CarSim:
     def __init__(self, car: dict, distance: int = 402, weather: str = "clear"):
         self.c = car
         self.track = TRACKS.get(distance, TRACK)
         self.w_grip = WEATHER_GRIP.get(weather, 1.0)
         self.mass = car["weight"] + DRIVER
+        self.inv_mass = 1.0 / self.mass
         self.max_rpm = car["max_rpm"]
+        self.inv_max_rpm = 1.0 / self.max_rpm
         self.idle = car["idle_rpm"]
+        self.floor_rpm = self.idle * 1.1
         self.gears = car["gear_ratios"]
         self.final = car["final_drive"]
+        self.ratios = [g * self.final for g in self.gears]
         self.R = car["wheel_radius"]
+        self.v_to_rpm = 30.0 / (math.pi * self.R)
+        rpm_to_v = math.pi * self.R / 30.0
+        self.v_max_gears = [self.max_rpm * rpm_to_v / r for r in self.ratios]
         self.shift_mult = float(car.get("shift_mult", 1.0))
         self.eff = EFF + float(car.get("eff_bonus", 0.0))
+        self.eff_over_R = self.eff / self.R
         self.roll_mult = float(car.get("roll_mult", 1.0))
+        self.roll_f = ROLL * self.roll_mult * self.mass * G
+        self.drag_k = 0.5 * RHO * float(car["drag_area"])
+        self.f_max_base = float(car["grip"]) * self.w_grip * self.mass * G * float(car["drive_factor"])
         n_lvl = int(car.get("nitro_lvl", 0))
         self.nitro_left, self.nitro_mul = NITRO_SPECS.get(n_lvl, (0.0, 1.0))
         glo, ghi, _ = shift_zone_for_car(car)
         self.green_lo = float(car.get("green_lo", glo))
         self.green_hi = float(car.get("green_hi", ghi))
-        best = max(curve(i / 100) * (i / 100) for i in range(10, 101))
-        self.t_peak = car["power"] * 735.5 / (best * self.max_rpm * math.pi / 30)
+        self.t_peak = car["power"] * 735.5 / (CURVE_BEST * self.max_rpm * math.pi / 30)
         self.t = self.v = self.d = 0.0
         self.rpm = float(self.idle)
         self.gear = 0
@@ -117,27 +130,29 @@ class CarSim:
         self.finish_time: float | None = None
 
     def torque(self, rpm):
-        return self.t_peak * curve(rpm / self.max_rpm)
+        xn = rpm * self.inv_max_rpm - 0.6
+        c_val = 1.0 - 1.56 * xn * xn
+        return self.t_peak * (c_val if c_val > 0.3 else 0.3)
 
     def ratio(self, g):
-        return self.gears[g - 1] * self.final
+        return self.ratios[g - 1]
 
     def wheel_rpm(self, g):
-        return self.v / self.R * self.ratio(g) * 30 / math.pi
+        return self.v * self.v_to_rpm * self.ratios[g - 1]
 
     def launch_now(self):
-        x = self.rpm / self.max_rpm
+        x = self.rpm * self.inv_max_rpm
         if LAUNCH_LO <= x <= LAUNCH_HI:
             self.boost_timer, self.boost_mul = 1.0, 1.10
         elif x > 0.8:
             self.grip_penalty = 1.5
         self.gear = 1
-        self.clutch_rpm = max(self.rpm, self.idle * 1.1)
+        self.clutch_rpm = max(self.rpm, self.floor_rpm)
 
     def shift_up(self):
         if self.shift_timer > 0 or self.gear >= len(self.gears):
             return
-        x = self.rpm / self.max_rpm
+        x = self.rpm * self.inv_max_rpm
         if self.green_lo <= x <= self.green_hi:
             dur = 0.12
             self.boost_timer, self.boost_mul = 0.9, 1.12
@@ -155,41 +170,45 @@ class CarSim:
         thr = 1.0 if gas else 0.0
         if self.shift_timer > 0:
             self.shift_timer -= dt
-            target = self.wheel_rpm(self.pending)
-            self.rpm += (target - self.rpm) * min(1.0, dt * 12)
+            target = self.v * self.v_to_rpm * self.ratios[self.pending - 1]
+            self.rpm += (target - self.rpm) * (dt * 12.0 if dt * 12.0 < 1.0 else 1.0)
             if self.shift_timer <= 0:
                 self.gear = self.pending
                 self.shift_timer = 0.0
                 self.clutch_rpm = 0.0
         else:
-            wr = self.wheel_rpm(self.gear)
-            floor = self.idle * 1.1
+            rat = self.ratios[self.gear - 1]
+            wr = self.v * self.v_to_rpm * rat
+            floor = self.floor_rpm
             if self.clutch_rpm > wr or wr < floor:
                 self.clutch_rpm = max(floor, self.clutch_rpm - (1800 if gas else 4000) * dt)
-                self.rpm = max(self.clutch_rpm, wr)
+                self.rpm = self.clutch_rpm if self.clutch_rpm > wr else wr
             else:
                 self.clutch_rpm = 0.0
                 self.rpm = wr
             if self.rpm >= self.max_rpm:
                 self.rpm = float(self.max_rpm)
                 thr = 0.0  # жёсткая отсечка: скорость на текущей передаче больше не растёт
-            F = self.torque(self.rpm) * thr * self.ratio(self.gear) * self.eff / self.R
-            if self.boost_timer > 0:
-                F *= self.boost_mul
-            if nitro and gas and self.nitro_left > 0:
-                F *= self.nitro_mul
-                self.nitro_left = max(0.0, self.nitro_left - dt)
-            f_max = self.c["grip"] * self.w_grip * (0.7 if self.grip_penalty > 0 else 1.0) * self.mass * G * self.c["drive_factor"]
-            if F > f_max:
-                F = f_max * 0.9
+            if thr > 0.0:
+                xn = self.rpm * self.inv_max_rpm - 0.6
+                c_val = 1.0 - 1.56 * xn * xn
+                F = self.t_peak * (c_val if c_val > 0.3 else 0.3) * thr * rat * self.eff_over_R
+                if self.boost_timer > 0:
+                    F *= self.boost_mul
+                if nitro and self.nitro_left > 0:
+                    F *= self.nitro_mul
+                    self.nitro_left = max(0.0, self.nitro_left - dt)
+                f_max = self.f_max_base * (0.7 if self.grip_penalty > 0 else 1.0)
+                if F > f_max:
+                    F = f_max * 0.9
 
         v = self.v
-        drag = 0.5 * RHO * self.c["drag_area"] * v * v + (ROLL * self.roll_mult * self.mass * G if v > 0.1 else 0.0)
-        a = (F - drag) / self.mass
+        drag = self.drag_k * v * v + (self.roll_f if v > 0.1 else 0.0)
         prev_d, prev_t = self.d, self.t
-        self.v = max(0.0, v + a * dt)
+        nv = v + (F - drag) * self.inv_mass * dt
+        self.v = nv if nv > 0.0 else 0.0
         if self.shift_timer <= 0 and self.gear > 0:
-            v_max_gear = self.max_rpm * math.pi / 30 * self.R / self.ratio(self.gear)
+            v_max_gear = self.v_max_gears[self.gear - 1]
             if self.v > v_max_gear:
                 self.v = v_max_gear
         self.d += self.v * dt
@@ -306,7 +325,140 @@ def adaptive_bot_run(opp_car: dict, my_car: dict, distance: int = 402, weather: 
     return ft, tel
 
 
-@lru_cache(maxsize=512)
+def _fast_sim_time(car: dict, launch_x: float, shift_x: float,
+                   distance: int = 402, weather: str = "clear", use_nitro: bool = False) -> float | None:
+    """Быстрая симуляция без записи телеметрии для best_time() и матчмейкинга.
+    На старте/переключениях/нитро шаг ровно DT (1/120), на крейсерской высшей передаче — 0.05с."""
+    track = TRACKS.get(distance, TRACK)
+    max_time = 650.0 if distance >= 4000 else 110.0
+    w_grip = WEATHER_GRIP.get(weather, 1.0)
+    mass = car["weight"] + DRIVER
+    inv_mass = 1.0 / mass
+    max_rpm = float(car["max_rpm"])
+    inv_max_rpm = 1.0 / max_rpm
+    idle = float(car["idle_rpm"])
+    floor_rpm = idle * 1.1
+    gears = car["gear_ratios"]
+    n_gears = len(gears)
+    final = float(car["final_drive"])
+    R = float(car["wheel_radius"])
+    ratios = [g * final for g in gears]
+    eff_over_R = (EFF + float(car.get("eff_bonus", 0.0))) / R
+    shift_mult = float(car.get("shift_mult", 1.0))
+    roll_f = ROLL * float(car.get("roll_mult", 1.0)) * mass * G
+    drag_k = 0.5 * RHO * float(car["drag_area"])
+    f_max_base = float(car["grip"]) * w_grip * mass * G * float(car["drive_factor"])
+    rpm_to_v = math.pi * R / 30.0
+    v_to_rpm = 30.0 / (math.pi * R)
+    v_max_gears = [max_rpm * rpm_to_v / r for r in ratios]
+
+    n_lvl = int(car.get("nitro_lvl", 0))
+    nitro_left, nitro_mul = NITRO_SPECS.get(n_lvl, (0.0, 1.0))
+    glo, ghi, _ = shift_zone_for_car(car)
+    green_lo = float(car.get("green_lo", glo))
+    green_hi = float(car.get("green_hi", ghi))
+    t_peak = car["power"] * 735.5 / (CURVE_BEST * max_rpm * math.pi / 30.0)
+
+    t = v = d = 0.0
+    rpm = max(idle, min(1.0, launch_x) * max_rpm)
+    x0 = rpm * inv_max_rpm
+    boost_timer = 1.0 if LAUNCH_LO <= x0 <= LAUNCH_HI else 0.0
+    boost_mul = 1.10 if boost_timer > 0.0 else 1.0
+    grip_penalty = 1.5 if x0 > 0.8 else 0.0
+    gear = 1
+    clutch_rpm = rpm if rpm > floor_rpm else floor_rpm
+    shift_timer = 0.0
+    pending = 0
+    shift_rpm_target = shift_x * max_rpm
+
+    while t < max_time:
+        # Когда вышли на высшую передачу без переключений, бустов и нитро — ускоряем шаг до 20 Гц
+        if (gear == n_gears and shift_timer <= 0.0 and boost_timer <= 0.0
+                and grip_penalty <= 0.0 and clutch_rpm <= 0.0
+                and (not use_nitro or nitro_left <= 0.0)):
+            dt = 0.05
+        else:
+            dt = DT
+
+        if shift_timer <= 0.0 and gear < n_gears and rpm >= shift_rpm_target:
+            xr = rpm * inv_max_rpm
+            if green_lo <= xr <= green_hi:
+                dur = 0.12
+                boost_timer = 0.9
+                boost_mul = 1.12
+            elif xr > green_hi:
+                dur = 0.25
+            elif xr >= 0.7:
+                dur = 0.2
+            else:
+                dur = 0.3
+            pending = gear + 1
+            shift_timer = dur * shift_mult
+
+        if shift_timer > 0.0:
+            shift_timer -= dt
+            target_r = v * v_to_rpm * ratios[pending - 1]
+            k = dt * 12.0
+            rpm += (target_r - rpm) * (k if k < 1.0 else 1.0)
+            if shift_timer <= 0.0:
+                gear = pending
+                shift_timer = 0.0
+                clutch_rpm = 0.0
+            F = 0.0
+        else:
+            rat = ratios[gear - 1]
+            wr = v * v_to_rpm * rat
+            if clutch_rpm > wr or wr < floor_rpm:
+                clutch_rpm -= 1800.0 * dt
+                if clutch_rpm < floor_rpm:
+                    clutch_rpm = floor_rpm
+                rpm = clutch_rpm if clutch_rpm > wr else wr
+            else:
+                clutch_rpm = 0.0
+                rpm = wr
+            if rpm >= max_rpm:
+                rpm = max_rpm
+                F = 0.0
+            else:
+                xn = rpm * inv_max_rpm - 0.6
+                c_val = 1.0 - 1.56 * xn * xn
+                if c_val < 0.3:
+                    c_val = 0.3
+                F = t_peak * c_val * rat * eff_over_R
+                if boost_timer > 0.0:
+                    F *= boost_mul
+                if use_nitro and gear >= 2 and nitro_left > 0.0:
+                    F *= nitro_mul
+                    nitro_left -= dt
+                    if nitro_left < 0.0:
+                        nitro_left = 0.0
+                f_max = f_max_base * (0.7 if grip_penalty > 0.0 else 1.0)
+                if F > f_max:
+                    F = f_max * 0.9
+
+        drag = drag_k * v * v + (roll_f if v > 0.1 else 0.0)
+        v += (F - drag) * inv_mass * dt
+        if v < 0.0:
+            v = 0.0
+        if shift_timer <= 0.0 and gear > 0:
+            vm = v_max_gears[gear - 1]
+            if v > vm:
+                v = vm
+        prev_d = d
+        prev_t = t
+        d += v * dt
+        t += dt
+        if boost_timer > 0.0:
+            boost_timer -= dt
+        if grip_penalty > 0.0:
+            grip_penalty -= dt
+        if d >= track:
+            frac = (track - prev_d) / (d - prev_d)
+            return round(prev_t + frac * dt, 3)
+    return None
+
+
+@lru_cache(maxsize=8192)
 def _best_time_cached(key: tuple, distance: int, weather: str) -> float:
     car = dict(key)
     car["gear_ratios"] = list(car["gear_ratios"])
@@ -315,12 +467,10 @@ def _best_time_cached(key: tuple, distance: int, weather: str) -> float:
     glo = float(car.get("green_lo", GREEN_LO))
     ghi = float(car.get("green_hi", GREEN_HI))
     sxs = (round((glo + ghi) * 0.5, 3), round(ghi - 0.005, 3))
-    for lx in (0.55, 0.62):
-        for sx in sxs:
-            ft, _ = simulate(car, lx, sx, rng=random.Random(0), distance=distance,
-                             weather=weather, use_nitro=has_nitro)
-            if ft:
-                best = min(best, ft)
+    for sx in sxs:
+        ft = _fast_sim_time(car, 0.58, sx, distance=distance, weather=weather, use_nitro=has_nitro)
+        if ft:
+            best = min(best, ft)
     return best
 
 

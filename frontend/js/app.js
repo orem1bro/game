@@ -1414,7 +1414,7 @@
     TG.backButton(backToGarage);
     try {
       const req = { distance: state.distance, free_race: Boolean(state.freeRace) };
-      const [m] = await Promise.all([API.findOpponent(req), sleep(900)]);
+      const [m] = await Promise.all([API.findOpponent(req), sleep(300)]);
       state.match = m;
       renderMatch(m);
       TG.haptic('notify', 'success');
