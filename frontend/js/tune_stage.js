@@ -2,7 +2,7 @@
  * Параметры TUNE_STAGE_CFG можно редактировать визуально в car_editor.py (режим «Подъёмник»). */
 'use strict';
 const TuneStage = (() => {
-  const CFG = { bgScale: 1.15, bgX: 0.00, bgY: 0.00, liftY: 0.00, carX: 0.00, carScale: 1.00, postAlpha: 0.26, armsAlpha: 0.95, shadowY: 0.00, shadowAlpha: 0.44 };
+  const CFG = { bgScale: 1.24, bgX: 0.00, bgY: 0.00, liftY: 0.00, carX: 0.00, carScale: 1.00, postAlpha: 0.22, armsAlpha: 0.95, shadowY: 0.00, shadowAlpha: 0.44 };
 
   // Нормализованный бокс оверлеев (стойка и ближние жёлтые лапы) внутри tuning_bg.webp (1400x788)
   const OVERLAY_BOX = { x: 0.38286, y: 0.22589, w: 0.24143, h: 0.57614 };
@@ -46,12 +46,10 @@ const TuneStage = (() => {
     const padY = dy + dh * PAD_NORM_Y;
     const floorY = dy + dh * FLOOR_NORM_Y + (Number(c.shadowY) || 0) * h;
 
-    // Пропорциональный масштаб машины (как в гараже: база 6.4 x 2.85 м) * carScale
+    // Крупный план выбранной машины в тюнинге (чтобы чётко видеть диски, суппорты, спойлер и тонер)
     const carLen = sp.length;
     const carH = CarArt.height(code);
-    const baseLen = Math.max(6.4, carLen);
-    const baseH = Math.max(2.85, carH);
-    const s = Math.min((w * 0.78) / baseLen, (h * 0.62) / baseH) * (Number(c.carScale) || 1.0);
+    const s = Math.min((w * 0.80) / Math.max(3.6, carLen), (h * 0.62) / Math.max(1.38, carH)) * (Number(c.carScale) || 1.0);
 
     // Высота порогов кузова над землёй (чтобы пороги легли на резиновые подушки лап)
     const bodyBotY = sp.spriteBox

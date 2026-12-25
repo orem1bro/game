@@ -243,8 +243,8 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .pill-btn:active { transform: scale(.95); }
 
 /* ---------- Тюнинг ---------- */
-.tune-preview { position: relative; height: 150px; border-radius: 16px; overflow: hidden;
-  border: 1px solid #2f2f45; margin-bottom: 10px; flex-shrink: 0; }
+.tune-preview { position: relative; height: clamp(205px, 30vh, 255px); border-radius: 16px; overflow: hidden;
+  border: 1px solid #2f2f45; margin-bottom: 8px; flex-shrink: 0; }
 #tune-canvas { width: 100%; height: 100%; display: block; }
 .tune-tod { position: absolute; top: 8px; right: 8px; }
 .tune-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }

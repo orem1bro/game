@@ -872,8 +872,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     if (editorMode === 'lift') {
       ctx.fillStyle = '#0c0e14';
       ctx.fillRect(0, 0, W, H);
-      // Точная рамка экрана тюнинга (пропорции телефона ~2.05:1, как .car-stage.sm)
-      const asp = 2.05;
+      // Точная рамка экрана тюнинга (крупный план ~1.75:1, как .tune-preview)
+      const asp = 1.75;
       let vw = Math.min(W - 44, (H - 64) * asp);
       let vh = vw / asp;
       if (vh > H - 64) { vh = H - 64; vw = vh * asp; }
