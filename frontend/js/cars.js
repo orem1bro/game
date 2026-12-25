@@ -574,6 +574,7 @@ const CarArt = (() => {
     vaz2101: {
       length: 4.07, wheelR: 0.315, wheels: [0.94, 3.51], rim: 'steel', color: '#c8362b', exhaustY: 0.24,
       sprite: 'img/cars/vaz2101.webp',
+      mask: 'img/masks/vaz2101.png?v=1',
       spriteBox: { x: -0.08, y: 0.24, w: 4.23 },
       spriteHue: [185, 236],
       headlight: [4.02, 0.72], taillight: [-0.01, 0.72], roof: [2.25, 1.47], spoilerPt: [0.24, 0.93], roofRackScale: 0.80, roofRackAng: -4.0, spoilerAng: 7.0, roofRackPt: [3.55, 0.93], snorkelPt: [2.83, 1.38],
@@ -910,6 +911,7 @@ const CarArt = (() => {
     granta: {
       length: 4.26, wheelR: 0.299, wheels: [0.90, 3.49], rim: 'steel', color: '#6b7582', exhaustY: 0.27,
       sprite: 'img/cars/granta.webp',
+      mask: 'img/masks/granta.png?v=1',
       spriteBox: { x: -0.05, y: 0.19, w: 4.36 },
       spriteHue: [185, 236],
       headlight: [4.07, 0.79], taillight: [0.12, 0.88], roof: [2.07, 1.57], spoilerPt: [0.15, 1.18], roofRackScale: 0.80, spoilerScale: 0.95, roofRackAng: -11.0, roofAng: -3.0, spoilerAng: 6.0, roofRackPt: [3.77, 0.98],
@@ -1053,6 +1055,7 @@ const CarArt = (() => {
     bmw_e34: {
       length: 4.72, wheelR: 0.36, wheels: [1.05, 3.90], rim: 'bbs_gold', color: '#15171e', exhaustY: 0.26,
       sprite: 'img/cars/bmw_e34.webp',
+      mask: 'img/masks/bmw_e34.png?v=1',
       spriteBox: { x: -0.05, y: 0.22, w: 4.82 },
       spriteHue: [185, 236],
       headlight: [4.62, 0.71], taillight: [0.08, 0.84], roof: [1.99, 1.55], spoilerPt: [0.20, 1.11], roofRackScale: 0.85, spoilerScale: 0.95, roofRackAng: -8.0, spoilerAng: 5.0, roofRackPt: [4.04, 1.00],
@@ -1369,6 +1372,7 @@ const CarArt = (() => {
     ufo: {
       length: 4.20, wheelR: 0.29, wheels: [1.06, 3.13], rim: 'neon_rim', color: '#8ea0b8', exhaustY: 0.62,
       sprite: 'img/cars/ufo.webp',
+      mask: 'img/masks/ufo.png?v=2',
       spriteBox: { x: -0.05, y: 0.24, w: 4.30 },
       spriteHue: [185, 236],
       headlight: [3.81, 0.88], taillight: [0.26, 0.86], roof: [2.09, 1.60], spoilerPt: [0.77, 1.08], spoilerAng: 13.0, roofRackPt: [2.72, 0.80],
@@ -1613,6 +1617,7 @@ const CarArt = (() => {
     pazik: {
       length: 6.40, wheelR: 0.5, wheels: [1.86, 5.27], rim: 'truck', color: '#f2f4f8', exhaustY: 0.44,
       sprite: 'img/cars/pazik.webp',
+      mask: 'img/masks/pazik.png?v=1',
       spriteBox: { x: -0.06, y: 0.30, w: 6.52 },
       spriteHue: [185, 236],
       headlight: [6.39, 0.83], taillight: [0.02, 0.90], roof: [4.15, 2.73], spoilerPt: [0.52, 2.69], roofRackPt: [5.27, 2.69],
@@ -1706,6 +1711,7 @@ const CarArt = (() => {
     shishiga: {
       length: 5.82, wheelR: 0.58, wheels: [1.32, 4.76], rim: 'truck', color: '#465a36', exhaustY: 0.84,
       sprite: 'img/cars/shishiga.webp',
+      mask: 'img/masks/shishiga.png?v=1',
       spriteBox: { x: -0.08, y: 0.48, w: 5.98 },
       spriteHue: [185, 236],
       headlight: [5.73, 1.12], taillight: [0.27, 1.17], roof: [3.78, 1.70], spoilerPt: [0.22, 2.66], noSpoiler: true, roofRackScale: 0.90, roofRackPt: [4.67, 2.60],
