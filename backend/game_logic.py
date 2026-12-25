@@ -620,7 +620,7 @@ DEFAULT_TUNING = {
     "engine": 0, "turbo": 0, "gearbox": 0, "tires": 0, "weight": 0,
     "intake": 0, "exhaust": 0, "ecu": 0, "nitro": 0,
     "off_tires": 0, "off_gearbox": 0, "off_susp": 0, "off_snorkel": 0, "off_bumper": 0,
-    "tire_psi": 2.2, "final_mult": 1.0, "hl_pitch": 0.0, "hl_spread": 1.0,
+    "tire_psi": 2.2, "final_mult": 1.0, "hl_pitch": 0.0, "hl_spread": 1.0, "lb_pitch": 0.0, "lb_spread": 1.0,
     "engine_car_id": None,
     "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
     "spoiler": "none", "siren": "none", "lightbar": "none", "neon": "none", "tint": "none", "color": "stock",
@@ -730,6 +730,10 @@ def normalize_tuning(t: dict | None) -> dict:
     res["hl_pitch"] = round(max(-18.0, min(18.0, float(hlp))), 1) if isinstance(hlp, (int, float)) else 0.0
     hls = t.get("hl_spread", 1.0)
     res["hl_spread"] = round(max(0.6, min(2.2, float(hls))), 2) if isinstance(hls, (int, float)) else 1.0
+    lbp = t.get("lb_pitch", 0.0)
+    res["lb_pitch"] = round(max(-25.0, min(20.0, float(lbp))), 1) if isinstance(lbp, (int, float)) else 0.0
+    lbs = t.get("lb_spread", 1.0)
+    res["lb_spread"] = round(max(0.6, min(2.2, float(lbs))), 2) if isinstance(lbs, (int, float)) else 1.0
     ecid = t.get("engine_car_id")
     res["engine_car_id"] = int(ecid) if isinstance(ecid, (int, float)) and int(ecid) > 0 else None
     apwr = t.get("admin_power")

@@ -2208,11 +2208,11 @@ const CarArt = (() => {
       const orig = lightbarBeamOrigin(sp, lbKeyBeam);
       if (orig) {
         const lx = orig.x * s, ly = -orig.y * s;
-        const pitchDeg = orig.angDeg + (Number(sp.beamPitch) || 0) * 0.5 + (Number(t.hl_pitch) || 0) * 0.6 - 7;
-        const spreadK = Math.max(0.6, (Number(sp.beamSpread) || 1.0) * (Number(t.hl_spread) || 1.0));
+        const pitchDeg = orig.angDeg + (Number(t.lb_pitch) || 0) - 7;
+        const spreadK = Math.max(0.55, Number(t.lb_spread) || 1.0);
         const isRack = t.lightbar === 'rack';
-        const beamLen = ((isRack ? 8.2 : 6.4) + lights * 3.2) * s;
-        const spread = ((isRack ? 1.45 : 1.05) + lights * 0.45) * spreadK * s;
+        const beamLen = ((isRack ? 8.8 : 6.8) + lights * 3.4) * s;
+        const spread = ((isRack ? 1.50 : 1.08) + lights * 0.45) * spreadK * s;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.translate(lx, ly);

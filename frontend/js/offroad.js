@@ -9,6 +9,9 @@ class OffroadGame {
     this.seed = Number(opts.seed) || 123456;
     this.biome = opts.biome || 'forest';
     this.tod = opts.tod || 'day';
+    this.isNight = Boolean(opts.isNight || this.tod === 'night');
+    this._darkCv = null;
+    this._darkCtx = null;
     this.withReward = opts.withReward !== false;
     this.bestRecordM = Number(opts.bestRecordM) || 0;
     this.playerLevel = Math.max(1, Math.min(30, Number(opts.level) || 1));
@@ -1207,16 +1210,17 @@ class OffroadGame {
         ctx.closePath();
         ctx.fill();
       }
-      // Дополнительный верхний LED-луч от Балки света на крыше
+      // Дополнительный верхний LED-луч от Балки света на крыше (со своей регулировкой lb_pitch / lb_spread)
       const lbKey = t.lightbar === 'rack' ? 'lightbar_rack' : (t.lightbar === 'led' ? 'lightbar_led' : null);
       if (lbKey && CarArt.lightbarBeamOrigin) {
         const orig = CarArt.lightbarBeamOrigin(this.sp, lbKey);
         if (orig) {
           const lx = orig.x * S, ly = -(orig.y + suspY) * S;
           const isRack = t.lightbar === 'rack';
-          const lbLen = ((isRack ? 8.6 : 6.8) + offLights * 3.4) * S;
-          const lbSp = ((isRack ? 1.50 : 1.10) + offLights * 0.45) * spreadK * S;
-          const lbPitch = orig.angDeg + (Number(this.sp.beamPitch) || 0) * 0.5 + (Number(t.hl_pitch) || 0) * 0.6 - 7;
+          const lbSpreadK = Math.max(0.55, Number(t.lb_spread) || 1.0);
+          const lbLen = ((isRack ? 9.2 : 7.2) + offLights * 3.6) * S;
+          const lbSp = ((isRack ? 1.55 : 1.12) + offLights * 0.45) * lbSpreadK * S;
+          const lbPitch = orig.angDeg + (Number(t.lb_pitch) || 0) - 7;
           ctx.save();
           ctx.translate(lx, ly);
           ctx.rotate(-lbPitch * Math.PI / 180);
@@ -1284,8 +1288,192 @@ class OffroadGame {
       ctx.restore();
     }
 
+    // 9.5) Режим «Ночной рейд»: кромешная темнота за пределами света фар, балки и еле заметного контура машины
+    if (this.isNight) {
+      this._drawNightDarkness(ctx, W, H, sx, sy, S, startI, endI, localBackX, localGroundY);
+    }
+
     // 10) HUD сверху: Дистанция, Бензин ⛽, Собранные ₽, Скорость + индикатор следующей канистры
     this._drawHud(ctx, W);
+  }
+
+  _drawNightDarkness(ctx, W, H, sx, sy, S, startI, endI, localBackX, localGroundY) {
+    const scale = 0.5;
+    const dw = Math.max(160, Math.round(W * scale));
+    const dh = Math.max(120, Math.round(H * scale));
+    if (!this._darkCv) {
+      this._darkCv = document.createElement('canvas');
+      this._darkCtx = this._darkCv.getContext('2d');
+    }
+    if (this._darkCv.width !== dw || this._darkCv.height !== dh) {
+      this._darkCv.width = dw;
+      this._darkCv.height = dh;
+    }
+    const dctx = this._darkCtx;
+    const t = this.car.tuning || {};
+    const suspY = CarArt.suspOffset ? CarArt.suspOffset(this.car.code, t, this.time) : 0;
+
+    dctx.save();
+    dctx.setTransform(scale, 0, 0, scale, 0, 0);
+    // Глухая ночная темнота — видно только то, что освещено!
+    dctx.globalCompositeOperation = 'source-over';
+    dctx.clearRect(0, 0, W, H);
+    dctx.fillStyle = 'rgba(2, 4, 12, 0.965)';
+    dctx.fillRect(0, 0, W, H);
+
+    // Вырезаем зоны света из темноты
+    dctx.globalCompositeOperation = 'destination-out';
+
+    const carScrX = sx(this.cx), carScrY = sy(this.cy);
+
+    // 1) Еле заметный тёмный силуэт самой машины (не чёрное пятно, но темновато)
+    const selfR = Math.max(this.carLen * 0.62, 2.2) * S;
+    const sg = dctx.createRadialGradient(carScrX, carScrY - this.carH * 0.12 * S, selfR * 0.12, carScrX, carScrY, selfR);
+    sg.addColorStop(0, 'rgba(0,0,0,0.38)');
+    sg.addColorStop(0.55, 'rgba(0,0,0,0.22)');
+    sg.addColorStop(1, 'rgba(0,0,0,0)');
+    dctx.fillStyle = sg;
+    dctx.beginPath(); dctx.arc(carScrX, carScrY, selfR, 0, Math.PI * 2); dctx.fill();
+
+    // Подсветка под днищем от неона (если установлен)
+    if (t.neon && t.neon !== 'none') {
+      const nr = this.carLen * 0.65 * S;
+      const ng = dctx.createRadialGradient(carScrX, carScrY + this.wheelR * 0.9 * S, 4, carScrX, carScrY + this.wheelR * 0.9 * S, nr);
+      ng.addColorStop(0, 'rgba(0,0,0,0.52)');
+      ng.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = ng;
+      dctx.beginPath(); dctx.ellipse(carScrX, carScrY + this.wheelR * 0.9 * S, nr, nr * 0.45, -this.theta, 0, Math.PI * 2); dctx.fill();
+    }
+
+    // Вспышки от мигалки (если установлена) чуть освещают вокруг крыши
+    if ((t.siren && t.siren !== 'none') || t.admin_roof === 'vip_siren') {
+      const pulse = 0.28 + 0.22 * Math.abs(Math.sin(this.time * 12));
+      const mr = 2.6 * S;
+      const mg = dctx.createRadialGradient(carScrX, carScrY - this.carH * 0.55 * S, 4, carScrX, carScrY - this.carH * 0.55 * S, mr);
+      mg.addColorStop(0, `rgba(0,0,0,${pulse})`);
+      mg.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = mg;
+      dctx.beginPath(); dctx.arc(carScrX, carScrY - this.carH * 0.55 * S, mr, 0, Math.PI * 2); dctx.fill();
+    }
+
+    // 2) Конусы света фар и балки (обрезаны с небольшим захватом поверхности грунта 0.55м, чтобы видеть рельеф и брёвна)
+    dctx.save();
+    dctx.beginPath();
+    dctx.moveTo(sx(startI * this.STEP) - 60, -80);
+    dctx.lineTo(sx(endI * this.STEP) + 60, -80);
+    for (let i = endI; i >= startI; i--) {
+      dctx.lineTo(sx(i * this.STEP), sy(this.heights[i] - 0.55));
+    }
+    dctx.closePath();
+    dctx.clip();
+
+    dctx.translate(carScrX, carScrY);
+    dctx.rotate(-this.theta);
+    dctx.translate(localBackX, localGroundY);
+
+    // 2a) Основные фары (учитывают hl_pitch, hl_spread и нижнюю засветку beamDown)
+    if (this.sp.headlight) {
+      const hx = this.sp.headlight[0] * S, hy = -(this.sp.headlight[1] + suspY) * S;
+      const pitchDeg = (Number(this.sp.beamPitch) || 0) + (Number(t.hl_pitch) || 0);
+      const spreadK = Math.max(0.5, (Number(this.sp.beamSpread) || 1.0) * (Number(t.hl_spread) || 1.0));
+      const downK = this.sp.beamDown != null ? Number(this.sp.beamDown) : 0.55;
+      const beamLen = 10.6 * S;
+      const spread = 1.65 * spreadK * S;
+
+      // Яркое пятно у самой фары
+      const fg = dctx.createRadialGradient(hx, hy, 2, hx, hy, 1.35 * S);
+      fg.addColorStop(0, 'rgba(0,0,0,0.92)');
+      fg.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = fg;
+      dctx.beginPath(); dctx.arc(hx, hy, 1.35 * S, 0, Math.PI * 2); dctx.fill();
+
+      // Основной дальний конус
+      dctx.save();
+      dctx.translate(hx, hy);
+      dctx.rotate(-pitchDeg * Math.PI / 180);
+      const bg = dctx.createLinearGradient(0, 0, beamLen, 0);
+      bg.addColorStop(0, 'rgba(0,0,0,0.98)');
+      bg.addColorStop(0.55, 'rgba(0,0,0,0.82)');
+      bg.addColorStop(0.85, 'rgba(0,0,0,0.34)');
+      bg.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = bg;
+      dctx.beginPath();
+      dctx.moveTo(-S * 0.12, -S * 0.12);
+      dctx.lineTo(beamLen, -spread * 0.46);
+      dctx.lineTo(beamLen, spread * 0.72);
+      dctx.lineTo(-S * 0.12, S * 0.14);
+      dctx.closePath();
+      dctx.fill();
+      dctx.restore();
+
+      // Нижняя засветка дороги прямо перед передними колёсами
+      const effDown = Math.max(0, downK * (0.55 + 0.55 * spreadK));
+      if (effDown > 0.05) {
+        const nearLen = (3.4 + spreadK * 1.9) * S;
+        const dg = dctx.createRadialGradient(hx + nearLen * 0.32, S * 0.05, S * 0.1, hx + nearLen * 0.35, S * 0.08, nearLen * 0.85);
+        dg.addColorStop(0, `rgba(0,0,0,${Math.min(0.94, 0.72 * effDown)})`);
+        dg.addColorStop(0.65, `rgba(0,0,0,${Math.min(0.60, 0.36 * effDown)})`);
+        dg.addColorStop(1, 'rgba(0,0,0,0)');
+        dctx.fillStyle = dg;
+        dctx.beginPath();
+        dctx.moveTo(hx - S * 0.2, hy);
+        dctx.lineTo(hx + nearLen, hy + spread * 0.50);
+        dctx.lineTo(hx + nearLen * 0.9, S * 0.65);
+        dctx.lineTo(hx - S * 0.35, S * 0.55);
+        dctx.closePath();
+        dctx.fill();
+      }
+    }
+
+    // 2b) Дополнительная балка света / экспедиционная люстра (своя регулировка lb_pitch / lb_spread!)
+    const lbKey = t.lightbar === 'rack' ? 'lightbar_rack' : (t.lightbar === 'led' ? 'lightbar_led' : null);
+    if (lbKey && CarArt.lightbarBeamOrigin) {
+      const orig = CarArt.lightbarBeamOrigin(this.sp, lbKey);
+      if (orig) {
+        const lx = orig.x * S, ly = -(orig.y + suspY) * S;
+        const isRack = t.lightbar === 'rack';
+        const lbSpreadK = Math.max(0.55, Number(t.lb_spread) || 1.0);
+        const lbLen = (isRack ? 15.2 : 11.8) * S;
+        const lbSp = (isRack ? 2.25 : 1.65) * lbSpreadK * S;
+        const lbPitch = orig.angDeg + (Number(t.lb_pitch) || 0) - 7;
+
+        dctx.save();
+        dctx.translate(lx, ly);
+        dctx.rotate(-lbPitch * Math.PI / 180);
+        const lg = dctx.createLinearGradient(0, 0, lbLen, 0);
+        lg.addColorStop(0, 'rgba(0,0,0,1.0)');
+        lg.addColorStop(0.60, 'rgba(0,0,0,0.88)');
+        lg.addColorStop(0.88, 'rgba(0,0,0,0.42)');
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        dctx.fillStyle = lg;
+        dctx.beginPath();
+        dctx.moveTo(-S * 0.10, -S * 0.12);
+        dctx.lineTo(lbLen, -lbSp * 0.42);
+        dctx.lineTo(lbLen, lbSp * 0.78);
+        dctx.lineTo(-S * 0.10, S * 0.14);
+        dctx.closePath();
+        dctx.fill();
+        dctx.restore();
+      }
+    }
+
+    // 2c) Задний габарит
+    if (this.sp.taillight) {
+      const tx = this.sp.taillight[0] * S, ty = -(this.sp.taillight[1] + suspY) * S;
+      const tg = dctx.createRadialGradient(tx, ty, 2, tx, ty, 1.0 * S);
+      tg.addColorStop(0, 'rgba(0,0,0,0.52)');
+      tg.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = tg;
+      dctx.beginPath(); dctx.arc(tx, ty, 1.0 * S, 0, Math.PI * 2); dctx.fill();
+    }
+
+    dctx.restore();
+    dctx.restore();
+
+    // Накладываем маску ночной тьмы поверх всего игрового мира
+    ctx.save();
+    ctx.drawImage(this._darkCv, 0, 0, W, H);
+    ctx.restore();
   }
 
   _drawHud(ctx, W) {
@@ -1331,12 +1519,24 @@ class OffroadGame {
       bx + bw - 12, fy + 27,
     );
 
+    // Бейдж ночного рейда (+20% к награде)
+    if (this.isNight) {
+      ctx.fillStyle = 'rgba(30, 27, 75, 0.88)';
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.65)';
+      ctx.lineWidth = 1;
+      const nw = 176, nx = bx + 2, ny = padTop + bh + 6;
+      ctx.beginPath(); ctx.roundRect(nx, ny, nw, 22, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fde68a'; ctx.font = '800 11px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('🌙 НОЧНОЙ РЕЙД · +20% ₽', nx + nw * 0.5, ny + 11.5);
+    }
+
     // Тревога «МАЛО БЕНЗИНА!»
     if (lowFuel && this.fuel > 0 && Math.floor(this.time * 5) % 2 === 0) {
+      const warnY = padTop + bh + (this.isNight ? 34 : 8);
       ctx.fillStyle = 'rgba(220, 38, 38, 0.88)';
-      ctx.beginPath(); ctx.roundRect(W / 2 - 84, padTop + bh + 8, 168, 24, 8); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(W / 2 - 84, warnY, 168, 24, 8); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = '900 12px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(`⚠️ МАЛО БЕНЗИНА! ⛽ ${toFuel} м`, W / 2, padTop + bh + 20);
+      ctx.fillText(`⚠️ МАЛО БЕНЗИНА! ⛽ ${toFuel} м`, W / 2, warnY + 12);
     }
   }
 

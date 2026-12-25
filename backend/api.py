@@ -809,6 +809,18 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         except (TypeError, ValueError):
             raise HTTPException(400, "Некорректная ширина пучка фар")
         t["hl_spread"] = v
+    elif part == "lb_pitch":
+        try:
+            v = round(max(-25.0, min(20.0, float(body.value))), 1)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректный наклон балки света")
+        t["lb_pitch"] = v
+    elif part == "lb_spread":
+        try:
+            v = round(max(0.6, min(2.2, float(body.value))), 2)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректная ширина балки света")
+        t["lb_spread"] = v
     else:
         raise HTTPException(400, "Неизвестный узел тюнинга")
 
@@ -1980,9 +1992,14 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
     _ensure_car_not_broken(my_tuning)
     my_car_tuned = await apply_tuning_db(s, my_car, my_tuning)
 
+    is_night = random.random() < 0.20
+    tod = "night" if is_night else ("day" if random.random() < 0.65 else "sunset")
+    sess_tuning = dict(my_tuning)
+    sess_tuning["_offroad_night"] = is_night
+
     sess = OffroadSession(
         user_id=user.telegram_id, car_id=my_car.id, seed=seed,
-        biome=biome, tuning=my_tuning, with_reward=with_reward,
+        biome=biome, tuning=sess_tuning, with_reward=with_reward,
     )
     s.add(sess)
     await s.commit()
@@ -1990,7 +2007,9 @@ async def offroad_start(body: OffroadStartIn | None = None, user: User = Depends
         "session_id": sess.id,
         "seed": seed,
         "biome": biome,
-        "tod": _random_tod(),
+        "tod": tod,
+        "is_night": is_night,
+        "night_bonus_pct": 20 if is_night else 0,
         "with_reward": with_reward,
         "best_offroad_m": user.best_offroad_m or 0,
         "car": my_car_tuned,
@@ -2028,6 +2047,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
     with_reward = bool(getattr(sess, "with_reward", True))
 
     rub_x2_active = False
+    is_night = bool((sess.tuning or {}).get("_offroad_night"))
     if with_reward:
         rew = offroad_payout(
             dist,
@@ -2037,8 +2057,13 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
             level=old_lvl,
             coin_bonus=c_bonus,
         )
+        night_bonus_rub = 0
+        if is_night and rew["total"] > 0:
+            night_bonus_rub = int(round(rew["total"] * 0.20))
+            rew["total"] = int(rew["total"]) + night_bonus_rub
+        rew["night_bonus_rub"] = night_bonus_rub
         if rew["total"] > 0 and _rub_x2_remaining_sec(user) > 0:
-            for rk in ("total", "dist_rub", "cp_rub", "coins_rub", "flips_rub"):
+            for rk in ("total", "dist_rub", "cp_rub", "coins_rub", "flips_rub", "night_bonus_rub"):
                 rew[rk] = int(rew[rk]) * 2
             rub_x2_active = True
         if rew["xp"] > 0 and getattr(user, "xp_boost_x2", False):
@@ -2049,7 +2074,7 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         user.level = new_lvl
     else:
         rew = {
-            "total": 0, "dist_rub": 0, "cp_rub": 0, "coins_rub": 0, "flips_rub": 0,
+            "total": 0, "dist_rub": 0, "cp_rub": 0, "coins_rub": 0, "flips_rub": 0, "night_bonus_rub": 0,
             "flips": min(max(0, int(body.flips)), max(1, dist // 55)),
             "checkpoints": dist // 250, "xp": 0,
         }
@@ -2122,6 +2147,8 @@ async def offroad_finish(body: OffroadFinishIn, user: User = Depends(get_current
         "reason": sess.reason,
         "car_wear": car_wear,
         "car_broken": car_broken,
+        "is_night": is_night,
+        "night_bonus_rub": rew.get("night_bonus_rub", 0),
         "rub_x2_active": rub_x2_active,
         "new_achievements": new_achievements,
         "user_patch": user_patch,

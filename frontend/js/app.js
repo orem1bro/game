@@ -34,7 +34,7 @@
     freeRace: localStorage.getItem('drag_free') === '1',
     env: ACTIVE_ENVS.has(savedEnv) ? savedEnv : 'city',
     distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
-    previewColor: null, previewHlPitch: null, previewHlSpread: null,
+    previewColor: null, previewHlPitch: null, previewHlSpread: null, previewLbPitch: null, previewLbSpread: null,
   };
   let race = null;
   let chase = null;
@@ -470,12 +470,15 @@
     const car = curCar();
     const cv = $('tune-canvas');
     if (!cv || !cv.offsetParent || !car) return;
-    const nt = (state.previewColor || state.previewHlPitch != null || state.previewHlSpread != null)
+    const nt = (state.previewColor || state.previewHlPitch != null || state.previewHlSpread != null
+      || state.previewLbPitch != null || state.previewLbSpread != null)
       ? {
           ...(car.tuning || {}),
           ...(state.previewColor ? { color: state.previewColor } : {}),
           ...(state.previewHlPitch != null ? { hl_pitch: state.previewHlPitch } : {}),
           ...(state.previewHlSpread != null ? { hl_spread: state.previewHlSpread } : {}),
+          ...(state.previewLbPitch != null ? { lb_pitch: state.previewLbPitch } : {}),
+          ...(state.previewLbSpread != null ? { lb_spread: state.previewLbSpread } : {}),
         }
       : (car.tuning || {});
     if (typeof TuneStage !== 'undefined') {
@@ -736,6 +739,64 @@
       cHl.append(hHl, wHl1, wHl2);
       list.append(cHl);
 
+      // Карточка 3б: Регулировка дополнительной балки света / прожектора (появляется только если балка установлена!)
+      if (t.lightbar === 'led' || t.lightbar === 'rack') {
+        const lbPitch = t.lb_pitch != null ? Number(t.lb_pitch) : 0;
+        const lbSpread = t.lb_spread != null ? Number(t.lb_spread) : 1.0;
+        const lbName = t.lightbar === 'rack' ? 'Экспедиционная люстра' : 'LED-прожектор на крыше';
+        const cLb = document.createElement('div'); cLb.className = 'tune-card';
+        const hLb = document.createElement('div'); hLb.className = 'tune-head';
+        const tLb = document.createElement('div');
+        tLb.innerHTML = `<div class="tune-title">🔦 Регулировка: ${lbName}</div><div class="tune-sub">Бесплатная настройка · угол вверх/вниз и ширина верхнего луча (очень помогает ночью в бездорожье!)</div>`;
+        const rLb = document.createElement('button'); rLb.className = 'slider-reset'; rLb.textContent = 'Сток';
+        rLb.onclick = async () => {
+          state.previewLbPitch = null; state.previewLbSpread = null;
+          await doTune(car.id, 'lb_pitch', '0', 0, 'rub', true);
+          await doTune(car.id, 'lb_spread', '1.0', 0, 'rub', true);
+        };
+        hLb.append(tLb, rLb);
+
+        const wLb1 = document.createElement('div'); wLb1.className = 'slider-wrap';
+        const vrLb1 = document.createElement('div'); vrLb1.className = 'slider-val-row';
+        const updLbPitchUI = (v) => {
+          const dir = v > 0.4 ? 'выше вдаль' : (v < -0.4 ? 'ниже на дорогу' : 'ровно');
+          vrLb1.innerHTML = `<span>Наклон балки / прожектора</span><b>${v > 0 ? '+' : ''}${v.toFixed(0)}° (${dir})</b>`;
+        };
+        updLbPitchUI(lbPitch);
+        const sLb1 = document.createElement('input');
+        sLb1.type = 'range'; sLb1.className = 'slider-input'; sLb1.min = '-25'; sLb1.max = '20'; sLb1.step = '1'; sLb1.value = String(lbPitch);
+        sLb1.oninput = () => { const v = Number(sLb1.value); state.previewLbPitch = v; updLbPitchUI(v); drawTunePreview(); };
+        sLb1.onchange = async () => {
+          const v = sLb1.value;
+          state.previewLbPitch = Number(v);
+          await doTune(car.id, 'lb_pitch', v, 0, 'rub', true);
+        };
+        const scLb1 = document.createElement('div'); scLb1.className = 'slider-scale';
+        scLb1.innerHTML = '<span>−25° (под колёса)</span><span>0°</span><span>+20° (вдаль)</span>';
+        wLb1.append(vrLb1, sLb1, scLb1);
+
+        const wLb2 = document.createElement('div'); wLb2.className = 'slider-wrap'; wLb2.style.marginTop = '8px';
+        const vrLb2 = document.createElement('div'); vrLb2.className = 'slider-val-row';
+        const updLbSpreadUI = (v) => {
+          vrLb2.innerHTML = `<span>Ширина верхнего луча</span><b>×${v.toFixed(2)}</b>`;
+        };
+        updLbSpreadUI(lbSpread);
+        const sLb2 = document.createElement('input');
+        sLb2.type = 'range'; sLb2.className = 'slider-input'; sLb2.min = '0.6'; sLb2.max = '2.2'; sLb2.step = '0.05'; sLb2.value = String(lbSpread);
+        sLb2.oninput = () => { const v = Number(sLb2.value); state.previewLbSpread = v; updLbSpreadUI(v); drawTunePreview(); };
+        sLb2.onchange = async () => {
+          const v = sLb2.value;
+          state.previewLbSpread = Number(v);
+          await doTune(car.id, 'lb_spread', v, 0, 'rub', true);
+        };
+        const scLb2 = document.createElement('div'); scLb2.className = 'slider-scale';
+        scLb2.innerHTML = '<span>×0.6 (узкий)</span><span>×1.0 (сток)</span><span>×2.2 (широкий)</span>';
+        wLb2.append(vrLb2, sLb2, scLb2);
+
+        cLb.append(hLb, wLb1, wLb2);
+        list.append(cLb);
+      }
+
       // Карточка 3: Свап двигателя между купленными машинами
       const c3 = document.createElement('div'); c3.className = 'tune-card';
       const engName = car.engine_car_name || car.name;
@@ -915,6 +976,8 @@
       const res = await API.tuneCar(carId, part, value);
       if (part === 'hl_pitch') state.previewHlPitch = null;
       if (part === 'hl_spread') state.previewHlSpread = null;
+      if (part === 'lb_pitch') state.previewLbPitch = null;
+      if (part === 'lb_spread') state.previewLbSpread = null;
       applyGarage(res);
       TG.haptic('notify', 'success');
       if (part === 'turbo') EngineAudio.blowoff(2);
@@ -980,6 +1043,8 @@
     state.previewColor = null;
     state.previewHlPitch = null;
     state.previewHlSpread = null;
+    state.previewLbPitch = null;
+    state.previewLbSpread = null;
     state.idx = (state.idx + d + owned.length) % owned.length;
     TG.haptic('select');
     renderCar();
@@ -1672,12 +1737,16 @@
         seed: sess.seed,
         biome: sess.biome,
         tod: sess.tod,
+        isNight: Boolean(sess.is_night || sess.tod === 'night'),
         withReward: sess.with_reward !== false,
         bestRecordM: sess.best_offroad_m || 0,
         level: (state.user && state.user.level) || 1,
         onOfferRevive: openOffroadReviveModal,
       }, onOffroadFinish);
       offroad.start();
+      if (sess.is_night || sess.tod === 'night') {
+        toast('🌙 Ночная трасса! Видно только в свете фар · награда +20% ₽!', 3400);
+      }
       TG.haptic('impact', 'medium');
     } catch (e2) {
       toast(e2.message);
@@ -1706,9 +1775,9 @@
   }
 
   /** Точная копия серверного offroad_payout для моментального (0 мс) показа награды до ответа БД */
-  function estimateOffroadPayout(distance, coinsRub, flips, car, user) {
+  function estimateOffroadPayout(distance, coinsRub, flips, car, user, isNight = false) {
     const d = Math.max(0, Math.floor(distance || 0));
-    if (d <= 0) return { total: 0, dist_rub: 0, cp_rub: 0, coins_rub: 0, flips_rub: 0, flips: 0, checkpoints: 0, xp: 0 };
+    if (d <= 0) return { total: 0, dist_rub: 0, cp_rub: 0, coins_rub: 0, flips_rub: 0, night_bonus_rub: 0, flips: 0, checkpoints: 0, xp: 0 };
     const OFF_M = { M: 1.05, D: 1.15, C: 1.35, B: 1.60, A: 1.85, S: 2.05, X: 2.35 };
     const CLS_M = { M: 1.0, D: 1.0, C: 1.3, B: 1.7, A: 2.1, S: 2.5, X: 3.2 };
     const cls = (car && car.car_class) || 'D';
@@ -1729,20 +1798,31 @@
     let flips_rub = Math.floor(safeFlips * 450 * Math.max(1.0, lvlM * 0.75));
     let coins_scaled = Math.floor(safeCoins * Math.max(1.0, 1.0 + cBonus));
     let total = dist_rub + cp_rub + coins_scaled + flips_rub;
+    let night_bonus_rub = 0;
+    if (isNight && total > 0) {
+      night_bonus_rub = Math.round(total * 0.20);
+      total += night_bonus_rub;
+    }
     let xp = Math.floor((18 + d * 0.22 + cp_cnt * 25 + safeFlips * 15) * (CLS_M[cls] || 1.0));
     if (total > 0 && getLiveRubX2Sec() > 0) {
-      total *= 2; dist_rub *= 2; cp_rub *= 2; coins_scaled *= 2; flips_rub *= 2;
+      total *= 2; dist_rub *= 2; cp_rub *= 2; coins_scaled *= 2; flips_rub *= 2; night_bonus_rub *= 2;
     }
     if (xp > 0 && user && user.xp_boost_x2) xp *= 2;
-    return { total, dist_rub, cp_rub, coins_rub: coins_scaled, flips_rub, flips: safeFlips, checkpoints: cp_cnt, xp };
+    return { total, dist_rub, cp_rub, coins_rub: coins_scaled, flips_rub, night_bonus_rub, flips: safeFlips, checkpoints: cp_cnt, xp };
   }
 
-  function renderOffroadResultUI({ distance, payout, breakdown, rewarded, isRecord, bestM, leveledUp, level, energy, maxEnergy, costE }) {
+  function renderOffroadResultUI({ distance, payout, breakdown, rewarded, isRecord, bestM, leveledUp, level, energy, maxEnergy, costE, isNight }) {
     const b = breakdown || {};
     $('offres-dist').textContent = `${money(distance)} м`;
     $('offres-dist-rub').textContent = rewarded ? `+${money((b.dist_rub || 0) + (b.cp_rub || 0))} ₽` : '0 ₽ (без энергии)';
     $('offres-coins-rub').textContent = rewarded ? `+${money(b.coins_rub || 0)} ₽` : '0 ₽';
     $('offres-flips').textContent = `${b.flips || 0}` + (rewarded && (b.flips_rub || 0) > 0 ? ` (+${money(b.flips_rub)} ₽)` : '');
+    const nightRow = $('offres-night-row');
+    if (nightRow) {
+      const nb = b.night_bonus_rub || 0;
+      nightRow.classList.toggle('hidden', !isNight);
+      if ($('offres-night-rub')) $('offres-night-rub').textContent = rewarded ? `+${money(nb)} ₽` : '0 ₽';
+    }
     $('offres-xp').textContent = rewarded ? `+${money(b.xp || 0)} XP` : '0 XP';
     $('offres-payout').textContent = rewarded ? `+${money(payout)} ₽` : '0 ₽ (без ₽)';
     $('offres-record').classList.toggle('hidden', !isRecord);
@@ -1750,7 +1830,7 @@
       ? `Заезд без энергии — рубли ₽ не начислены · Рекорд: ${money(bestM)} м`
       : (leveledUp
         ? `⭐ Новый уровень ${level}! Рекорд: ${money(bestM)} м`
-        : `Твой рекорд бездорожья: ${money(bestM)} м · Энергия: ⚡ ${energy}/${maxEnergy}`);
+        : `${isNight ? '🌙 Ночной рейд (+20% ₽) · ' : ''}Рекорд: ${money(bestM)} м · ⚡ ${energy}/${maxEnergy}`);
     const againOffBtn = $('btn-offres-again');
     if (againOffBtn) {
       againOffBtn.textContent = energy >= costE ? `🏔️ Ещё (−${costE} ⚡)` : '🏔️ Ещё (без ₽)';
@@ -1774,9 +1854,10 @@
 
     // Моментальный (0 мс) расчёт и показ награды — сервер следом подтверждает и сохраняет в БД
     const rewarded = sess ? (sess.with_reward !== false) : true;
+    const sessNight = Boolean(sess && (sess.is_night || sess.tod === 'night'));
     const est = rewarded
-      ? estimateOffroadPayout(res.distance, res.coins_rub, res.flips, sess && sess.car, state.user)
-      : { total: 0, dist_rub: 0, cp_rub: 0, coins_rub: 0, flips_rub: 0, flips: res.flips || 0, xp: 0 };
+      ? estimateOffroadPayout(res.distance, res.coins_rub, res.flips, sess && sess.car, state.user, sessNight)
+      : { total: 0, dist_rub: 0, cp_rub: 0, coins_rub: 0, flips_rub: 0, night_bonus_rub: 0, flips: res.flips || 0, xp: 0 };
     const prevBest = (state.user && state.user.best_offroad_m) || (sess && sess.best_offroad_m) || 0;
     const estBest = Math.max(prevBest, Math.floor(res.distance || 0));
     const liveE = getLiveEnergy();
@@ -1793,6 +1874,7 @@
       energy: liveE.cur,
       maxEnergy: liveE.max,
       costE,
+      isNight: sessNight,
     });
     $('offroad-result-modal').classList.remove('hidden');
     if (!sess) return;
@@ -1826,6 +1908,7 @@
           energy: state.user.energy,
           maxEnergy: state.user.max_energy || 100,
           costE: state.user.offroad_energy_cost || 20,
+          isNight: Boolean(r.is_night || sessNight),
         });
         if (r.new_achievements && r.new_achievements.length) {
           const names = r.new_achievements.map((a) => `${a.icon} ${a.title} (+${a.reward} 💎)`).join(', ');
