@@ -1315,10 +1315,10 @@ class OffroadGame {
 
     dctx.save();
     dctx.setTransform(scale, 0, 0, scale, 0, 0);
-    // Глухая ночная темнота — видно только то, что освещено!
+    // Глухая ночная темнота (100% непрозрачная) — рельеф вне света фар и балки вообще не видно!
     dctx.globalCompositeOperation = 'source-over';
     dctx.clearRect(0, 0, W, H);
-    dctx.fillStyle = 'rgba(2, 4, 12, 0.965)';
+    dctx.fillStyle = '#010206';
     dctx.fillRect(0, 0, W, H);
 
     // Вырезаем зоны света из темноты
@@ -1326,14 +1326,21 @@ class OffroadGame {
 
     const carScrX = sx(this.cx), carScrY = sy(this.cy);
 
-    // 1) Еле заметный тёмный силуэт самой машины (не чёрное пятно, но темновато)
-    const selfR = Math.max(this.carLen * 0.62, 2.2) * S;
-    const sg = dctx.createRadialGradient(carScrX, carScrY - this.carH * 0.12 * S, selfR * 0.12, carScrX, carScrY, selfR);
-    sg.addColorStop(0, 'rgba(0,0,0,0.38)');
-    sg.addColorStop(0.55, 'rgba(0,0,0,0.22)');
+    // 1) Еле заметный тёмный силуэт самой машины (не чёрное пятно, но темновато; не высвечивает рельеф вокруг)
+    const selfRx = Math.max(this.carLen * 0.56, 1.8) * S;
+    const selfRy = Math.max(this.carH * 0.62, 1.1) * S;
+    const carMidY = carScrY - this.carH * 0.14 * S;
+    dctx.save();
+    dctx.translate(carScrX, carMidY);
+    dctx.rotate(-this.theta);
+    dctx.scale(1, selfRy / selfRx);
+    const sg = dctx.createRadialGradient(0, 0, selfRx * 0.12, 0, 0, selfRx);
+    sg.addColorStop(0, 'rgba(0,0,0,0.34)');
+    sg.addColorStop(0.62, 'rgba(0,0,0,0.18)');
     sg.addColorStop(1, 'rgba(0,0,0,0)');
     dctx.fillStyle = sg;
-    dctx.beginPath(); dctx.arc(carScrX, carScrY, selfR, 0, Math.PI * 2); dctx.fill();
+    dctx.beginPath(); dctx.arc(0, 0, selfRx, 0, Math.PI * 2); dctx.fill();
+    dctx.restore();
 
     // Подсветка под днищем от неона (если установлен)
     if (t.neon && t.neon !== 'none') {
@@ -1519,12 +1526,12 @@ class OffroadGame {
       bx + bw - 12, fy + 27,
     );
 
-    // Бейдж ночного рейда (+20% к награде)
+    // Бейдж ночного рейда (+20% к награде) — в правой части под HUD
     if (this.isNight) {
       ctx.fillStyle = 'rgba(30, 27, 75, 0.88)';
       ctx.strokeStyle = 'rgba(167, 139, 250, 0.65)';
       ctx.lineWidth = 1;
-      const nw = 176, nx = bx + 2, ny = padTop + bh + 6;
+      const nw = 176, nx = bx + bw - nw - 2, ny = padTop + bh + 6;
       ctx.beginPath(); ctx.roundRect(nx, ny, nw, 22, 8); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fde68a'; ctx.font = '800 11px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('🌙 НОЧНОЙ РЕЙД · +20% ₽', nx + nw * 0.5, ny + 11.5);
