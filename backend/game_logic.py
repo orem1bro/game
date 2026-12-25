@@ -963,7 +963,7 @@ def validate_telemetry(car: dict, finish_time: float, telemetry: list,
             dt = (t - prev_t) / 1000
             if dt > 0.5:
                 return "разрыв в телеметрии"
-            if (d - prev_d) / dt > 175:
+            if (d - prev_d) / dt > 750 / 3.6:  # 750 км/ч (~208.3 м/с)
                 return "нереальная скорость"
         prev_t, prev_d = t, d
     if prev_d < track - 0.5:
