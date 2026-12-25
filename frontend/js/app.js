@@ -35,6 +35,7 @@
     env: ACTIVE_ENVS.has(savedEnv) ? savedEnv : 'city',
     distance: [402, 800, 4000].includes(Number(localStorage.getItem('drag_dist'))) ? Number(localStorage.getItem('drag_dist')) : 402,
     previewColor: null, previewHlPitch: null, previewHlSpread: null, previewLbPitch: null, previewLbSpread: null,
+    previewRims: null, previewRimSize: null,
   };
   let race = null;
   let chase = null;
@@ -471,7 +472,8 @@
     const cv = $('tune-canvas');
     if (!cv || !cv.offsetParent || !car) return;
     const nt = (state.previewColor || state.previewHlPitch != null || state.previewHlSpread != null
-      || state.previewLbPitch != null || state.previewLbSpread != null)
+      || state.previewLbPitch != null || state.previewLbSpread != null
+      || state.previewRims != null || state.previewRimSize != null)
       ? {
           ...(car.tuning || {}),
           ...(state.previewColor ? { color: state.previewColor } : {}),
@@ -479,6 +481,8 @@
           ...(state.previewHlSpread != null ? { hl_spread: state.previewHlSpread } : {}),
           ...(state.previewLbPitch != null ? { lb_pitch: state.previewLbPitch } : {}),
           ...(state.previewLbSpread != null ? { lb_spread: state.previewLbSpread } : {}),
+          ...(state.previewRims != null ? { rims: state.previewRims } : {}),
+          ...(state.previewRimSize != null ? { rim_size: state.previewRimSize } : {}),
         }
       : (car.tuning || {});
     if (typeof TuneStage !== 'undefined') {
@@ -857,11 +861,18 @@
         const row = document.createElement('div'); row.className = 'opt-row';
         meta.items.forEach((it) => {
           const isCur = curVal === it.id;
+          const isRimPrev = key === 'rims' && state.previewRims === it.id && !isCur;
           const itemPrice = isCryst ? it.price : scalePrice(it.price);
           const isBought = itemPrice === 0 || ownedArr.includes(it.id);
           const chip = document.createElement('button');
-          chip.className = 'opt-chip' + (isCur ? ' active' : '') + (isCryst ? ' cryst' : '');
-          if (it.hex) {
+          chip.className = 'opt-chip' + (isCur ? ' active' : '') + (isRimPrev ? ' previewing' : '') + (isCryst ? ' cryst' : '');
+          if (key === 'rims' && CarArt.RIM_SPRITES && CarArt.RIM_SPRITES[it.id]) {
+            const rImg = document.createElement('img');
+            rImg.className = 'rim-ico';
+            rImg.src = CarArt.RIM_SPRITES[it.id];
+            rImg.alt = '';
+            chip.append(rImg);
+          } else if (it.hex) {
             const dot = document.createElement('span'); dot.className = 'dot';
             dot.style.background = it.hex;
             chip.append(dot);
@@ -873,7 +884,15 @@
             pr.textContent = isBought ? '✓' : (isCryst ? `${money(itemPrice)} 💎` : `${money(itemPrice)} ₽`);
             chip.append(pr);
           }
-          chip.onclick = () => { if (!isCur) { if (key === 'color') state.previewColor = null; doTune(car.id, key, it.id, isBought ? 0 : itemPrice, isCryst ? 'crystals' : 'rub'); } };
+          if (key === 'rims') {
+            chip.onclick = () => {
+              state.previewRims = isCur ? null : it.id;
+              TG.haptic('select');
+              renderTuning();
+            };
+          } else {
+            chip.onclick = () => { if (!isCur) { if (key === 'color') state.previewColor = null; doTune(car.id, key, it.id, isBought ? 0 : itemPrice, isCryst ? 'crystals' : 'rub'); } };
+          }
           row.append(chip);
         });
         if (key === 'color') {
@@ -895,6 +914,78 @@
           });
         }
         card.append(title, row);
+        if (key === 'rims') {
+          // Блок примерки дисков + кнопка «Применить / Купить» + бесплатный ползунок радиуса R13–R22
+          const rBox = document.createElement('div');
+          rBox.className = 'rim-preview-bar';
+
+          const prevItem = state.previewRims && state.previewRims !== curVal
+            ? meta.items.find((x) => x.id === state.previewRims)
+            : null;
+          if (prevItem) {
+            const pPrice = scalePrice(prevItem.price);
+            const pBought = pPrice === 0 || ownedArr.includes(prevItem.id);
+            const actRow = document.createElement('div');
+            actRow.className = 'rim-apply-row';
+            const applyBtn = document.createElement('button');
+            applyBtn.type = 'button';
+            applyBtn.className = 'btn primary sm';
+            applyBtn.style.flex = '1';
+            applyBtn.textContent = pBought
+              ? `✅ Применить «${prevItem.label}»`
+              : `🛒 Купить и применить · ${money(pPrice)} ₽`;
+            applyBtn.onclick = async () => {
+              await doTune(car.id, 'rims', prevItem.id, pBought ? 0 : pPrice, 'rub', true);
+            };
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'paint-reset-btn';
+            cancelBtn.textContent = 'Сброс';
+            cancelBtn.onclick = () => {
+              state.previewRims = null;
+              renderTuning();
+            };
+            actRow.append(applyBtn, cancelBtn);
+            rBox.append(actRow);
+          } else {
+            const hint = document.createElement('div');
+            hint.className = 'muted-sm';
+            hint.textContent = '👀 Нажми на любой диск выше, чтобы примерить его на машине перед покупкой';
+            rBox.append(hint);
+          }
+
+          const curRimSz = state.previewRimSize != null ? state.previewRimSize : (t.rim_size != null ? Number(t.rim_size) : 16);
+          const szWrap = document.createElement('div');
+          szWrap.className = 'slider-wrap';
+          szWrap.style.marginTop = '6px';
+          const szRow = document.createElement('div');
+          szRow.className = 'slider-val-row';
+          const updRimSzUI = (v) => {
+            const prof = v <= 14 ? 'жирный профиль' : (v >= 20 ? 'низкий профиль' : (v === 16 ? 'сток' : 'спорт'));
+            szRow.innerHTML = `<span>⭕ Радиус дисков (бесплатно)</span><b>R${v} (${prof})</b>`;
+          };
+          updRimSzUI(curRimSz);
+          const szInp = document.createElement('input');
+          szInp.type = 'range'; szInp.className = 'slider-input';
+          szInp.min = '13'; szInp.max = '22'; szInp.step = '1'; szInp.value = String(curRimSz);
+          szInp.oninput = () => {
+            const v = Number(szInp.value);
+            state.previewRimSize = v;
+            updRimSzUI(v);
+            drawTunePreview();
+          };
+          szInp.onchange = async () => {
+            const v = Number(szInp.value);
+            state.previewRimSize = v;
+            await doTune(car.id, 'rim_size', String(v), 0, 'rub', true);
+          };
+          const szScale = document.createElement('div');
+          szScale.className = 'slider-scale';
+          szScale.innerHTML = '<span>R13 (жирная)</span><span>R16 (сток)</span><span>R22 (изолента)</span>';
+          szWrap.append(szRow, szInp, szScale);
+          rBox.append(szWrap);
+          card.append(rBox);
+        }
         if (key === 'color') {
           const startHex = /^#[0-9a-f]{6}$/i.test(state.previewColor || '')
             ? state.previewColor
@@ -978,6 +1069,8 @@
       if (part === 'hl_spread') state.previewHlSpread = null;
       if (part === 'lb_pitch') state.previewLbPitch = null;
       if (part === 'lb_spread') state.previewLbSpread = null;
+      if (part === 'rims') state.previewRims = null;
+      if (part === 'rim_size') state.previewRimSize = null;
       applyGarage(res);
       TG.haptic('notify', 'success');
       if (part === 'turbo') EngineAudio.blowoff(2);
@@ -1046,6 +1139,8 @@
     state.previewHlSpread = null;
     state.previewLbPitch = null;
     state.previewLbSpread = null;
+    state.previewRims = null;
+    state.previewRimSize = null;
     state.idx = (state.idx + d + owned.length) % owned.length;
     TG.haptic('select');
     renderCar();

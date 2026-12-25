@@ -1830,7 +1830,35 @@ const CarArt = (() => {
 
   function spec(code) { return SPECS[code] || SPECS.vaz2101; }
 
-  function wheel(ctx, cx, cy, r, rot, style, lw, blur) {
+  const RIM_SPRITES = {
+    stock:       'img/rims/stock.webp',
+    steel:       'img/rims/stock.webp',
+    truck:       'img/rims/stock.webp',
+    black_steel: 'img/rims/black_steel.webp',
+    arbuz:       'img/rims/arbuz.webp',
+    vossen:      'img/rims/vossen.webp',
+    sport:       'img/rims/vossen.webp',
+    bbs_gold:    'img/rims/bbs_gold.webp',
+    te37:        'img/rims/te37.webp',
+    sport_red:   'img/rims/sport_red.webp',
+    amg_mono:    'img/rims/amg_mono.webp',
+    chrome_deep: 'img/rims/chrome_deep.webp',
+    chrome:      'img/rims/chrome_deep.webp',
+    white_wall:  'img/rims/white_wall.webp',
+    beadlock:    'img/rims/beadlock.webp',
+    neon_rim:    'img/rims/neon_rim.webp',
+  };
+
+  function rimRatioFor(style, rimSize) {
+    if (rimSize != null && Number.isFinite(Number(rimSize))) {
+      const clamped = Math.max(13, Math.min(22, Number(rimSize)));
+      return 0.52 + ((clamped - 13) / 9) * 0.33; // R13=0.52 (жирная резина) .. R16=0.63 .. R22=0.85 (изолента)
+    }
+    return style === 'sport' || style === 'vossen' || style === 'sport_red' || style === 'neon_rim'
+      ? 0.70 : (style === 'truck' ? 0.58 : 0.63);
+  }
+
+  function wheel(ctx, cx, cy, r, rot, style, lw, blur, rimSize = null) {
     ctx.save();
     ctx.translate(cx, cy);
     if (style === 'bike') {
@@ -1850,10 +1878,84 @@ const CarArt = (() => {
       ctx.restore();
       return;
     }
+
+    // Слой 1: Покрышка (реалистичная боковина резины)
+    const tg = ctx.createRadialGradient(-r * 0.12, -r * 0.12, r * 0.45, 0, 0, r);
+    tg.addColorStop(0, '#14151a');
+    tg.addColorStop(0.76, '#272932');
+    tg.addColorStop(0.92, '#1c1e25');
+    tg.addColorStop(1, '#101116');
     ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
-    ctx.fillStyle = '#1c1c22'; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = OUT; ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0, TAU); ctx.strokeStyle = '#33333c'; ctx.lineWidth = r * 0.07; ctx.stroke();
-    const rr = r * (style === 'sport' ? 0.72 : style === 'truck' ? 0.56 : 0.6);
+    ctx.fillStyle = tg; ctx.fill();
+    ctx.lineWidth = lw; ctx.strokeStyle = OUT; ctx.stroke();
+
+    const rr = r * rimRatioFor(style, rimSize);
+
+    // Белая ретро-полоса на покрышке (вайтволл)
+    if (style === 'white_wall' && (r - rr) > 2.5) {
+      const wwR = rr + (r - rr) * 0.42;
+      const wwW = Math.max(1.8, (r - rr) * 0.36);
+      ctx.beginPath(); ctx.arc(0, 0, wwR, 0, TAU);
+      ctx.strokeStyle = '#eef1f6'; ctx.lineWidth = wwW; ctx.stroke();
+    } else if ((r - rr) > 3) {
+      // Лёгкий ободок-кантик боковины резины
+      ctx.beginPath(); ctx.arc(0, 0, rr + (r - rr) * 0.48, 0, TAU);
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = Math.max(1, (r - rr) * 0.14); ctx.stroke();
+    }
+
+    // Слой 2: 2D-спрайт диска + неподвижный тормозной диск и суппорт за спицами!
+    const rimSrc = RIM_SPRITES[style];
+    const rimImg = rimSrc ? loadSprite(rimSrc) : null;
+    if (rimImg && rimImg.complete && rimImg.naturalWidth > 0) {
+      // Тёмный внутренний колодец колеса
+      ctx.beginPath(); ctx.arc(0, 0, rr * 0.96, 0, TAU);
+      ctx.fillStyle = '#111318'; ctx.fill();
+
+      // Неподвижный металлический тормозной диск + суппорт (НЕ вращается с колесом!)
+      if (rr >= 8) {
+        const rotorR = rr * 0.72;
+        const rg = ctx.createRadialGradient(0, 0, rotorR * 0.3, 0, 0, rotorR);
+        rg.addColorStop(0, '#505662');
+        rg.addColorStop(0.55, '#8c94a3');
+        rg.addColorStop(0.88, '#666e7c');
+        rg.addColorStop(1, '#3b404a');
+        ctx.beginPath(); ctx.arc(0, 0, rotorR, 0, TAU);
+        ctx.fillStyle = rg; ctx.fill();
+        ctx.strokeStyle = 'rgba(20,22,28,0.65)'; ctx.lineWidth = Math.max(0.8, rr * 0.04); ctx.stroke();
+
+        // Тормозной суппорт (спереди-справа внутри диска — виден сквозь спицы!)
+        ctx.beginPath();
+        ctx.arc(0, 0, rotorR * 0.84, -0.58, 0.58);
+        ctx.strokeStyle = style === 'bbs_gold' ? '#eab308' : '#dc2626';
+        ctx.lineWidth = Math.max(2.2, rr * 0.24);
+        ctx.lineCap = 'butt';
+        ctx.stroke();
+      }
+
+      // Слой 3: Вращающийся 2D-диск (идеально отцентрирован!)
+      ctx.save();
+      ctx.rotate(rot);
+      ctx.drawImage(rimImg, -rr, -rr, rr * 2, rr * 2);
+      ctx.restore();
+
+      // Для neon_rim: яркое неоновое свечение по внешнему ободу
+      if (style === 'neon_rim') {
+        ctx.beginPath(); ctx.arc(0, 0, rr * 0.95, 0, TAU);
+        ctx.strokeStyle = 'rgba(0,240,255,0.34)'; ctx.lineWidth = Math.max(2.5, rr * 0.20); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, rr * 0.95, 0, TAU);
+        ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = Math.max(1.2, rr * 0.08); ctx.stroke();
+      }
+
+      // Мягкое размытие спиц на высокой скорости
+      if (blur > 0.08) {
+        ctx.beginPath(); ctx.arc(0, 0, rr * 0.92, 0, TAU);
+        ctx.fillStyle = `rgba(170,178,192,${Math.min(0.42, blur * 0.48)})`; ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Фоллбэк (деревянное колесо телеги или пока 2D-диск ещё не загрузился)
     ctx.rotate(rot);
     ctx.lineCap = 'round';
     if (style === 'sport') {
@@ -2533,7 +2635,7 @@ const CarArt = (() => {
         }
         ctx.restore();
       }
-      wheel(ctx, wcx, wcy, wr, wRot, rimStyle, lw, o.blur && (!drivenIdx || drivenIdx.has(idx)) ? o.blur : 0);
+      wheel(ctx, wcx, wcy, wr, wRot, rimStyle, lw, o.blur && (!drivenIdx || drivenIdx.has(idx)) ? o.blur : 0, t.rim_size);
       if (aw !== 'none') {
         ctx.save();
         ctx.translate(wcx, wcy);
@@ -2627,6 +2729,7 @@ const CarArt = (() => {
   // Предзагрузка спрайтов машин и тюнинга, чтобы в гараже/заезде открывались мгновенно
   Object.values(SPECS).forEach((s) => { if (s.sprite) loadSprite(s.sprite); });
   Object.values(TUNING_SPRITES).forEach((ts) => { if (ts.src) loadSprite(ts.src); });
+  new Set(Object.values(RIM_SPRITES)).forEach((rs) => loadSprite(rs));
   NO_SPOILER_CARS.forEach((c) => { if (SPECS[c] && SPECS[c].noSpoiler == null) SPECS[c].noSpoiler = true; });
 
   function height(code) {
@@ -2686,5 +2789,5 @@ const CarArt = (() => {
 
   function headlightRgb(key) { return HEADLIGHT_RGB[key] || HEADLIGHT_RGB.stock; }
 
-  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, lightbarBeamOrigin, SPECS, NO_SPOILER_CARS, TUNING_SPRITES };
+  return { draw, spec, shade, height, headlightRgb, driveType, driveWheels, suspOffset, lightbarBeamOrigin, SPECS, NO_SPOILER_CARS, TUNING_SPRITES, RIM_SPRITES };
 })();

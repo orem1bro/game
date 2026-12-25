@@ -821,6 +821,12 @@ async def tune_car(body: TuneIn, user: User = Depends(get_current_user), s: Asyn
         except (TypeError, ValueError):
             raise HTTPException(400, "Некорректная ширина балки света")
         t["lb_spread"] = v
+    elif part == "rim_size":
+        try:
+            v = max(13, min(22, int(round(float(body.value)))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректный радиус дисков")
+        t["rim_size"] = v
     else:
         raise HTTPException(400, "Неизвестный узел тюнинга")
 

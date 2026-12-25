@@ -461,6 +461,7 @@ TUNING_CATALOG = {
                 {"id": "amg_mono", "label": "AMG Monoblock", "price": 2000},
                 {"id": "chrome_deep", "label": "Разварки хром", "price": 2200},
                 {"id": "white_wall", "label": "Вайтволлы ретро", "price": 2400},
+                {"id": "beadlock", "label": "Оффроуд Бедлок", "price": 2600},
                 {"id": "neon_rim", "label": "Неоновый обод", "price": 3200},
             ],
         },
@@ -620,7 +621,7 @@ DEFAULT_TUNING = {
     "engine": 0, "turbo": 0, "gearbox": 0, "tires": 0, "weight": 0,
     "intake": 0, "exhaust": 0, "ecu": 0, "nitro": 0,
     "off_tires": 0, "off_gearbox": 0, "off_susp": 0, "off_snorkel": 0, "off_bumper": 0,
-    "tire_psi": 2.2, "final_mult": 1.0, "hl_pitch": 0.0, "hl_spread": 1.0, "lb_pitch": 0.0, "lb_spread": 1.0,
+    "tire_psi": 2.2, "final_mult": 1.0, "hl_pitch": 0.0, "hl_spread": 1.0, "lb_pitch": 0.0, "lb_spread": 1.0, "rim_size": 16,
     "engine_car_id": None,
     "suspension": "stock", "rims": "stock", "bodykit": "none", "headlights": "stock",
     "spoiler": "none", "siren": "none", "lightbar": "none", "neon": "none", "tint": "none", "color": "stock",
@@ -734,6 +735,8 @@ def normalize_tuning(t: dict | None) -> dict:
     res["lb_pitch"] = round(max(-25.0, min(20.0, float(lbp))), 1) if isinstance(lbp, (int, float)) else 0.0
     lbs = t.get("lb_spread", 1.0)
     res["lb_spread"] = round(max(0.6, min(2.2, float(lbs))), 2) if isinstance(lbs, (int, float)) else 1.0
+    rsz = t.get("rim_size", 16)
+    res["rim_size"] = max(13, min(22, int(round(float(rsz))))) if isinstance(rsz, (int, float)) else 16
     ecid = t.get("engine_car_id")
     res["engine_car_id"] = int(ecid) if isinstance(ecid, (int, float)) and int(ecid) > 0 else None
     apwr = t.get("admin_power")

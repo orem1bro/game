@@ -1014,3 +1014,9 @@ html, body { height: 100%; background: var(--bg); color: var(--text); overflow: 
 .drag-settings-panel.hidden { display: none; }
 .drag-settings-panel .setup-label { margin-bottom: 5px; font-size: 11px; }
 .drag-settings-panel .setup-note { margin: 0; font-size: 11px; }
+
+/* ---------- Примерка 2D-дисков и радиус R13–R22 ---------- */
+.rim-ico { width: 22px; height: 22px; object-fit: contain; flex-shrink: 0; border-radius: 50%; background: #14161e; padding: 1px; }
+.opt-chip.previewing { border-color: #fbbf24; background: rgba(251, 191, 36, 0.16); color: #fef08a; box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45); }
+.rim-preview-bar { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 6px; }
+.rim-apply-row { display: flex; align-items: center; gap: 7px; }
